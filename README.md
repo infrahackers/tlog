@@ -28,7 +28,7 @@ with [Bubble Tea](https://github.com/charmbracelet/bubbletea), with nothing to i
 
 Each line is read on its own, so one run can mix both. In a folder, tlog reads `access.log` and its rotated files,
 named with a date (`access.log-20261222`, logrotate's `dateext`) or a number (`access.log.1`, Debian's default),
-gzipped or not.
+gzipped or not. Only regular files are read from a folder, never a link; a file you name yourself may be a link.
 
 ## Using it
 
@@ -82,11 +82,19 @@ following, the summary and the groups are made again at most every 5 seconds. Wh
 tlog reads everything again. Standard input is read to its end and can't be followed.
 
 `r` reads the files again. Lines that aren't JSON requests, such as those from before the log was switched to JSON,
-are skipped and counted. Text from the log is shown with its control characters escaped, so a request can't steer
-your terminal.
+are skipped and counted; so are a line longer than 1 MiB and a line with a time before 1970 or after 2261. A rotated
+file that's gone by the time it's read, or a gzipped one that's cut short (logrotate at work), is named at the
+bottom and the rest is shown.
 
-A month of a busy server fits: a million requests are read in under a second, in about 300 MB. A request keeps only
-what the lists show; its details are read from its line in the file when it's opened.
+Text from the log is shown with everything escaped that isn't a visible character or a space: control characters,
+so a request can't steer your terminal, and also the characters that turn the writing direction around or have no
+width, so it can't show a path as something else either. That goes for the lists, the details, the raw JSON and
+what `list`, `summary` and `top` print.
+
+A month of a busy server fits: a million requests are read in well under a second, in 250 to 350 MB, depending on
+how many different paths and agents they have. A request keeps only what the lists show, with a path, agent or
+referrer cut at 2 KiB (shown with `…`); its details, with those in full, are read from its line in the file when
+it's opened. Standard input is kept in memory as well, for those details.
 
 ## Installing
 
@@ -99,21 +107,29 @@ curl -fsSLO "https://github.com/infrahackers/tlog/releases/download/v$version/SH
 sha256sum --ignore-missing -c SHA256SUMS && sudo install -m 0755 tlog-linux-amd64 /usr/local/bin/tlog
 ```
 
-With Ansible, `ansible.builtin.get_url` checks it against `SHA256SUMS` itself:
+With Ansible, pin the checksum next to the version, so that the binary is what you looked at when you chose that
+version, whatever the release holds later:
 
 ```yaml
 - name: Ensure tlog is installed
   ansible.builtin.get_url:
     url: "https://github.com/infrahackers/tlog/releases/download/v{{ tlog_version }}/tlog-linux-amd64"
-    checksum: "sha256:https://github.com/infrahackers/tlog/releases/download/v{{ tlog_version }}/SHA256SUMS"
+    checksum: "sha256:{{ tlog_sha256 }}" # the line of tlog-linux-amd64 in that release's SHA256SUMS
     dest: /usr/local/bin/tlog
     mode: "0755"
+```
+
+Simpler, but it trusts the release each time it downloads: let `get_url` look the checksum up itself.
+
+```yaml
+    checksum: "sha256:https://github.com/infrahackers/tlog/releases/download/v{{ tlog_version }}/SHA256SUMS"
 ```
 
 ## Development
 
 ```sh
 go test -race ./...                               # the tests
+go test ./internal/logs -fuzz QuickIsAs -fuzztime 1m   # the quick line reader against encoding/json
 gofmt -l . && go vet ./...
 go run ./internal/sample/cmd /tmp/logs 2000 4     # made-up logs to try it on (-nginx for nginx's)
 go run . --home 198.51.100.200 /tmp/logs
@@ -122,6 +138,7 @@ go run . --home 198.51.100.200 /tmp/logs
 ## Releases
 
 A tag `vX.Y.Z` on a commit of `main` publishes the release `X.Y.Z` with the binaries and their checksums
-(`.github/workflows/release.yml`), after the formatting check, `go vet` and the tests. A tag elsewhere, or a version
+(`.github/workflows/release.yml`), after the formatting check, `go vet` and the tests, which run in a job of their
+own: the job that builds and publishes runs no test code. A tag elsewhere, or a version
 that exists already, fails: a published version is never replaced. Servers pin the version in their playbook, and
 Renovate there proposes a newer one.

@@ -1,5 +1,5 @@
 // Package sample makes up access logs in Traefik's JSON shape, the same every time, for the tests and to try tlog by
-// hand (go run ./internal/sample <folder> [requests per day] [days]).
+// hand (go run ./internal/sample/cmd <folder> [requests per day] [days]).
 package sample
 
 import (
