@@ -1,0 +1,96 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/summary"
+	"github.com/infrahackers/tlog/internal/ui"
+)
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return ui.Clean(s)
+}
+
+func printList(out io.Writer, requests []*logs.Request) error {
+	w := bufio.NewWriter(out)
+	for _, r := range requests {
+		fmt.Fprintf(w, "%s  %-15s %3d %-6s %s  %s  %dms  %s\n", r.When().Format("2006-01-02 15:04:05"), ui.Clean(r.Client),
+			r.Status, ui.Clean(r.Method), orDash(r.Host)+ui.Clean(r.Path), orDash(r.Router), r.Duration.Milliseconds(),
+			orDash(r.Agent))
+	}
+	return w.Flush()
+}
+
+func printSummary(out io.Writer, s summary.Summary) error {
+	w := bufio.NewWriter(out)
+	if s.Total == 0 {
+		fmt.Fprintln(w, "No requests.")
+		return w.Flush()
+	}
+	fmt.Fprintf(w, "%d requests, %s to %s\n", s.Total, s.First.Format("2006-01-02 15:04"), s.Last.Format("2006-01-02 15:04"))
+	peak := 0
+	for _, n := range s.Timeline {
+		peak = max(peak, n)
+	}
+	fmt.Fprintf(w, "per %s: %s  (busiest %d)\n\n", summary.BucketName(s.Bucket), ui.Sparkline(s.Timeline, len(s.Timeline), 1)[0], peak)
+	fmt.Fprint(w, "Status   ")
+	for _, class := range summary.Classes {
+		if n := s.Statuses[class]; n > 0 {
+			fmt.Fprintf(w, " %s %d ", class, n)
+		}
+	}
+	fmt.Fprintf(w, " no route %d\n\n", s.NoRoute)
+	fmt.Fprintln(w, "Hosts")
+	for _, h := range s.Hosts {
+		fmt.Fprintf(w, "  %8d  %s\n", h.N, orDash(h.Value))
+	}
+	fmt.Fprintln(w, "\nClients")
+	for _, c := range s.Clients {
+		mark := ""
+		if c.Home {
+			mark = "home"
+		} else if c.Scanner() {
+			mark = "scanner?"
+		}
+		fmt.Fprintf(w, "  %8d  %-39s  4xx %3.0f %%  %s\n", c.Requests, ui.Clean(c.Client),
+			100*float64(c.Errors)/float64(c.Requests), mark)
+	}
+	fmt.Fprintln(w, "\nPaths with most 4xx")
+	for _, p := range s.ErrorPaths {
+		fmt.Fprintf(w, "  %8d  %4d clients  %s\n", p.N, p.Clients, ui.Clean(p.Path))
+	}
+	fmt.Fprintln(w, "\nAgents")
+	for _, a := range s.Agents {
+		fmt.Fprintf(w, "  %8d  %s\n", a.N, orDash(a.Value))
+	}
+	return w.Flush()
+}
+
+func printGroups(out io.Writer, rows []summary.Group, count int, by string) error {
+	w := bufio.NewWriter(out)
+	fmt.Fprintf(w, "%8s  %6s %6s %6s %6s  %5s  %-11s  %s\n", "requests", "2xx", "3xx", "4xx", "5xx", "hosts", "last", by)
+	for _, g := range rows {
+		value := orDash(g.Value)
+		if g.Value == "" && by == "route" {
+			value = "(no route)"
+		}
+		statuses := make([]string, 4)
+		for i, n := range g.Statuses {
+			statuses[i] = fmt.Sprintf("%6d", n)
+		}
+		fmt.Fprintf(w, "%8d  %s  %5d  %s  %s\n", g.Requests, strings.Join(statuses, " "), g.Hosts,
+			time.Unix(0, g.Last).Format("01-02 15:04"), value)
+	}
+	if count > len(rows) {
+		fmt.Fprintf(w, "(the %d of %d with the most requests)\n", len(rows), count)
+	}
+	return w.Flush()
+}

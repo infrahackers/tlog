@@ -1,0 +1,451 @@
+// Package filter is tlog's filter: words that all have to match a request.
+package filter
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/infrahackers/tlog/internal/logs"
+)
+
+// Help describes the filter words, for tlog help filter.
+const Help = `The filter: words that all have to match a request.
+
+    status:404  status:4xx  status:400-403  status:4xx,5xx   the status sent to the visitor
+    host:shop.*  path:/wp-*  method:POST                     wildcards (* and ?); host and method ignore case
+    route:shop-1  route:none                                 the router, or none for requests that matched no route
+    client:203.0.113.7  client:203.0.113.0/24  client:home   an address, a network, or the home addresses
+    ua:bot  ua:~^python                                      in the user agent, ignoring case; ~ for a regex
+    ref:search                                               in the referrer, ignoring case
+    slow:1s  slow:250ms                                      took at least this long
+    since:2h  since:today  until:2026-12-22T14:00             a time range: 30m, 2h, 7d, today, yesterday or a date
+    other words                                              in the host, path, client or agent, ignoring case
+
+A leading - turns a word around (-client:home, -status:2xx); values with spaces go in quotes (ua:"Mozilla/5.0 (X11").
+`
+
+// Test is one word of a filter.
+type Test func(r *logs.Request) bool
+
+// Filter is a parsed filter. Since and Until are Unix nanoseconds, 0 when not set.
+type Filter struct {
+	Text         string
+	Tests        []Test
+	Since, Until int64
+}
+
+// Match reports whether a request matches all words.
+func (f *Filter) Match(r *logs.Request) bool {
+	if f.Since != 0 && r.Time < f.Since {
+		return false
+	}
+	if f.Until != 0 && r.Time >= f.Until {
+		return false
+	}
+	for _, test := range f.Tests {
+		if !test(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// Error is a filter that can't be used, with why.
+type Error struct{ Message string }
+
+func (e *Error) Error() string { return e.Message }
+
+func errorf(format string, args ...any) error { return &Error{fmt.Sprintf(format, args...)} }
+
+// ParseNetworks reads comma- or space-separated addresses and networks, such as TLOG_HOME.
+func ParseNetworks(text string) ([]netip.Prefix, error) {
+	var networks []netip.Prefix
+	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+		network, err := ParseNetwork(part)
+		if err != nil {
+			return nil, errorf("not an address or network: %s", part)
+		}
+		networks = append(networks, network)
+	}
+	return networks, nil
+}
+
+// ParseNetwork reads an address (as a network of one) or a network; host bits are allowed.
+func ParseNetwork(text string) (netip.Prefix, error) {
+	if strings.Contains(text, "/") {
+		prefix, err := netip.ParsePrefix(text)
+		if err != nil {
+			return netip.Prefix{}, err
+		}
+		return prefix.Masked(), nil
+	}
+	address, err := netip.ParseAddr(text)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	address = address.WithZone("")
+	return netip.PrefixFrom(address, address.BitLen()), nil
+}
+
+// InNetworks reports whether a client address is in one of the networks.
+func InNetworks(client string, networks []netip.Prefix) bool {
+	address, err := netip.ParseAddr(client)
+	if err != nil {
+		return false
+	}
+	address = address.Unmap().WithZone("")
+	for _, network := range networks {
+		if network.Contains(address) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	classRE    = regexp.MustCompile(`^[1-5]xx$`)
+	rangeRE    = regexp.MustCompile(`^(\d{3})-(\d{3})$`)
+	codeRE     = regexp.MustCompile(`^\d{3}$`)
+	durationRE = regexp.MustCompile(`^(\d+(?:\.\d+)?)(ms|s|m)$`)
+	agoRE      = regexp.MustCompile(`^(\d+)([mhd])$`)
+)
+
+func statusTest(value string) (Test, error) {
+	type span struct{ low, high int }
+	var spans []span
+	for part := range strings.SplitSeq(value, ",") {
+		part = strings.ToLower(strings.TrimSpace(part))
+		switch {
+		case classRE.MatchString(part):
+			low := int(part[0]-'0') * 100
+			spans = append(spans, span{low, low + 99})
+		case rangeRE.MatchString(part):
+			m := rangeRE.FindStringSubmatch(part)
+			low, _ := strconv.Atoi(m[1])
+			high, _ := strconv.Atoi(m[2])
+			spans = append(spans, span{low, high})
+		case codeRE.MatchString(part):
+			code, _ := strconv.Atoi(part)
+			spans = append(spans, span{code, code})
+		default:
+			return nil, errorf("status: %q is not a status, a class such as 4xx or a range such as 400-403", part)
+		}
+	}
+	return func(r *logs.Request) bool {
+		for _, s := range spans {
+			if s.low <= r.Status && r.Status <= s.high {
+				return true
+			}
+		}
+		return false
+	}, nil
+}
+
+// Wildcard turns a pattern with *, ? and [...] (as in a shell) into a regular expression for the whole value.
+func Wildcard(pattern string, ignoreCase bool) (*regexp.Regexp, error) {
+	var b strings.Builder
+	if ignoreCase {
+		b.WriteString("(?i)")
+	}
+	b.WriteString("^")
+	for i := 0; i < len(pattern); {
+		c, size := utf8.DecodeRuneInString(pattern[i:])
+		switch c {
+		case '*':
+			b.WriteString(".*")
+		case '?':
+			b.WriteString(".")
+		case '[':
+			// A class, as in a shell: [abc], [a-z], [!abc]; a ] right at the start is part of it.
+			j := i + 1
+			if j < len(pattern) && pattern[j] == '!' {
+				j++
+			}
+			if j < len(pattern) && pattern[j] == ']' {
+				j++
+			}
+			end := strings.IndexByte(pattern[j:], ']')
+			if end < 0 {
+				b.WriteString(`\[`)
+				break
+			}
+			end += j
+			class := pattern[i+1 : end]
+			b.WriteString("[")
+			if strings.HasPrefix(class, "!") {
+				b.WriteString("^")
+				class = class[1:]
+			}
+			b.WriteString(strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `^`, `\^`).Replace(class))
+			b.WriteString("]")
+			size = end + 1 - i
+		default:
+			b.WriteString(regexp.QuoteMeta(string(c)))
+		}
+		i += size
+	}
+	b.WriteString("$")
+	return regexp.Compile(b.String())
+}
+
+func wildcardTest(field func(*logs.Request) string, pattern string, ignoreCase bool) (Test, error) {
+	re, err := Wildcard(pattern, ignoreCase)
+	if err != nil {
+		return nil, errorf("not a pattern: %q", pattern)
+	}
+	return func(r *logs.Request) bool { return re.MatchString(field(r)) }, nil
+}
+
+// ContainsFold reports whether sub (in lower case) is in s, ignoring case.
+func ContainsFold(s, lowerSub string) bool {
+	if lowerSub == "" {
+		return true
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return strings.Contains(strings.ToLower(s), lowerSub)
+		}
+	}
+	n := len(lowerSub)
+	for i := 0; i+n <= len(s); i++ {
+		match := true
+		for j := 0; j < n; j++ {
+			c := s[i+j]
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != lowerSub[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
+func containsTest(field func(*logs.Request) string, value string) (Test, error) {
+	if expression, ok := strings.CutPrefix(value, "~"); ok {
+		re, err := regexp.Compile("(?i)" + expression)
+		if err != nil {
+			return nil, errorf("not a regex: %q (%v)", expression, err)
+		}
+		return func(r *logs.Request) bool { return re.MatchString(field(r)) }, nil
+	}
+	needle := strings.ToLower(value)
+	return func(r *logs.Request) bool { return ContainsFold(field(r), needle) }, nil
+}
+
+// DurationOf reads a duration such as 250ms, 1s, 0.5m.
+func DurationOf(value string) (time.Duration, error) {
+	m := durationRE.FindStringSubmatch(strings.ToLower(strings.TrimSpace(value)))
+	if m == nil {
+		return 0, errorf("slow: %q is not a duration such as 250ms, 1s or 2m", value)
+	}
+	number, _ := strconv.ParseFloat(m[1], 64)
+	unit := map[string]time.Duration{"ms": time.Millisecond, "s": time.Second, "m": time.Minute}[m[2]]
+	return time.Duration(number * float64(unit)), nil
+}
+
+// Moment reads a time in a filter: 30m, 2h or 7d ago, today, yesterday, or a local date and time.
+func Moment(value string, now time.Time) (time.Time, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if m := agoRE.FindStringSubmatch(value); m != nil {
+		number, _ := strconv.Atoi(m[1])
+		unit := map[string]time.Duration{"m": time.Minute, "h": time.Hour, "d": 24 * time.Hour}[m[2]]
+		return now.Add(-time.Duration(number) * unit), nil
+	}
+	local := now.Local()
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.Local)
+	switch value {
+	case "today":
+		return today, nil
+	case "yesterday":
+		return today.AddDate(0, 0, -1), nil
+	}
+	text := strings.Replace(strings.ToUpper(value), " ", "T", 1)
+	for _, layout := range []string{"2006-01-02", "2006-01-02T15", "2006-01-02T15:04", "2006-01-02T15:04:05"} {
+		if t, err := time.ParseInLocation(layout, text, time.Local); err == nil {
+			return t, nil
+		}
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04Z07:00"} {
+		if t, err := time.Parse(layout, text); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, errorf("%q is not a time such as 2h, 7d, today, yesterday or 2026-12-22T14:00", value)
+}
+
+func textTest(value string) Test {
+	needle := strings.ToLower(value)
+	return func(r *logs.Request) bool {
+		return ContainsFold(r.Host, needle) || ContainsFold(r.Path, needle) || strings.Contains(r.Client, needle) ||
+			ContainsFold(r.Agent, needle)
+	}
+}
+
+func clientTest(value string, home []netip.Prefix) (Test, error) {
+	networks := home
+	if strings.EqualFold(value, "home") {
+		if len(home) == 0 {
+			return nil, errorf("client:home: no home addresses are set (TLOG_HOME or --home)")
+		}
+	} else {
+		network, err := ParseNetwork(value)
+		if err != nil {
+			return nil, errorf("client: %q is not an address or network", value)
+		}
+		networks = []netip.Prefix{network}
+	}
+	return func(r *logs.Request) bool { return InNetworks(r.Client, networks) }, nil
+}
+
+func field(name string) func(*logs.Request) string {
+	switch name {
+	case "host":
+		return func(r *logs.Request) string { return r.Host }
+	case "path":
+		return func(r *logs.Request) string { return r.Path }
+	case "method":
+		return func(r *logs.Request) string { return r.Method }
+	case "route":
+		return func(r *logs.Request) string { return r.Router }
+	case "ua":
+		return func(r *logs.Request) string { return r.Agent }
+	default:
+		return func(r *logs.Request) string { return r.Referrer }
+	}
+}
+
+var keys = map[string]bool{
+	"status": true, "host": true, "path": true, "method": true, "route": true, "client": true, "ua": true,
+	"ref": true, "slow": true, "since": true, "until": true,
+}
+
+func test(key, value string, home []netip.Prefix) (Test, error) {
+	switch key {
+	case "status":
+		return statusTest(value)
+	case "host", "method":
+		return wildcardTest(field(key), value, true)
+	case "path":
+		return wildcardTest(field(key), value, false)
+	case "route":
+		if strings.EqualFold(value, "none") {
+			return func(r *logs.Request) bool { return r.Router == "" }, nil
+		}
+		return wildcardTest(field(key), value, true)
+	case "client":
+		return clientTest(value, home)
+	case "ua", "ref":
+		return containsTest(field(key), value)
+	default: // slow
+		threshold, err := DurationOf(value)
+		if err != nil {
+			return nil, err
+		}
+		return func(r *logs.Request) bool { return r.Duration >= threshold }, nil
+	}
+}
+
+// Parse reads a filter. now is the time that since:2h and the like count back from.
+func Parse(text string, now time.Time, home []netip.Prefix) (*Filter, error) {
+	words, err := Split(text)
+	if err != nil {
+		return nil, err
+	}
+	result := &Filter{Text: strings.TrimSpace(text)}
+	for _, word := range words {
+		negate := strings.HasPrefix(word, "-") && len(word) > 1
+		if negate {
+			word = word[1:]
+		}
+		key, value, colon := strings.Cut(word, ":")
+		key = strings.ToLower(key)
+		var t Test
+		switch {
+		case !colon || !keys[key]:
+			t = textTest(word)
+		case value == "":
+			return nil, errorf("%s: needs a value", key)
+		case key == "since" || key == "until":
+			if negate {
+				return nil, errorf("-%s: can't be turned around; use the other one", key)
+			}
+			moment, err := Moment(value, now)
+			if err != nil {
+				return nil, err
+			}
+			if key == "since" {
+				result.Since = moment.UnixNano()
+			} else {
+				result.Until = moment.UnixNano()
+			}
+			continue
+		default:
+			if t, err = test(key, value, home); err != nil {
+				return nil, err
+			}
+		}
+		if negate {
+			inner := t
+			t = func(r *logs.Request) bool { return !inner(r) }
+		}
+		result.Tests = append(result.Tests, t)
+	}
+	return result, nil
+}
+
+// IsError reports whether an error is a filter that can't be used.
+func IsError(err error) bool {
+	var e *Error
+	return errors.As(err, &e)
+}
+
+// Toggle gives the filter text with this word taken out when it's there, or added when it isn't.
+func Toggle(text, word string) string {
+	words, err := Split(text)
+	if err != nil {
+		return text
+	}
+	kept := make([]string, 0, len(words)+1)
+	found := false
+	for _, w := range words {
+		if w == word {
+			found = true
+		} else {
+			kept = append(kept, w)
+		}
+	}
+	if !found {
+		kept = append(kept, word)
+	}
+	return Join(kept)
+}
+
+// Add gives the filter text with these words added, leaving out those that are there already.
+func Add(text string, words ...string) string {
+	have, err := Split(text)
+	if err != nil {
+		return text
+	}
+	for _, word := range words {
+		found := false
+		for _, w := range have {
+			found = found || w == word
+		}
+		if !found {
+			have = append(have, word)
+		}
+	}
+	return Join(have)
+}

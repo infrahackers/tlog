@@ -1,0 +1,605 @@
+package ui
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/summary"
+)
+
+// The terminal's own colours, so tlog fits light and dark themes.
+var (
+	green   = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
+	blue    = lipgloss.NewStyle().Foreground(lipgloss.Color("4"))
+	yellow  = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
+	red     = lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true)
+	muted   = lipgloss.NewStyle().Faint(true)
+	noRoute = lipgloss.NewStyle().Faint(true).Italic(true)
+	bold    = lipgloss.NewStyle().Bold(true)
+	cursor  = lipgloss.NewStyle().Reverse(true)
+	barLine = lipgloss.NewStyle().Reverse(true)
+	keyName = lipgloss.NewStyle().Bold(true)
+)
+
+// Clean makes text from the log safe to show: control characters, which could steer the terminal, are shown as
+// \x1b and the like.
+func Clean(s string) string {
+	safe := true
+	for _, c := range s {
+		if unicode.IsControl(c) {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return s
+	}
+	var b strings.Builder
+	for _, c := range s {
+		if unicode.IsControl(c) {
+			if c < 0x100 {
+				fmt.Fprintf(&b, `\x%02x`, c)
+			} else {
+				fmt.Fprintf(&b, `\u%04x`, c)
+			}
+		} else {
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
+
+// fit makes text exactly width cells wide, cut off with … when it's longer.
+func fit(text string, width int, right bool) string {
+	if width <= 0 {
+		return ""
+	}
+	w := ansi.StringWidth(text)
+	if w > width {
+		return ansi.Truncate(text, width, "…")
+	}
+	pad := strings.Repeat(" ", width-w)
+	if right {
+		return pad + text
+	}
+	return text + pad
+}
+
+func comma(n int) string {
+	s := strconv.Itoa(n)
+	if n < 0 {
+		return "-" + comma(-n)
+	}
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+func statusStyle(status int) lipgloss.Style {
+	switch status / 100 {
+	case 2:
+		return green
+	case 3:
+		return blue
+	case 4:
+		return yellow
+	case 5:
+		return red
+	}
+	return lipgloss.NewStyle()
+}
+
+type column struct {
+	title string
+	width int
+	right bool
+}
+
+// Columns are the columns of the request list for a width. Host and path, and the agent, share what's left.
+func Columns(width int, longTimes bool) []column {
+	timeWidth := 8
+	if longTimes {
+		timeWidth = 14
+	}
+	fixed := []column{{"Time", timeWidth, false}, {"Client", 15, false}, {"St", 3, true}, {"Method", 6, false}}
+	route, ms := column{"Route", 14, false}, column{"ms", 6, true}
+	left := width - route.width - ms.width - 8 // a space between the columns
+	for _, c := range fixed {
+		left -= c.width
+	}
+	target := max(left*3/5, 12)
+	agent := max(left-target, 0)
+	if agent < 12 {
+		return append(fixed, column{"Host / path", max(left, 12), false}, route, ms)
+	}
+	return append(fixed, column{"Host / path", target, false}, route, ms, column{"Agent", agent, false})
+}
+
+func (m *Model) longTimes() bool {
+	if len(m.view) == 0 {
+		return false
+	}
+	now := m.now()
+	oldest := m.view[len(m.view)-1].When()
+	return oldest.Year() != now.Year() || oldest.YearDay() != now.YearDay()
+}
+
+func (m *Model) requestLine(r *logs.Request, columns []column, longTimes, selected bool) string {
+	layout := "15:04:05"
+	if longTimes {
+		layout = "01-02 15:04:05"
+	}
+	host := r.Host
+	if host == "" {
+		host = "-"
+	}
+	router := r.Router
+	if router == "" {
+		router = "· no route ·"
+	}
+	agent := r.Agent
+	if agent == "" {
+		agent = "-"
+	}
+	values := []string{
+		r.When().Format(layout), Clean(r.Client), strconv.Itoa(r.Status), Clean(r.Method), Clean(host + r.Path),
+		Clean(router), strconv.FormatInt(r.Duration.Milliseconds(), 10), Clean(agent),
+	}
+	cells := make([]string, len(columns))
+	for i, c := range columns {
+		cells[i] = fit(values[i], c.width, c.right)
+	}
+	line := strings.Join(cells, " ")
+	switch {
+	case selected:
+		return cursor.Render(fit(line, m.width, false))
+	case m.isHome(r.Client):
+		return muted.Render(line)
+	case r.Router == "":
+		return noRoute.Render(line)
+	}
+	cells[2] = statusStyle(r.Status).Render(cells[2])
+	if r.Duration >= Slow {
+		cells[6] = red.Render(cells[6])
+	}
+	return strings.Join(cells, " ")
+}
+
+// View draws the browser.
+func (m *Model) View() tea.View {
+	lines := []string{m.barView(), m.input.View(), m.tabsView()}
+	var content []string
+	switch {
+	case m.details != nil:
+		content = m.detailsView()
+	case m.tab == tabRequests:
+		content = m.requestsView()
+	case m.tab == tabSummary:
+		content = m.summaryView()
+	default:
+		content = m.groupsView()
+	}
+	height := m.contentHeight()
+	for len(content) < height {
+		content = append(content, "")
+	}
+	lines = append(lines, content[:height]...)
+	lines = append(lines, m.countsView(), m.keysView())
+	for i, line := range lines {
+		lines[i] = ansi.Truncate(line, m.width, "")
+	}
+	v := tea.NewView(strings.Join(lines, "\n"))
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	v.WindowTitle = "tlog — " + m.cfg.Name
+	return v
+}
+
+func (m *Model) barView() string {
+	parts := []string{"tlog — " + m.cfg.Name}
+	if m.log != nil {
+		n := comma(len(m.log.Requests)) + " requests"
+		inputs := len(m.log.Inputs)
+		switch {
+		case m.cfg.Folder && inputs == 1:
+			n += " today"
+		case m.cfg.Folder:
+			n += fmt.Sprintf(" in today and %d days", inputs-1)
+		case inputs == 1 && m.log.Inputs[0].Stdin():
+			n += " from standard input"
+		case inputs == 1:
+			n += " in " + m.log.Inputs[0].Path
+		default:
+			n += fmt.Sprintf(" in %d files", inputs)
+		}
+		parts = append(parts, n)
+	}
+	parts = append(parts, Ranges[m.rangeIndex].Name)
+	if m.following {
+		parts = append(parts, "following")
+	}
+	if m.status != "" {
+		parts = append(parts, m.status)
+	}
+	return barLine.Render(fit(" "+strings.Join(parts, " · "), m.width, false))
+}
+
+func (m *Model) tabsView() string {
+	var b strings.Builder
+	b.WriteString(" ")
+	for i, name := range tabNames {
+		if tab(i) == m.tab && m.details == nil {
+			b.WriteString(cursor.Render(" " + name + " "))
+		} else {
+			b.WriteString(" " + name + " ")
+		}
+	}
+	return b.String()
+}
+
+func (m *Model) countsView() string {
+	if m.notice != "" {
+		return red.Render(" " + m.notice)
+	}
+	var b strings.Builder
+	b.WriteString(" ")
+	for _, c := range []struct {
+		name  string
+		style lipgloss.Style
+	}{{"2xx", green}, {"3xx", blue}, {"4xx", yellow}, {"5xx", red}} {
+		b.WriteString(c.style.Render(c.name) + " " + comma(m.summary.Statuses[c.name]) + "  ")
+	}
+	b.WriteString(fmt.Sprintf("· no route %s  · %s shown", comma(m.summary.NoRoute), comma(len(m.view))))
+	if m.log != nil && m.log.Skipped > 0 {
+		b.WriteString(fmt.Sprintf("  · skipped %s lines that aren't JSON", comma(m.log.Skipped)))
+	}
+	return muted.Render(b.String())
+}
+
+func (m *Model) keysView() string {
+	var keys [][2]string
+	switch {
+	case m.editing:
+		keys = [][2]string{{"enter", "Apply"}, {"esc", "Cancel"}, {"tlog help filter", "the words"}}
+	case m.details != nil:
+		keys = [][2]string{{"esc", "Back"}, {"c", "This client"}, {"h", "This host"}, {"p", "This path"}, {"r", "Raw JSON"}}
+	default:
+		switch m.tab {
+		case tabRequests:
+			keys = [][2]string{{"enter", "Details"}}
+		case tabSummary:
+			keys = [][2]string{{"tab", "Next list"}, {"enter", "Filter on it"}}
+		case tabGroups:
+			keys = [][2]string{{"g", "Next field"}, {"enter", "Filter on it"}}
+		}
+		keys = append(keys, [][2]string{{"f", "Filter"}, {"4", "4xx"}, {"5", "5xx"}, {"n", "No route"}, {"t", "Time"},
+			{"s", "Summary"}, {"g", "Group by"}, {"F", "Follow"}, {"r", "Reload"}, {"q", "Quit"}}...)
+		if m.tab == tabGroups { // g is already there
+			keys = slices.DeleteFunc(keys, func(k [2]string) bool { return k[1] == "Group by" })
+		}
+	}
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = keyName.Render(k[0]) + " " + k[1]
+	}
+	return " " + strings.Join(parts, "  ")
+}
+
+func (m *Model) requestsView() []string {
+	if m.log == nil {
+		return []string{"", "  " + m.status}
+	}
+	if len(m.view) == 0 {
+		return []string{"", "  No requests in this filter."}
+	}
+	longTimes := m.longTimes()
+	columns := Columns(m.width, longTimes)
+	titles := make([]string, len(columns))
+	for i, c := range columns {
+		titles[i] = fit(c.title, c.width, c.right)
+	}
+	lines := []string{bold.Render(strings.Join(titles, " "))}
+	end := min(m.requests.top+m.listHeight(), len(m.view))
+	for i := m.requests.top; i < end; i++ {
+		lines = append(lines, m.requestLine(m.view[i], columns, longTimes, i == m.requests.cursor))
+	}
+	return lines
+}
+
+func (m *Model) groupsView() []string {
+	if m.log == nil {
+		return []string{"", "  " + m.status}
+	}
+	by := summary.Fields[m.groupField]
+	title := fmt.Sprintf(" Grouped by %s · %s groups", summary.FieldNames[by], comma(m.groupCount))
+	if m.groupCount > len(m.groups) {
+		title += fmt.Sprintf(", the %s with the most requests", comma(len(m.groups)))
+	}
+	lines := []string{bold.Render(title) + muted.Render(" · g next field · enter filters on a row")}
+	if m.groupsBy != by || m.groupsGen != m.gen {
+		return append(lines, "", "  grouping…")
+	}
+	fixed := []column{{"Requests", 9, true}, {"2xx", 7, true}, {"3xx", 7, true}, {"4xx", 7, true}, {"5xx", 7, true},
+		{"Hosts", 6, true}, {"First", 11, false}, {"Last", 11, false}}
+	valueWidth := m.width - 2 - len(fixed)
+	for _, c := range fixed {
+		valueWidth -= c.width
+	}
+	name := strings.SplitN(summary.FieldNames[by], " (", 2)[0]
+	columns := append([]column{{strings.ToUpper(name[:1]) + name[1:], max(valueWidth, 12), false}}, fixed...)
+	titles := make([]string, len(columns))
+	for i, c := range columns {
+		titles[i] = fit(c.title, c.width, c.right)
+	}
+	lines = append(lines, bold.Render(" "+strings.Join(titles, " ")))
+	end := min(m.groupList.top+m.contentHeight()-2, len(m.groups))
+	for i := m.groupList.top; i < end; i++ {
+		g := m.groups[i]
+		value := Clean(g.Value)
+		if value == "" {
+			value = "-"
+			if by == "route" {
+				value = "· no route ·"
+			}
+		}
+		values := []string{value, comma(g.Requests)}
+		for _, n := range g.Statuses {
+			if n == 0 {
+				values = append(values, "")
+			} else {
+				values = append(values, comma(n))
+			}
+		}
+		values = append(values, comma(g.Hosts), time.Unix(0, g.First).Format("01-02 15:04"),
+			time.Unix(0, g.Last).Format("01-02 15:04"))
+		cells := make([]string, len(columns))
+		for j, c := range columns {
+			cells[j] = fit(values[j], c.width, c.right)
+		}
+		line := " " + strings.Join(cells, " ")
+		if i == m.groupList.cursor {
+			line = cursor.Render(fit(line, m.width, false))
+		} else {
+			for j, style := range []lipgloss.Style{green, blue, yellow, red} {
+				cells[2+j] = style.Render(cells[2+j])
+			}
+			line = " " + strings.Join(cells, " ")
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// A section is one of the summary's lists.
+type section struct {
+	title   string
+	columns []column
+	rows    []sectionRow
+}
+
+type sectionRow struct {
+	values []string
+	term   string // the filter words for Enter
+	mark   lipgloss.Style
+}
+
+func percent(n, total int) string {
+	if total == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%.1f", 100*float64(n)/float64(total))
+}
+
+func (m *Model) sections() []section {
+	s := m.summary
+	statuses := section{title: "Status", columns: []column{{"Status", 9, false}, {"Requests", 9, true}, {"%", 6, true}}}
+	for _, class := range summary.Classes {
+		n := s.Statuses[class]
+		if class == "other" && n == 0 {
+			continue
+		}
+		term := "status:" + class
+		if class == "other" {
+			term = ""
+		}
+		statuses.rows = append(statuses.rows, sectionRow{values: []string{class, comma(n), percent(n, s.Total)}, term: term})
+	}
+	statuses.rows = append(statuses.rows, sectionRow{
+		values: []string{"no route", comma(s.NoRoute), percent(s.NoRoute, s.Total)}, term: "route:none",
+	})
+
+	hosts := section{title: "Host", columns: []column{{"Host", 20, false}, {"Requests", 9, true}}}
+	for _, h := range s.Hosts {
+		hosts.rows = append(hosts.rows, sectionRow{values: []string{orDash(h.Value), comma(h.N)}, term: summary.Term("host", h.Value)})
+	}
+	clients := section{title: "Client", columns: []column{{"Client", 20, false}, {"Requests", 9, true}, {"4xx", 6, true}, {"", 11, false}}}
+	for _, c := range s.Clients {
+		mark, style := "", lipgloss.NewStyle()
+		switch {
+		case c.Home:
+			mark, style = "home", muted
+		case c.Scanner():
+			mark, style = "⚑ scanner?", red
+		}
+		errors := fmt.Sprintf("%.0f %%", 100*float64(c.Errors)/float64(max(c.Requests, 1)))
+		clients.rows = append(clients.rows, sectionRow{
+			values: []string{c.Client, comma(c.Requests), errors, mark}, term: summary.Term("client", c.Client), mark: style,
+		})
+	}
+	paths := section{title: "Path with most 4xx", columns: []column{{"Path with most 4xx", 20, false}, {"4xx", 7, true}, {"Clients", 8, true}}}
+	for _, p := range s.ErrorPaths {
+		paths.rows = append(paths.rows, sectionRow{
+			values: []string{p.Path, comma(p.N), comma(p.Clients)}, term: summary.Term("path", p.Path) + " status:4xx",
+		})
+	}
+	agents := section{title: "Agent", columns: []column{{"Agent", 20, false}, {"Requests", 9, true}}}
+	for _, a := range s.Agents {
+		agents.rows = append(agents.rows, sectionRow{values: []string{orDash(a.Value), comma(a.N)}, term: summary.Term("agent", a.Value)})
+	}
+	return []section{statuses, hosts, clients, paths, agents}
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// render draws a section at a width: the first column takes what the others leave.
+func (m *Model) renderSection(index int, s section, width int) []string {
+	columns := append([]column(nil), s.columns...)
+	rest := len(columns) - 1
+	for _, c := range columns[1:] {
+		rest += c.width
+	}
+	columns[0].width = max(width-rest, 8)
+	cells := func(values []string) []string {
+		out := make([]string, len(columns))
+		for i, c := range columns {
+			out[i] = fit(Clean(values[i]), c.width, c.right)
+		}
+		return out
+	}
+	titles := make([]string, len(columns))
+	for i, c := range columns {
+		titles[i] = c.title
+	}
+	lines := []string{bold.Render(strings.Join(cells(titles), " "))}
+	for i, row := range s.rows {
+		c := cells(row.values)
+		line := strings.Join(c, " ")
+		switch {
+		case index == m.section && i == m.sumRows[index]:
+			line = cursor.Render(line)
+		case row.mark.GetForeground() != nil || row.mark.GetFaint():
+			last := len(c) - 1
+			c[last] = row.mark.Render(c[last])
+			line = strings.Join(c, " ")
+		}
+		lines = append(lines, line)
+	}
+	if len(s.rows) == 0 {
+		lines = append(lines, muted.Render(fit("none", width, false)))
+	}
+	for i := range lines {
+		lines[i] = fit(lines[i], width, false)
+	}
+	return lines
+}
+
+func joinColumns(parts ...[]string) []string {
+	height := 0
+	for _, p := range parts {
+		height = max(height, len(p))
+	}
+	out := make([]string, height)
+	for i := range out {
+		var b strings.Builder
+		b.WriteString(" ")
+		for j, p := range parts {
+			if j > 0 {
+				b.WriteString("   ")
+			}
+			if i < len(p) {
+				b.WriteString(p[i])
+			} else if len(p) > 0 {
+				b.WriteString(strings.Repeat(" ", ansi.StringWidth(p[0])))
+			}
+		}
+		out[i] = b.String()
+	}
+	return out
+}
+
+// Sparkline draws values as bars, height lines high and width wide.
+func Sparkline(values []int, width, height int) []string {
+	if len(values) == 0 || width <= 0 {
+		return nil
+	}
+	peak := 0
+	for _, v := range values {
+		peak = max(peak, v)
+	}
+	bars := []rune(" ▁▂▃▄▅▆▇█")
+	cols := make([]int, width) // in eighths of a line
+	for x := range cols {
+		v := values[x*len(values)/width]
+		if peak > 0 {
+			cols[x] = (v*8*height + peak - 1) / peak
+		}
+	}
+	lines := make([]string, height)
+	for row := range height {
+		base := (height - 1 - row) * 8
+		var b strings.Builder
+		for _, c := range cols {
+			b.WriteRune(bars[max(min(c-base, 8), 0)])
+		}
+		lines[row] = b.String()
+	}
+	return lines
+}
+
+func (m *Model) summaryView() []string {
+	if m.log == nil {
+		return []string{"", "  " + m.status}
+	}
+	s := m.summary
+	if s.Total == 0 {
+		return []string{"", "  No requests in this filter."}
+	}
+	peak := 0
+	for _, n := range s.Timeline {
+		peak = max(peak, n)
+	}
+	title := fmt.Sprintf(" Requests per %s · %s – %s · busiest %s", summary.BucketName(s.Bucket),
+		s.First.Format("01-02 15:04"), s.Last.Format("01-02 15:04"), comma(peak))
+	lines := []string{bold.Render(title)}
+	width := m.width - 2
+	// Each bucket as wide as the others: a whole number of columns, or one column for several buckets.
+	sparkWidth := width
+	if per := width / len(s.Timeline); per >= 1 {
+		sparkWidth = per * len(s.Timeline)
+	}
+	for _, line := range Sparkline(s.Timeline, sparkWidth, 3) {
+		lines = append(lines, " "+blue.Render(line))
+	}
+	lines = append(lines, "")
+	sections := m.sections()
+	inner := width - 6
+	statusWidth := 26
+	hostWidth := max((inner-statusWidth)*2/5, 20)
+	clientWidth := max(inner-statusWidth-hostWidth, 30)
+	top := joinColumns(m.renderSection(0, sections[0], statusWidth), m.renderSection(1, sections[1], hostWidth),
+		m.renderSection(2, sections[2], clientWidth))
+	pathWidth := max((width-3)*2/5, 24)
+	bottom := joinColumns(m.renderSection(3, sections[3], pathWidth), m.renderSection(4, sections[4], width-3-pathWidth))
+	// Scroll so that the row with the cursor is in view: below its list's titles.
+	focus := len(lines) + 1 + m.sumRows[m.section]
+	if m.section >= 3 {
+		focus += len(top) + 1
+	}
+	lines = append(lines, top...)
+	lines = append(lines, "")
+	lines = append(lines, bottom...)
+	height := m.contentHeight()
+	if focus >= m.sumScroll+height {
+		m.sumScroll = focus - height + 1
+	}
+	if focus < m.sumScroll {
+		m.sumScroll = focus
+	}
+	m.sumScroll = max(min(m.sumScroll, len(lines)-height), 0)
+	return lines[m.sumScroll:]
+}

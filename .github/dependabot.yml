@@ -1,0 +1,16 @@
+version: 2
+
+# Bubble Tea, Bubbles and Lip Gloss (go.mod), and the actions, which are pinned to commits.
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      charm:
+        patterns: ["charm.land/*", "github.com/charmbracelet/*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

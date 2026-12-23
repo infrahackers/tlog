@@ -1,0 +1,108 @@
+# tlog
+
+A terminal browser for Traefik's access log in JSON (`accessLog.format: json`), in the spirit of goaccess: give it
+log files, a log folder or a pipe, and it answers what you ask that log. Who is hammering a site, which scanners probe
+for which paths, which hosts get requests without a route, what fails or is slow. One static binary, written in Go
+with [Bubble Tea](https://github.com/charmbracelet/bubbletea), with nothing to install next to it.
+
+```
+ tlog — web1 · 48,213 requests in today and 6 days · last 24 h
+ filter: status:4xx -client:home
+  Requests  Summary  Group by
+ Time     Client           St Method Host / path                      Route            ms Agent
+ 14:02:29 203.0.113.7     404 GET    www.example.org/.env             site-1            1 curl/8.0
+ 14:02:26 198.51.100.9    404 GET    192.0.2.10/                      · no route ·      0 zgrab/0.x
+ 2xx 0  3xx 0  4xx 1,302  5xx 0  · no route 610  · 1,302 shown
+ enter Details  f Filter  4 4xx  5 5xx  n No route  t Time  s Summary  g Group by  F Follow  r Reload  q Quit
+```
+
+## Using it
+
+```sh
+tlog                                         # today and the rotated days in /var/log/traefik (or TLOG_LOGS)
+tlog /var/log/traefik/access.log             # one file
+tlog /var/log/traefik/access.log*            # files, gzipped or not
+zcat access.log-*.gz | tlog -                # standard input
+tlog -f 'status:5xx since:2h'                # with a filter to start with
+
+tlog list -f route:none                      # print the requests, oldest first
+tlog summary -f -client:home                 # print the summary
+tlog top network -f status:4xx               # print the requests grouped by a field
+tlog help filter                             # the filter words
+```
+
+Options: `-f`/`--filter` the filter, `--home` your own addresses and networks, comma-separated (or `TLOG_HOME`), for
+`client:home`, and `--name` the name in the top bar (or `TLOG_NAME`; the host name). The log is usually root's, so on
+a server: `sudo tlog`.
+
+**Requests** are newest first, a line each: the status in colour (4xx yellow, 5xx red), requests that matched no route
+in grey, a duration of a second or more in red, and your own addresses greyed out. ↑ ↓, Page up/down, Home (newest)
+and End (oldest) move, and so do the mouse wheel and a click. Enter (or a double click) opens a request with all its
+fields: the protocol, how long the app took and how long Traefik, whether the status came from the app or from Traefik
+(a middleware such as geogate, or no answer), the service it went to, TLS and the referrer. There, `c`, `h` and `p`
+filter on its client, host or path, `r` shows the raw JSON and Esc goes back.
+
+**The filter** has words that all have to match: `status:4xx`, `host:shop.*`, `path:/wp-*`, `method:POST`,
+`route:none`, `client:203.0.113.0/24`, `client:home`, `ua:bot` (`ua:~regex`), `ref:search`, `slow:1s`, `since:2h`,
+`until:2026-12-22T14:00`, and plain words, which are looked for in the host, path, client and agent. A leading `-` turns
+a word around; values with spaces go in quotes. `f` or `/` edits it, Enter applies it, Esc leaves it as it was. `4`, `5`
+and `n` switch 4xx, 5xx and no route on and off; `t` goes through the time ranges (all days, last 24 h, last hour,
+today, last 7 days).
+
+**Summary** (`s`) shows the requests in the filter over time, by status, and the top hosts, clients, paths with 4xx
+and agents. A client that sent at least 20 requests, nearly all of them 4xx or to a host without a route, is marked as
+a possible scanner. Tab goes to the next list; Enter on a row adds it to the filter and goes back to the requests.
+
+**Group by** (`g`) counts the requests in the filter per client, client network (a /24, or a /48 for IPv6), host, path,
+route, agent or status, with their statuses, how many hosts and the first and last time; `g` again goes to the next
+field. Enter on a row filters on it.
+
+**Follow** (`F`) reads the new lines of the files that aren't gzipped every second and puts those in the filter on top,
+like `tail -f`. At the top the newest come into view; further down, the cursor stays on the request it was on. While
+following, the summary and the groups are made again at most every 5 seconds. When the log is rotated at midnight,
+tlog reads everything again. Standard input is read to its end and can't be followed.
+
+`r` reads the files again. Lines that aren't JSON requests, such as those from before the log was switched to JSON,
+are skipped and counted. Text from the log is shown with its control characters escaped, so a request can't steer
+your terminal.
+
+A month of a busy server fits: a million requests are read in under a second, in about 300 MB. A request keeps only
+what the lists show; its details are read from its line in the file when it's opened.
+
+## Installing
+
+Each release has `tlog` for Linux (amd64, arm64) and macOS (arm64), and `SHA256SUMS`:
+
+```sh
+version=X.Y.Z
+curl -fsSLO "https://github.com/infrahackers/tlog/releases/download/v$version/tlog-linux-amd64"
+curl -fsSLO "https://github.com/infrahackers/tlog/releases/download/v$version/SHA256SUMS"
+sha256sum --ignore-missing -c SHA256SUMS && sudo install -m 0755 tlog-linux-amd64 /usr/local/bin/tlog
+```
+
+With Ansible, `ansible.builtin.get_url` checks it against `SHA256SUMS` itself:
+
+```yaml
+- name: Ensure tlog is installed
+  ansible.builtin.get_url:
+    url: "https://github.com/infrahackers/tlog/releases/download/v{{ tlog_version }}/tlog-linux-amd64"
+    checksum: "sha256:https://github.com/infrahackers/tlog/releases/download/v{{ tlog_version }}/SHA256SUMS"
+    dest: /usr/local/bin/tlog
+    mode: "0755"
+```
+
+## Development
+
+```sh
+go test -race ./...                               # the tests
+gofmt -l . && go vet ./...
+go run ./internal/sample/cmd /tmp/logs 2000 4     # made-up logs to try it on
+go run . --home 198.51.100.200 /tmp/logs
+```
+
+## Releases
+
+A tag `vX.Y.Z` on a commit of `main` publishes the release `X.Y.Z` with the binaries and their checksums
+(`.github/workflows/release.yml`), after the formatting check, `go vet` and the tests. A tag elsewhere, or a version
+that exists already, fails: a published version is never replaced. Servers pin the version in their playbook, and
+Renovate there proposes a newer one.

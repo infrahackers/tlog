@@ -1,0 +1,136 @@
+package summary
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/infrahackers/tlog/internal/filter"
+	"github.com/infrahackers/tlog/internal/logs"
+)
+
+var start = time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+
+func request(minutes int, client string, status int, path, router string) *logs.Request {
+	return &logs.Request{
+		Time: start.Add(time.Duration(minutes) * time.Minute).UnixNano(), Client: client, Status: status,
+		Method: "GET", Host: "a.example", Path: path, Router: router, Agent: "x",
+	}
+}
+
+func TestMake(t *testing.T) {
+	var requests []*logs.Request
+	for i := range 25 {
+		requests = append(requests, request(i, "203.0.113.7", 404, fmt.Sprintf("/probe%d", i%3), "site"))
+	}
+	requests = append(requests, request(30, "198.51.100.200", 200, "/", "site"), request(40, "192.0.2.1", 502, "/", ""))
+	s := Make(requests, func(c string) bool { return c == "198.51.100.200" }, 10)
+	if s.Total != 27 || s.Statuses["4xx"] != 25 || s.Statuses["2xx"] != 1 || s.Statuses["5xx"] != 1 || s.NoRoute != 1 {
+		t.Errorf("counts: %+v", s)
+	}
+	if s.Bucket != time.Minute || len(s.Timeline) != 41 {
+		t.Errorf("timeline: %v, %d", s.Bucket, len(s.Timeline))
+	}
+	if c := s.Clients[0]; c.Client != "203.0.113.7" || !c.Scanner() || c.Errors != 25 {
+		t.Errorf("scanner: %+v", c)
+	}
+	if c := s.Clients[2]; c.Client != "198.51.100.200" || !c.Home || c.Scanner() { // equal counts by address
+		t.Errorf("home: %+v", c)
+	}
+	if p := s.ErrorPaths[0]; p.Path != "/probe0" || p.N != 9 || p.Clients != 1 {
+		t.Errorf("paths: %+v", s.ErrorPaths)
+	}
+	empty := Make(nil, func(string) bool { return false }, 10)
+	if empty.Total != 0 || empty.Statuses["2xx"] != 0 {
+		t.Errorf("empty: %+v", empty)
+	}
+	empty.Add(requests[0])
+	if empty.Total != 1 || empty.Statuses["4xx"] != 1 {
+		t.Errorf("add: %+v", empty)
+	}
+}
+
+func TestBuckets(t *testing.T) {
+	month := []*logs.Request{request(0, "a", 200, "/", "r"), request(31*24*60-1, "a", 200, "/", "r")}
+	s := Make(month, func(string) bool { return false }, 10)
+	if s.Bucket != 24*time.Hour || len(s.Timeline) > 32 {
+		t.Errorf("a month: %v, %d bars", s.Bucket, len(s.Timeline))
+	}
+	for d, want := range map[time.Duration]string{5 * time.Minute: "5 min", 3 * time.Hour: "3 h", 24 * time.Hour: "day"} {
+		if BucketName(d) != want {
+			t.Errorf("%v: %s", d, BucketName(d))
+		}
+	}
+}
+
+func TestNetwork(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.0.2.77": "192.0.2.0/24", "2001:db8:1:2::5": "2001:db8:1::/48", "::ffff:192.0.2.1": "192.0.2.0/24",
+		"not an address": "not an address",
+	} {
+		if got := Network(in); got != want {
+			t.Errorf("%s: %s", in, got)
+		}
+	}
+}
+
+func TestGroupBy(t *testing.T) {
+	requests := []*logs.Request{
+		request(10, "192.0.2.1", 200, "/", "r"),
+		request(30, "192.0.2.2", 404, "/", "r"),
+		request(20, "192.0.2.1", 503, "/", "r"),
+		request(5, "198.51.100.1", 301, "/", "r"),
+	}
+	requests[1].Host = "b.example"
+	rows, count := GroupBy(requests, "network", GroupLimit)
+	if count != 2 || rows[0].Value != "192.0.2.0/24" || rows[0].Requests != 3 || rows[0].Statuses != [4]int{1, 0, 1, 1} ||
+		rows[0].Hosts != 2 || rows[0].First != requests[0].Time || rows[0].Last != requests[1].Time {
+		t.Errorf("%+v", rows)
+	}
+	rows, count = GroupBy(requests, "client", 1)
+	if len(rows) != 1 || count != 3 || rows[0].Value != "192.0.2.1" {
+		t.Errorf("limit: %+v %d", rows, count)
+	}
+}
+
+// Every term matches exactly the requests of its group.
+func TestTermsMatchTheirGroup(t *testing.T) {
+	requests := []*logs.Request{
+		request(1, "192.0.2.1", 200, "/a*b[1]", "r"),
+		request(2, "192.0.2.1", 200, "/other", "r"),
+		request(3, "192.0.2.1", 404, "/x", ""),
+		request(4, "2001:db8::5", 200, "/it's here", "shop-1"),
+		request(5, "192.0.2.1", 200, "/", "r"),
+		request(6, "192.0.2.1", 200, "/", "r"),
+	}
+	requests[2].Host = "192.0.2.10"
+	requests[4].Agent = "Mozilla/5.0 (X11) Firefox/140.0"
+	requests[5].Agent = "Mozilla/5.0 (X11) Firefox/140.0 extra"
+	for _, by := range Fields {
+		rows, _ := GroupBy(requests, by, GroupLimit)
+		for _, g := range rows {
+			term := Term(by, g.Value)
+			if term == "" {
+				continue
+			}
+			f, err := filter.Parse(term, time.Now(), nil)
+			if err != nil {
+				t.Fatalf("%s %q: %q: %v", by, g.Value, term, err)
+			}
+			n := 0
+			for _, r := range requests {
+				if f.Match(r) {
+					n++
+				}
+			}
+			if n != g.Requests {
+				t.Errorf("%s %q: %q matches %d, not %d", by, g.Value, term, n, g.Requests)
+			}
+		}
+	}
+	for _, c := range [][2]string{{"agent", ""}, {"client", "garbage"}, {"path", ""}, {"status", "0"}} {
+		if Term(c[0], c[1]) != "" {
+			t.Errorf("%v: %q", c, Term(c[0], c[1]))
+		}
+	}
+}

@@ -1,0 +1,236 @@
+// Command tlog browses Traefik's JSON access log in the terminal.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"syscall"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/infrahackers/tlog/internal/filter"
+	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/summary"
+	"github.com/infrahackers/tlog/internal/ui"
+)
+
+// version is set when a release is built.
+var version = "dev"
+
+const usage = `tlog: browse Traefik's JSON access log (accessLog.format: json).
+
+    tlog [OPTIONS] [FILE...]              the browser
+    tlog list [OPTIONS] [FILE...]         print the requests, oldest first
+    tlog summary [OPTIONS] [FILE...]      print the summary
+    tlog top FIELD [OPTIONS] [FILE...]    print the requests grouped by client, network, host, path, route,
+                                          agent or status
+    tlog help [filter]                    this, or the filter words
+
+FILE is an access log, gzipped or not, a folder with access.log and its rotated days, or - for standard input:
+
+    tlog /var/log/traefik/access.log
+    tlog /var/log/traefik/access.log*
+    zcat /var/log/traefik/access.log-*.gz | tlog -
+
+Without FILE, tlog reads the folder in TLOG_LOGS, or /var/log/traefik: today and the rotated days.
+
+Options:
+    -f, --filter TEXT   the filter to start with, such as 'status:4xx since:2h' (tlog help filter)
+    --home LIST         your own addresses and networks, comma-separated, for client:home (TLOG_HOME)
+    --name NAME         the name in the top bar (TLOG_NAME, or the host name)
+    -v, --version       the version
+`
+
+type options struct {
+	command string
+	field   string
+	filter  []string
+	home    string
+	name    string
+	files   []string
+}
+
+func parseArgs(args []string) (options, error) {
+	o := options{home: os.Getenv("TLOG_HOME"), name: os.Getenv("TLOG_NAME")}
+	if len(args) > 0 {
+		switch args[0] {
+		case "list", "summary", "top", "help":
+			o.command, args = args[0], args[1:]
+		}
+	}
+	if o.command == "top" {
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+			return o, fmt.Errorf("top needs a field: %s", strings.Join(summary.Fields, ", "))
+		}
+		o.field, args = args[0], args[1:]
+		if _, ok := summary.FieldNames[o.field]; !ok {
+			return o, fmt.Errorf("top needs a field: %s", strings.Join(summary.Fields, ", "))
+		}
+	}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		value := func() (string, error) {
+			if name, v, ok := strings.Cut(arg, "="); ok && strings.HasPrefix(name, "--") {
+				return v, nil
+			}
+			if i+1 >= len(args) {
+				return "", fmt.Errorf("%s needs a value", arg)
+			}
+			i++
+			return args[i], nil
+		}
+		name, _, _ := strings.Cut(arg, "=")
+		var err error
+		switch {
+		case arg == "--":
+			o.files = append(o.files, args[i+1:]...)
+			i = len(args)
+		case name == "-f" || name == "--filter":
+			var v string
+			v, err = value()
+			o.filter = append(o.filter, v)
+		case name == "--home":
+			o.home, err = value()
+		case name == "--name":
+			o.name, err = value()
+		case arg == "-v" || arg == "--version":
+			o.command = "version"
+		case arg == "-h" || arg == "--help":
+			o.command = "help"
+		case strings.HasPrefix(arg, "-") && arg != "-":
+			err = fmt.Errorf("unknown option %s (tlog help)", arg)
+		default:
+			o.files = append(o.files, arg)
+		}
+		if err != nil {
+			return o, err
+		}
+	}
+	return o, nil
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	o, err := parseArgs(args)
+	if err != nil {
+		fmt.Fprintln(stderr, "tlog:", err)
+		return 2
+	}
+	switch o.command {
+	case "help":
+		if len(o.files) > 0 && o.files[0] == "filter" {
+			fmt.Fprint(stdout, filter.Help)
+		} else {
+			fmt.Fprint(stdout, usage)
+		}
+		return 0
+	case "version":
+		fmt.Fprintln(stdout, "tlog", version)
+		return 0
+	}
+	home, err := filter.ParseNetworks(o.home)
+	if err != nil {
+		fmt.Fprintln(stderr, "tlog: home addresses:", err)
+		return 2
+	}
+	text := strings.Join(o.filter, " ")
+	chosen, err := filter.Parse(text, time.Now(), home)
+	if err != nil {
+		fmt.Fprintln(stderr, "tlog:", err)
+		return 2
+	}
+	folder := len(o.files) == 0
+	if folder {
+		o.files = []string{logs.DefaultFolder()}
+	} else if len(o.files) == 1 {
+		info, err := os.Stat(o.files[0])
+		folder = err == nil && info.IsDir()
+	}
+	if inputs, err := logs.Inputs(o.files); err != nil {
+		fmt.Fprintln(stderr, "tlog:", explain(err))
+		return 2
+	} else if stdinCount(inputs) > 1 {
+		fmt.Fprintln(stderr, "tlog: - can be given once")
+		return 2
+	}
+
+	if o.command == "" {
+		name := o.name
+		if name == "" {
+			name, _ = os.Hostname()
+		}
+		files := o.files
+		model := ui.New(ui.Config{
+			Inputs: func() ([]logs.Input, error) { return logs.Inputs(files) },
+			Stdin:  stdin, Folder: folder, Home: home, Name: name, Filter: text,
+		})
+		if _, err := tea.NewProgram(model).Run(); err != nil {
+			fmt.Fprintln(stderr, "tlog:", err)
+			return 1
+		}
+		if model.Err() != nil {
+			fmt.Fprintln(stderr, "tlog:", explain(model.Err()))
+			return 1
+		}
+		return 0
+	}
+
+	inputs, _ := logs.Inputs(o.files)
+	log, err := logs.Read(inputs, stdin, nil)
+	if err != nil {
+		fmt.Fprintln(stderr, "tlog:", explain(err))
+		return 1
+	}
+	var matching []*logs.Request
+	for _, r := range log.Requests {
+		if chosen.Match(r) {
+			matching = append(matching, r)
+		}
+	}
+	isHome := func(client string) bool { return filter.InNetworks(client, home) }
+	switch o.command {
+	case "list":
+		err = printList(stdout, matching)
+	case "summary":
+		err = printSummary(stdout, summary.Make(matching, isHome, 10))
+	case "top":
+		rows, count := summary.GroupBy(matching, o.field, 100)
+		err = printGroups(stdout, rows, count, o.field)
+	}
+	if err != nil && !errors.Is(err, syscall.EPIPE) {
+		fmt.Fprintln(stderr, "tlog:", err)
+		return 1
+	}
+	if log.Skipped > 0 {
+		fmt.Fprintf(stderr, "(skipped %d lines that aren't JSON)\n", log.Skipped)
+	}
+	return 0
+}
+
+func stdinCount(inputs []logs.Input) int {
+	n := 0
+	for _, in := range inputs {
+		if in.Stdin() {
+			n++
+		}
+	}
+	return n
+}
+
+// explain adds a hint to errors that need one.
+func explain(err error) string {
+	if errors.Is(err, os.ErrPermission) {
+		return err.Error() + " (the log is usually root's: sudo tlog)"
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return err.Error() + " (give the log files, or set TLOG_LOGS)"
+	}
+	return err.Error()
+}
