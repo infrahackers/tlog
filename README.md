@@ -638,7 +638,7 @@ Good to know for scripts:
 ## Memory
 
 tlog keeps the requests in memory, and a log server often has little to spare. So there is a limit, and tlog asks
-before it goes past it.
+before it goes past it. What it does to need little is in [How tlog keeps memory low](#how-tlog-keeps-memory-low).
 
 **The limit** is half of the memory that is available when tlog starts, and 512 MB at most. It is about all the
 memory that the tlog process takes, not only the requests it keeps.
@@ -697,6 +697,87 @@ Good to know:
 - What comes after reading (the summary, the groups, the patterns) is not asked about.
 - The remedies: read less (`-f since:24h`, or `2` in the browser), or raise the limit (`--max-memory 2G`, or `0`).
 
+### How tlog keeps memory low
+
+For who wants to know what the memory goes to. The code is in `internal/logs` (`table.go`, `request.go`, `read.go`)
+and `internal/memory`.
+
+**Each different text is kept once.** A client, host, path, agent or referrer is in a table of strings, and a
+request holds its number there (32 bits).
+
+- A text is whole or not there: `/product/7` and `/product/8` are two texts, their common start isn't shared.
+- The table is filled by all readers at once, in 128 parts with a lock each. Every reader also remembers the 4,096
+  texts it saw last, and finds those without a lock.
+- A path, agent or referrer is cut at 2 KiB before it goes in.
+- The filter, the summary and the groups keep their answers by those numbers: a bit or a counter for each
+  different text, not for each request.
+
+**A request is 44 bytes, without pointers.** So a list of them is nothing that Go's garbage collector has to look
+through. The requests are in batches of 16,384, so the list grows without being copied.
+
+| Field | Bytes | Holds | Limit |
+| --- | --- | --- | --- |
+| time | 8 | when it started, in nanoseconds | |
+| duration | 4 | microseconds; above 18 minutes milliseconds | 12 days; more counts as that |
+| client, host, path, agent, referrer | 5 × 4 | the text's number in the table | 4 billion different texts |
+| place | 4 + 2, and 6 bits | its file (16 bits) and where its line starts (38 bits) | 65,536 files of 256 GB |
+| status | 2 | as sent | 65,535 |
+| router | 2 | a short number: a log has few | 65,534 routers |
+| method | 1 | a short number | 254 methods |
+| kind | 2 bits | Traefik or nginx | |
+
+A log with more methods or routers than that still has them all: those requests have theirs in a list beside it.
+
+**What isn't kept.**
+
+- The line itself, and its other fields. The details of a request read its line again, from its place in the file.
+- Lines that aren't a JSON request: they're counted.
+- What the filter leaves out, while reading, see
+  [The filter decides what is read](#the-filter-decides-what-is-read):
+  - a file that was last written before `since:` (a minute's margin) isn't opened;
+  - a request outside `since:` and `until:`, or that another word of the filter doesn't match, is dropped before
+    its texts get a number, so those take nothing either;
+  - the browser reads again when a later filter asks for more than that.
+
+**Files are read as a stream**, in blocks of 256 KiB of whole lines that as many readers as there are processors
+turn into requests. A gzipped file is unpacked while it's read: never to disk, and never whole in memory.
+**Standard input is the exception**: it can't be read again for the details, so all of it stays in memory, byte
+for byte, on top of the requests. A file is cheaper than a pipe.
+
+**The limit** (see above) is about the whole process.
+
+- Before reading: 16 MB and 100 bytes for each request, with the number of requests taken from the sizes of the
+  files and the length of the lines at the start of the newest.
+- While reading: what Go's runtime has of the system (`runtime/metrics`: the total, less what it gave back),
+  looked at every 100 ms and after every 4 MB of lines.
+- The runtime is told as well (`debug.SetMemoryLimit`), and collects harder near it.
+- The default is the lower of 512 MB and half of what is available: on Linux `MemAvailable`, or what a control
+  group (version 2) leaves when that is less; on macOS half of all the memory.
+
+**What it comes to.** Measured on made-up logs, on a laptop with 18 cores; it differs with the log, mostly by how
+many different paths and agents it has.
+
+| | 3 million requests, 115 different texts | 1 million requests, 362,721 different texts |
+| --- | --- | --- |
+| The requests | 126 MB | 42 MB |
+| The texts | under 1 MB | 12 MB |
+| The table around them (the strings' headers, the index) | under 1 MB | 22 MB |
+| Kept after reading | 127 MB | 76 MB |
+| The most the process took for `tlog summary` | 215 to 230 MB | 138 to 148 MB |
+
+The difference between the last two is passing: the blocks that are being read, the list of what is in the filter
+(4 bytes for each request), the summary, and what the garbage collector hasn't cleaned up yet. With a filter less
+is kept: `tlog summary -f status:4xx` on the first log (458,499 of its requests) took 68 to 72 MB at most.
+
+**What tlog doesn't do.**
+
+- **No table of combinations.** A client with its agent and referrer could be one number instead of three. In a
+  real log of 2.8 million requests there were 0.7 million different pairs of client and agent (26 % of the
+  requests), and 1.2 million with the referrer (43 %): too many for a table of them to pay off.
+- **No counting without keeping.** `summary` and `top` could count while reading and keep no requests at all. They
+  don't yet.
+- **No cutting off of query strings.** It would save the most in a log full of them, and hide what a scanner sends.
+
 ## Log formats
 
 Each line is read on its own, so one run can mix both formats.
@@ -743,7 +824,7 @@ cores:
 | 3 million | 0.3 s | 225 MB |
 
 How much depends on how many different paths and agents the log has. tlog asks before it takes more than a
-limit: see [Memory](#memory).
+limit: see [Memory](#memory), and [How tlog keeps memory low](#how-tlog-keeps-memory-low) for where it goes.
 
 - A request is kept as 44 bytes: its time, its duration, its status, and a number for each of its texts (the client,
   the host, the path and so on). Each different text is kept once.
