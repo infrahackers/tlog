@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -104,6 +105,10 @@ type (
 		msg tea.Msg
 		ch  chan tea.Msg
 	}
+	rawMsg struct {
+		request *logs.Request
+		data    map[string]any
+	}
 	tickMsg struct{}
 )
 
@@ -149,6 +154,7 @@ type Model struct {
 	details *details
 
 	following   bool
+	stale       bool // while following, the summary's lists and the groups weren't made again
 	lastRefresh time.Time
 	lastClick   time.Time
 	lastRow     int
@@ -278,12 +284,16 @@ func (m *Model) setFilter(text string) tea.Cmd {
 		m.notice = err.Error()
 		return nil
 	}
-	m.filterText = filter.Join(must(filter.Split(text)))
+	m.filterText = filter.Join(split(text))
 	m.input.SetValue(m.filterText)
 	return m.apply()
 }
 
-func must[T any](v T, _ error) T { return v }
+// split gives the words of a filter text; of one that can't be split, none.
+func split(text string) []string {
+	words, _ := filter.Split(text)
+	return words
+}
 
 // addWords adds filter words (from the summary, a group or the details) and shows the requests.
 func (m *Model) addWords(words string) tea.Cmd {
@@ -292,7 +302,7 @@ func (m *Model) addWords(words string) tea.Cmd {
 	}
 	m.details = nil
 	m.tab = tabRequests
-	return m.setFilter(filter.Add(m.filterText, must(filter.Split(words))...))
+	return m.setFilter(filter.Add(m.filterText, split(words)...))
 }
 
 // Update handles a message.
@@ -319,6 +329,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.gen == m.gen && msg.by == summary.Fields[m.groupField] {
 			m.groups, m.groupCount, m.groupsBy = msg.rows, msg.count, msg.by
 			m.groupList.show(len(m.groups), m.contentHeight()-2)
+		}
+		return m, nil
+	case rawMsg:
+		if m.details != nil && m.details.request == msg.request {
+			m.details.data, m.details.reading = msg.data, false
 		}
 		return m, nil
 	case tickMsg:
@@ -355,6 +370,7 @@ func (m *Model) loaded(msg loadedMsg) tea.Cmd {
 	}
 	m.log = msg.log
 	m.logVersion++
+	m.notice = strings.Join(msg.log.Notes, "; ")
 	return m.apply()
 }
 
@@ -363,7 +379,7 @@ func (m *Model) filtered(msg filteredMsg) tea.Cmd {
 		return nil
 	}
 	m.view, m.summary, m.fits = msg.view, msg.summary, msg.fits
-	m.status = ""
+	m.status, m.stale = "", false
 	m.requests.cursor = min(m.requests.cursor, max(len(m.view)-1, 0))
 	m.requests.show(len(m.view), m.listHeight())
 	for i := range m.sumRows {
@@ -389,12 +405,17 @@ func (m *Model) follow() tea.Cmd {
 	}
 	added, err := m.log.Follow()
 	if errors.Is(err, logs.ErrRotated) {
+		if slices.ContainsFunc(m.log.Inputs, logs.Input.Stdin) {
+			// Reading again would lose what came from standard input.
+			m.following = false
+			m.notice = "the log was rotated; following stopped, as standard input can't be read again"
+			return nil
+		}
 		m.status = "the log was rotated, reading again…"
 		return tea.Batch(m.load(), m.tick())
 	}
-	if err != nil {
+	if err != nil { // what was read before it failed is in added
 		m.notice = err.Error()
-		return m.tick()
 	}
 	if len(added) == 0 {
 		return m.tick()
@@ -433,6 +454,7 @@ func (m *Model) follow() tea.Cmd {
 	if m.tab != tabRequests && m.now().Sub(m.lastRefresh) >= FollowRefresh {
 		return tea.Batch(m.apply(), m.tick())
 	}
+	m.stale = true
 	return m.tick()
 }
 
@@ -519,10 +541,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "s":
 		if m.tab == tabSummary {
 			m.tab = tabRequests
-		} else {
-			m.tab = tabSummary
+			return nil
 		}
-		return nil
+		return m.showTab(tabSummary)
 	case "g":
 		if m.tab == tabGroups {
 			m.groupField = (m.groupField + 1) % len(summary.Fields)
@@ -540,6 +561,10 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 			m.notice = "standard input can't be read again"
 			return nil
 		}
+		if m.loading { // one at a time: each holds a whole log
+			m.notice = "still reading"
+			return nil
+		}
 		return m.load()
 	}
 	switch m.tab {
@@ -554,6 +579,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 
 func (m *Model) showTab(t tab) tea.Cmd {
 	m.tab = t
+	if t != tabRequests && m.stale && m.log != nil {
+		return m.apply() // what was followed meanwhile is only in the totals; the groups are made after it
+	}
 	if t == tabGroups && (m.groupsGen != m.gen || m.groupsBy != summary.Fields[m.groupField]) && m.log != nil {
 		return m.makeGroups()
 	}
@@ -576,7 +604,7 @@ func (m *Model) requestsKey(k string) tea.Cmd {
 	case "end":
 		m.requests.move(rows, rows, height)
 	case "enter":
-		m.openDetails()
+		return m.openDetails()
 	}
 	return nil
 }
@@ -624,12 +652,15 @@ func (m *Model) summaryKey(k string) tea.Cmd {
 	return nil
 }
 
-func (m *Model) openDetails() {
+// openDetails shows the request under the cursor, and reads its line in the background: in a gzipped file
+// that's everything before it.
+func (m *Model) openDetails() tea.Cmd {
 	if m.requests.cursor >= len(m.view) || m.log == nil {
-		return
+		return nil
 	}
-	r := m.view[m.requests.cursor]
-	m.details = &details{request: r, data: m.log.Raw(r)}
+	r, log := m.view[m.requests.cursor], m.log
+	m.details = &details{request: r, reading: true}
+	return func() tea.Msg { return rawMsg{r, log.Raw(r)} }
 }
 
 // Layout: the bar, the filter and the tabs on top, the counts and the keys below.
@@ -653,16 +684,16 @@ func (m *Model) click(mouse tea.Mouse) tea.Cmd {
 			}
 			x += len(name) + 2
 		}
-	case mouse.Y >= 4 && m.tab == tabRequests:
+	case mouse.Y >= 4 && mouse.Y < 4+m.listHeight() && m.tab == tabRequests:
 		row := m.requests.top + mouse.Y - 4
 		if row < len(m.view) {
 			double := row == m.lastRow && time.Since(m.lastClick) < 400*time.Millisecond
 			m.requests.cursor, m.lastRow, m.lastClick = row, row, time.Now()
 			if double {
-				m.openDetails()
+				return m.openDetails()
 			}
 		}
-	case mouse.Y >= 5 && m.tab == tabGroups:
+	case mouse.Y >= 5 && mouse.Y < 5+m.contentHeight()-2 && m.tab == tabGroups:
 		row := m.groupList.top + mouse.Y - 5
 		if row < len(m.groups) {
 			double := row == m.lastRow && time.Since(m.lastClick) < 400*time.Millisecond

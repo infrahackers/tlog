@@ -164,7 +164,7 @@ func Term(by, value string) string {
 		if value == "" {
 			return ""
 		}
-		word = "ua:~^" + regexp.QuoteMeta(value) + "$"
+		word = "ua:~(?-i)^" + regexp.QuoteMeta(value) + "$" // this agent, not the same in another case
 	default:
 		if len(value) != 3 {
 			return ""

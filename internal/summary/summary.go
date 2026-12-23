@@ -11,10 +11,13 @@ import (
 	"github.com/infrahackers/tlog/internal/logs"
 )
 
-// Buckets are the sizes for the requests over time; the smallest that gives at most MaxBuckets is used.
+// Buckets are the sizes for the requests over time; the smallest that gives at most MaxBuckets is used, and for
+// more than MaxBuckets days as many whole days as it takes.
 var Buckets = []time.Duration{
 	time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour, 3 * time.Hour, 6 * time.Hour, 24 * time.Hour,
 }
+
+const day = 24 * time.Hour
 
 const (
 	MaxBuckets = 96
@@ -100,7 +103,7 @@ func Make(requests []*logs.Request, isHome func(string) bool, top int) Summary {
 	first, last := requests[0].Time, requests[len(requests)-1].Time
 	s.First, s.Last = time.Unix(0, first), time.Unix(0, last)
 	span := max(time.Duration(last-first), time.Second)
-	s.Bucket = Buckets[len(Buckets)-1]
+	s.Bucket = (span/(MaxBuckets*day) + 1) * day
 	for _, size := range Buckets {
 		if span/size <= MaxBuckets {
 			s.Bucket = size
@@ -176,13 +179,15 @@ func Top(counts map[string]int, n int) []Count {
 	return out[:min(n, len(out))]
 }
 
-// BucketName names a bucket size: 5 min, 3 h, day.
+// BucketName names a bucket size: 5 min, 3 h, day, 4 days.
 func BucketName(d time.Duration) string {
 	switch {
 	case d < time.Hour:
 		return fmt.Sprintf("%d min", int(d.Minutes()))
-	case d < 24*time.Hour:
+	case d < day:
 		return fmt.Sprintf("%d h", int(d.Hours()))
+	case d > day:
+		return fmt.Sprintf("%d days", int(d/day))
 	}
 	return "day"
 }

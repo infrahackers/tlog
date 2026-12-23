@@ -56,7 +56,18 @@ func TestBuckets(t *testing.T) {
 	if s.Bucket != 24*time.Hour || len(s.Timeline) > 32 {
 		t.Errorf("a month: %v, %d bars", s.Bucket, len(s.Timeline))
 	}
-	for d, want := range map[time.Duration]string{5 * time.Minute: "5 min", 3 * time.Hour: "3 h", 24 * time.Hour: "day"} {
+	// Requests that are years apart (a damaged line, or old files) don't make the timeline longer.
+	years := []*logs.Request{request(0, "a", 200, "/", "r"), request(20*365*24*60, "a", 200, "/", "r")}
+	s = Make(years, func(string) bool { return false }, 10)
+	if s.Bucket != 77*24*time.Hour || len(s.Timeline) > MaxBuckets+1 || s.Timeline[len(s.Timeline)-1] != 1 {
+		t.Errorf("twenty years: %v, %d bars", s.Bucket, len(s.Timeline))
+	}
+	far := []*logs.Request{{Time: 0}, {Time: time.Date(2261, 12, 31, 0, 0, 0, 0, time.UTC).UnixNano()}}
+	if s = Make(far, func(string) bool { return false }, 10); len(s.Timeline) > MaxBuckets+1 {
+		t.Errorf("1970 to 2261: %d bars", len(s.Timeline))
+	}
+	for d, want := range map[time.Duration]string{5 * time.Minute: "5 min", 3 * time.Hour: "3 h", 24 * time.Hour: "day",
+		77 * 24 * time.Hour: "77 days"} {
 		if BucketName(d) != want {
 			t.Errorf("%v: %s", d, BucketName(d))
 		}
@@ -106,6 +117,7 @@ func TestTermsMatchTheirGroup(t *testing.T) {
 	requests[2].Host = "192.0.2.10"
 	requests[4].Agent = "Mozilla/5.0 (X11) Firefox/140.0"
 	requests[5].Agent = "Mozilla/5.0 (X11) Firefox/140.0 extra"
+	requests[0].Agent = "mozilla/5.0 (x11) firefox/140.0"
 	for _, by := range Fields {
 		rows, _ := GroupBy(requests, by, GroupLimit)
 		for _, g := range rows {

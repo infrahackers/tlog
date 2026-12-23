@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -30,12 +31,15 @@ var (
 	keyName = lipgloss.NewStyle().Bold(true)
 )
 
-// Clean makes text from the log safe to show: control characters, which could steer the terminal, are shown as
-// \x1b and the like.
+// Clean makes text from the log safe to show. Everything that isn't a letter, a digit, a mark, punctuation, a
+// symbol or a plain space is shown as \x1b, \u202e and the like: control characters, which could steer the
+// terminal, and also what can't be seen or changes how the text around it is read, such as the characters that
+// turn the writing direction around, those without a width, and line separators. Bytes that aren't UTF-8 become
+// the replacement character.
 func Clean(s string) string {
-	safe := true
+	safe := utf8.ValidString(s)
 	for _, c := range s {
-		if unicode.IsControl(c) {
+		if !unicode.IsPrint(c) {
 			safe = false
 			break
 		}
@@ -45,14 +49,15 @@ func Clean(s string) string {
 	}
 	var b strings.Builder
 	for _, c := range s {
-		if unicode.IsControl(c) {
-			if c < 0x100 {
-				fmt.Fprintf(&b, `\x%02x`, c)
-			} else {
-				fmt.Fprintf(&b, `\u%04x`, c)
-			}
-		} else {
+		switch {
+		case unicode.IsPrint(c):
 			b.WriteRune(c)
+		case c < 0x100:
+			fmt.Fprintf(&b, `\x%02x`, c)
+		case c < 0x10000:
+			fmt.Fprintf(&b, `\u%04x`, c)
+		default:
+			fmt.Fprintf(&b, `\U%08x`, c)
 		}
 	}
 	return b.String()

@@ -2,7 +2,6 @@
 package filter
 
 import (
-	"errors"
 	"fmt"
 	"net/netip"
 	"regexp"
@@ -244,6 +243,9 @@ func containsTest(field func(*logs.Request) string, value string) (Test, error) 
 	return func(r *logs.Request) bool { return ContainsFold(field(r), needle) }, nil
 }
 
+// longest is the longest time a filter can name: more is a slip of the keyboard, and wouldn't fit in a duration.
+const longest = 100 * 365 * 24 * time.Hour
+
 // DurationOf reads a duration such as 250ms, 1s, 0.5m.
 func DurationOf(value string) (time.Duration, error) {
 	m := durationRE.FindStringSubmatch(strings.ToLower(strings.TrimSpace(value)))
@@ -252,6 +254,9 @@ func DurationOf(value string) (time.Duration, error) {
 	}
 	number, _ := strconv.ParseFloat(m[1], 64)
 	unit := map[string]time.Duration{"ms": time.Millisecond, "s": time.Second, "m": time.Minute}[m[2]]
+	if number*float64(unit) > float64(longest) {
+		return 0, errorf("slow: %q is longer than any request", value)
+	}
 	return time.Duration(number * float64(unit)), nil
 }
 
@@ -259,8 +264,11 @@ func DurationOf(value string) (time.Duration, error) {
 func Moment(value string, now time.Time) (time.Time, error) {
 	value = strings.ToLower(strings.TrimSpace(value))
 	if m := agoRE.FindStringSubmatch(value); m != nil {
-		number, _ := strconv.Atoi(m[1])
+		number, err := strconv.Atoi(m[1])
 		unit := map[string]time.Duration{"m": time.Minute, "h": time.Hour, "d": 24 * time.Hour}[m[2]]
+		if err != nil || number > int(longest/unit) {
+			return time.Time{}, errorf("%q is longer ago than any log", value)
+		}
 		return now.Add(-time.Duration(number) * unit), nil
 	}
 	local := now.Local()
@@ -403,12 +411,6 @@ func Parse(text string, now time.Time, home []netip.Prefix) (*Filter, error) {
 		result.Tests = append(result.Tests, t)
 	}
 	return result, nil
-}
-
-// IsError reports whether an error is a filter that can't be used.
-func IsError(err error) bool {
-	var e *Error
-	return errors.As(err, &e)
 }
 
 // Toggle gives the filter text with this word taken out when it's there, or added when it isn't.
