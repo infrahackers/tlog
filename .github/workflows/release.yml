@@ -17,8 +17,12 @@ concurrency:
 jobs:
   release:
     name: Build and publish
-    # GitHub's runner: this job only builds and publishes the release, it reaches no server.
-    runs-on: ubuntu-latest
+    # The private runners, in Go's image: the runner has no C compiler (for -race) and no gh. Tags can only be
+    # pushed by those who may write to the repository, never from a pull request.
+    runs-on: [self-hosted, Linux, X64]
+    container:
+      # The Go version of go.mod.
+      image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
     timeout-minutes: 15
     steps:
       # Third-party actions are pinned to commits: this job can publish releases.
@@ -32,20 +36,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::$GITHUB_REF_NAME is not on main: only reviewed commits are released."
             exit 1
           fi
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "::error::$GITHUB_REF_NAME is released already: tag a new version instead."
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME")
+          if [ "$code" != 404 ]; then
+            echo "::error::$GITHUB_REF_NAME is released already (or GitHub answered $code): tag a new version instead."
             exit 1
           fi
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          # No cache: a release is built from the module proxy, checked against go.sum.
-          cache: false
 
       - name: Test
         run: |
@@ -63,9 +64,18 @@ jobs:
           done
           cd dist && sha256sum tlog-* > SHA256SUMS && cat SHA256SUMS
 
+      # As a draft first, so a release is only seen with all its files.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "tlog ${GITHUB_REF_NAME#v}" --generate-notes dist/*
+          api() { curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
+          body=$(printf '{"tag_name":"%s","name":"tlog %s","draft":true,"generate_release_notes":true}' \
+            "$GITHUB_REF_NAME" "${GITHUB_REF_NAME#v}")
+          id=$(api -X POST -d "$body" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases" \
+            | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*$')
+          for file in dist/*; do
+            api -X POST -H "Content-Type: application/octet-stream" --data-binary "@$file" -o /dev/null \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=${file#dist/}"
+          done
+          api -X PATCH -d '{"draft":false}' -o /dev/null "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/$id"
