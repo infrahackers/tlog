@@ -127,6 +127,9 @@ type Log struct {
 	// weren't kept. Older is how many of the inputs weren't read at all, as they were last written before Since.
 	Since, Until int64
 	Older        int
+	// Stopped means reading was stopped before its end, at the memory limit: not all requests are there, of
+	// each file that was being read only its start. Such a log can't be followed.
+	Stopped bool
 
 	list
 	// countryOf gives the country of a client, when there's a country database. It's asked once for each

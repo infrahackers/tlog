@@ -230,6 +230,7 @@ func (p *parser) lines(data []byte, source int, base int64, growing bool, out []
 type source struct {
 	index   int
 	growing bool // a file that isn't gzipped: its last line may not be whole yet
+	gate    *sync.RWMutex
 	// counted, when there's progress to tell, adds the bytes read of the file; bytes is how many of this one.
 	counted *atomic.Int64
 	bytes   int64
@@ -298,7 +299,19 @@ type Options struct {
 	// called once for each different client.
 	Country func(client string) string
 	Context context.Context // to stop reading; nil for none
+	// Over, when not nil, is asked as often as Progress is told whether reading takes more memory than it may.
+	// When it does, nothing more is read while Ask decides whether to go on, and Over isn't asked again.
+	Over func() bool
+	Ask  func(Progress) Decision
 }
+
+// Decision is what to do when reading takes more memory than it may.
+type Decision int
+
+const (
+	GoOn Decision = iota // read the rest
+	Stop                 // keep what's read so far: the log is Stopped
+)
 
 // margin is how much older than Since a file's last write has to be for the file to be left out: file systems
 // keep that time less exactly than the log does.
@@ -318,10 +331,14 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 	if len(inputs) > maxInputs {
 		return nil, fmt.Errorf("%d files are more than can be read at once (%d)", len(inputs), maxInputs)
 	}
-	ctx := options.Context
-	if ctx == nil {
-		ctx = context.Background()
+	outer := options.Context
+	if outer == nil {
+		outer = context.Background()
 	}
+	// Stopping at the memory limit ends the reading as stopping from outside does, but keeps what was read.
+	ctx, stopReading := context.WithCancel(outer)
+	defer stopReading()
+	var gate sync.RWMutex // held for writing while Ask decides: no reader hands out more
 	log := &Log{Strings: newTable(), Inputs: slices.Clone(inputs), Since: options.Since, Until: options.Until}
 	procs := max(runtime.GOMAXPROCS(0), 1)
 	work := make(chan block, procs)
@@ -348,16 +365,22 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 	done := 0
 	var bytesRead atomic.Int64
 	sizes, size := make([]int64, len(inputs)), int64(0)
-	if options.Progress != nil {
+	watched := options.Over != nil && options.Ask != nil
+	if options.Progress != nil || watched {
 		size = inputSizes(inputs, sizes)
 	}
+	progress := func() Progress { // with mu held
+		return Progress{Done: done, Inputs: len(inputs), Requests: int(total.Load()), Read: bytesRead.Load(), Size: size}
+	}
 	report := func() { // with mu held
-		options.Progress(Progress{Done: done, Inputs: len(inputs), Requests: int(total.Load()), Read: bytesRead.Load(), Size: size})
+		if options.Progress != nil {
+			options.Progress(progress())
+		}
 	}
 	limit := make(chan struct{}, procs)
 	for i, in := range inputs {
-		sources[i] = &source{index: i, growing: !in.Stdin() && !in.gzipped()}
-		if options.Progress != nil {
+		sources[i] = &source{index: i, growing: !in.Stdin() && !in.gzipped(), gate: &gate}
+		if options.Progress != nil || watched {
 			sources[i].counted = &bytesRead
 		}
 		readers.Add(1)
@@ -366,7 +389,7 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 			limit <- struct{}{}
 			defer func() { <-limit }()
 			sources[i].read(ctx, in, stdin, options.Since, work)
-			if options.Progress != nil {
+			if options.Progress != nil || watched {
 				// What wasn't read of it (left out for since:, gone, cut short) counts as done.
 				bytesRead.Add(max(sizes[i]-sources[i].bytes, 0))
 				mu.Lock()
@@ -376,31 +399,50 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 			}
 		}()
 	}
-	if options.Progress != nil {
+	var stoppedEarly atomic.Bool
+	ticking := func() {} // ends the telling and the watching, and waits for an answer that's still asked for
+	if options.Progress != nil || watched {
 		stop, stopped := make(chan struct{}), make(chan struct{})
 		go func() {
 			defer close(stopped)
 			tick := time.NewTicker(progressEvery)
 			defer tick.Stop()
+			asked := !watched
 			for {
 				select {
 				case <-stop:
 					return
 				case <-tick.C:
+					if !asked && options.Over() {
+						asked = true
+						gate.Lock()
+						mu.Lock()
+						now := progress()
+						mu.Unlock()
+						if options.Ask(now) == Stop {
+							stoppedEarly.Store(true)
+							stopReading()
+						}
+						gate.Unlock()
+					}
 					mu.Lock()
 					report()
 					mu.Unlock()
 				}
 			}
 		}()
-		defer func() { close(stop); <-stopped }()
+		var once sync.Once
+		ticking = func() { once.Do(func() { close(stop); <-stopped }) }
+		defer ticking()
 	}
 	readers.Wait()
 	close(work)
 	workers.Wait()
-	if err := ctx.Err(); err != nil {
+	ticking()
+	if err := outer.Err(); err != nil {
 		return nil, err
 	}
+	log.Stopped = stoppedEarly.Load()
 
 	for i, s := range sources {
 		if s.err != nil {
@@ -411,7 +453,7 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 		if s.older {
 			log.Older++
 		}
-		if s.file != nil {
+		if s.file != nil && !log.Stopped {
 			log.tails = append(log.tails, tail{source: i, offset: s.end, file: s.file})
 		}
 		if s.note != "" {
@@ -431,11 +473,17 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 	log.order(0)
 	log.countryOf = options.Country
 	log.locate(0)
+	if log.Stopped {
+		log.Notes = append(log.Notes, "reading was stopped at the memory limit: this is not the whole log")
+	}
 	return log, nil
 }
 
 // read reads one input, handing its blocks to the readers.
 func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int64, work chan<- block) {
+	if ctx.Err() != nil {
+		return
+	}
 	name := in.Path
 	var reader io.Reader
 	var file *os.File
@@ -485,6 +533,11 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 	}
 	seq := 0
 	past, skipped, err := cut(reader, 0, func(base int64, data []byte) error {
+		s.gate.RLock() // waits while it's asked whether to go on
+		s.gate.RUnlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		select {
 		case work <- block{s, seq, base, data}:
 			seq++
