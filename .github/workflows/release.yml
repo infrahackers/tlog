@@ -7,24 +7,61 @@ on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
+# The jobs get a token that can only read; the one that publishes asks for more itself.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
 
+defaults:
+  run:
+    # With bash named, a step also fails when a command in the middle of a pipe does (pipefail).
+    shell: bash
+
 jobs:
+  # The private runners, in Go's image: the runner has no C compiler (for -race) and no gh. Tags can only be pushed
+  # by those who may write to the repository, never from a pull request; the runners are in a runner group that only
+  # the repositories chosen for it can use.
+  #
+  # The tests run code of the dependencies. They have a job of their own, with its own container and a token that
+  # can only read, so that nothing they do is part of what's built and published.
+  test:
+    name: Test
+    runs-on: [self-hosted, Linux, X64]
+    container:
+      # The Go version of go.mod.
+      image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test
+        run: |
+          test -z "$(gofmt -l .)"
+          go mod verify
+          go vet ./...
+          go test -race ./...
+
   release:
     name: Build and publish
-    # The private runners, in Go's image: the runner has no C compiler (for -race) and no gh. Tags can only be
-    # pushed by those who may write to the repository, never from a pull request.
+    needs: test
+    permissions:
+      contents: write
     runs-on: [self-hosted, Linux, X64]
     container:
       # The Go version of go.mod.
       image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
     timeout-minutes: 15
     steps:
+      # The runner keeps its workspace between jobs, and the tests may have run in it: nothing of it is used, not
+      # its .git either, whose configuration could run a command at the checkout.
+      - name: Start from an empty workspace
+        run: find . -mindepth 1 -delete
+
       # Third-party actions are pinned to commits: this job can publish releases.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,14 +85,10 @@ jobs:
             exit 1
           fi
 
-      - name: Test
-        run: |
-          test -z "$(gofmt -l .)"
-          go vet ./...
-          go test -race ./...
-
+      # No test runs here: only the compiler, on modules that match go.sum.
       - name: Build
         run: |
+          go mod verify
           version="${GITHUB_REF_NAME#v}"
           mkdir dist
           for target in linux/amd64 linux/arm64 darwin/arm64; do
@@ -72,8 +105,14 @@ jobs:
           api() { curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
           body=$(printf '{"tag_name":"%s","name":"tlog %s","draft":true,"generate_release_notes":true}' \
             "$GITHUB_REF_NAME" "${GITHUB_REF_NAME#v}")
+          # The first id in the answer is the release's. sed reads the answer to its end, where head would stop
+          # early and make the pipe fail.
           id=$(api -X POST -d "$body" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases" \
-            | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*$')
+            | grep -o '"id": *[0-9]*' | sed -n '1s/[^0-9]*//p')
+          if [ -z "$id" ]; then
+            echo "::error::GitHub gave no id for the new release: nothing was uploaded."
+            exit 1
+          fi
           for file in dist/*; do
             api -X POST -H "Content-Type: application/octet-stream" --data-binary "@$file" -o /dev/null \
               "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=${file#dist/}"
