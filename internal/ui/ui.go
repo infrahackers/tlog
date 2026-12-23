@@ -160,6 +160,7 @@ type Model struct {
 	rangeIndex int
 	ask        *askMsg // the memory is asked about: its keys are the only ones
 	unlimited  bool    // it was agreed that this log may take more than the memory limit
+	used       int64   // how much memory tlog takes, as the top bar says it
 	chosen     *filter.Filter
 	gen        int
 	view       []uint32        // the places in the log of what's in the filter, oldest first
@@ -227,7 +228,7 @@ func New(cfg Config) *Model {
 func (m *Model) Err() error { return m.err }
 
 // Init starts reading.
-func (m *Model) Init() tea.Cmd { return m.load() }
+func (m *Model) Init() tea.Cmd { return tea.Batch(m.load(), m.memoryTick()) }
 
 func wait(ch chan tea.Msg) tea.Cmd {
 	return func() tea.Msg {
@@ -431,6 +432,13 @@ func (m *Model) addWords(words string) tea.Cmd {
 
 // Update handles a message.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) {
+	case progressMsg, askMsg, loadedMsg, filteredMsg, groupedMsg, patternsMsg, valuesMsg, tickMsg:
+		m.measure() // where the memory changes; between those, every MemoryEvery
+	case memoryMsg:
+		m.measure()
+		return m, m.memoryTick()
+	}
 	switch msg := msg.(type) {
 	case chanMsg:
 		_, cmd := m.Update(msg.msg)

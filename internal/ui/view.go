@@ -354,6 +354,10 @@ func (m *Model) barView() string {
 		parts = append(parts, n)
 	}
 	parts = append(parts, Ranges[m.rangeIndex].Name)
+	memory := m.memoryText()
+	if memory != "" {
+		parts = append(parts, memory)
+	}
 	if m.following {
 		parts = append(parts, "following")
 	}
@@ -365,7 +369,22 @@ func (m *Model) barView() string {
 	} else if m.looking != "" {
 		parts = append(parts, m.looking)
 	}
-	return barLine.Render(fit(" "+strings.Join(parts, " · "), m.width, false))
+	line := " " + strings.Join(parts, " · ")
+	if memory == "" {
+		return barLine.Render(fit(line, m.width, false))
+	}
+	if ansi.StringWidth(line) > m.width {
+		// Too much for the window: the memory is the first to go.
+		parts = slices.DeleteFunc(parts, func(part string) bool { return part == memory })
+		return barLine.Render(fit(" "+strings.Join(parts, " · "), m.width, false))
+	}
+	// Near the limit it's yellow, as a warning before tlog asks.
+	before, after, _ := strings.Cut(fit(line, m.width, false), memory)
+	style := barLine
+	if m.memoryNear() {
+		style = barLine.Foreground(yellow.GetForeground())
+	}
+	return barLine.Render(before) + style.Render(memory) + barLine.Render(after)
 }
 
 func (m *Model) tabsView() string {

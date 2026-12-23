@@ -114,7 +114,8 @@ tlog --home 198.51.100.200 /tmp/logs
 
 ## The browser
 
-`tlog [OPTIONS] [FILE...]` opens the browser. The top bar says what was read, the line below it is the filter, and
+`tlog [OPTIONS] [FILE...]` opens the browser. The top bar says what was read and how much memory tlog takes of what
+it may (`245 MB of 512 MB`, yellow above 80 %; see [Memory](#memory)), the line below it is the filter, and
 the bottom two lines are the counts of what the filter shows and the keys.
 
 ### Tabs

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1036 666" width="1036" height="666" role="img">
-<title>tlog in a terminal:  tlog — web1 · 4,774 requests in today and 3 days, read from 12-21 14:30 · all days                                     </title>
+<title>tlog in a terminal:  tlog — web1 · 4,774 requests in today and 3 days, read from 12-21 14:30 · all days · 38 MB of 512 MB                   </title>
 <rect width="1036" height="666" rx="9" fill="#1d2129"/>
 <path d="M0 30V9a9 9 0 0 1 9-9H1027a9 9 0 0 1 9 9V30z" fill="#2a2f3a"/>
 <circle cx="18" cy="15" r="5.5" fill="#f47067"/>
@@ -26,6 +26,12 @@
 <text x="631.4" y="58.0" text-anchor="middle" fill="#1d2129">·</text>
 <text x="644.0" y="58.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#1d2129">all</text>
 <text x="677.6" y="58.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#1d2129">days</text>
+<text x="723.8" y="58.0" text-anchor="middle" fill="#1d2129">·</text>
+<text x="736.4" y="58.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">38</text>
+<text x="761.6" y="58.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">MB</text>
+<text x="786.8" y="58.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">of</text>
+<text x="812.0" y="58.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#1d2129">512</text>
+<text x="845.6" y="58.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">MB</text>
 <text x="14.0" y="77.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">filter:</text>
 <text x="81.2" y="77.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">since:2d</text>
 <rect x="106.4" y="82.0" width="75.6" height="19.0" fill="#d5d9e0"/>

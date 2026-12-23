@@ -290,3 +290,74 @@ func TestFollowStopsAtTheLimit(t *testing.T) {
 		t.Errorf("following %v, %d requests", m.following, m.log.Len())
 	}
 }
+
+// The top bar says how much memory tlog takes, of how much it may: the figure that the limit is about.
+func TestMemoryInTheTopBar(t *testing.T) {
+	used := int64(38 << 20)
+	limited(t, &used)
+	withLimit := func(bytes int64) func(*Config) { return func(c *Config) { c.Memory = memory.Limit{Bytes: bytes} } }
+	top := func(m *Model) string { return strings.TrimRight(strings.Split(screen(m), "\n")[0], " ") }
+	m, _ := browserOn(t, "", sample.Write, withLimit(512<<20))
+	resize(m, 120, 32)
+	if got := top(m); got != " tlog — web1 · 900 requests in today and 2 days · all days · 38 MB of 512 MB" {
+		t.Errorf("%q", got)
+	}
+	warning := barLine.Foreground(yellow.GetForeground()).Render("38 MB of 512 MB")
+	if strings.Contains(m.View().Content, warning) || barLine.Render("x") == barLine.Foreground(yellow.GetForeground()).Render("x") {
+		t.Error("a warning at 38 MB of 512 MB, or no colour to warn with")
+	}
+	// It's looked at again every while, and when something happens; above 80 % of the limit it's yellow.
+	used = 409 << 20
+	run(m, func() tea.Msg { return memoryMsg{} })
+	if got := top(m); !strings.HasSuffix(got, "· all days · 409 MB of 512 MB") || m.memoryNear() {
+		t.Errorf("at 80 %%: %q, near %v", got, m.memoryNear())
+	}
+	used = 450 << 20
+	press(m, "s") // nothing that changes the memory
+	if got := top(m); !strings.HasSuffix(got, "409 MB of 512 MB") {
+		t.Errorf("%q", got)
+	}
+	press(m, "4") // filters again
+	if got := top(m); !strings.HasSuffix(got, "· all days · 450 MB of 512 MB") || !m.memoryNear() ||
+		!strings.Contains(m.View().Content, barLine.Foreground(yellow.GetForeground()).Render("450 MB of 512 MB")) {
+		t.Errorf("above 80 %%: %q\n%q", got, strings.Split(m.View().Content, "\n")[0])
+	}
+	// Following comes after it, and looks at it at each tick.
+	press(m, "F")
+	used = 455 << 20
+	run(m, func() tea.Msg { return tickMsg{} })
+	if got := top(m); !strings.HasSuffix(got, "· all days · 455 MB of 512 MB · following") {
+		t.Errorf("%q", got)
+	}
+	// In a narrow window it's the first to go: the rest is as it was without it.
+	for width := 20; width <= 130; width++ {
+		resize(m, width, 32)
+		got := top(m)
+		m.used = 0
+		without := top(m)
+		m.used = used
+		if !strings.Contains(got, "455 MB") && got != without {
+			t.Fatalf("width %d: %q without the memory, %q before there was one", width, got, without)
+		}
+		if ansi.StringWidth(got) > width {
+			t.Fatalf("width %d: %q is wider", width, got)
+		}
+	}
+	resize(m, 70, 32)
+	if got := top(m); strings.Contains(got, "MB") || !strings.Contains(got, "all days · following") {
+		t.Errorf("at 70 columns: %q", got)
+	}
+	// Without a limit there's only what it takes, and never a warning.
+	used = 3 << 30
+	m, _ = browserOn(t, "", sample.Write, withLimit(0))
+	resize(m, 120, 32)
+	if got := top(m); got != " tlog — web1 · 900 requests in today and 2 days · all days · 3.0 GB" || m.memoryNear() {
+		t.Errorf("without a limit: %q", got)
+	}
+	// While reading it's there with the bar of how far reading is.
+	used = 100 << 20
+	_, _ = m.Update(progressMsg{load: m.loadID, text: "reading ████"})
+	if got := top(m); !strings.HasSuffix(got, "· all days · 100 MB · reading ████") {
+		t.Errorf("while reading: %q", got)
+	}
+}

@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -180,6 +181,42 @@ func (m *Model) askKeys() [][2]string {
 		return [][2]string{{"c", "Continue"}, {"s", "Stop and show"}, {"q", "Quit"}}
 	}
 	return [][2]string{{"enter", "Read anyway"}, {"2", "Last 24 h"}, {"7", "Last 7 days"}, {"q", "Quit"}}
+}
+
+// MemoryEvery is how often the top bar's memory is looked at again when nothing else happens, and MemoryNear
+// is the share of the limit from which it's shown as a warning.
+const (
+	MemoryEvery = 5 * time.Second
+	MemoryNear  = 0.8
+)
+
+type memoryMsg struct{}
+
+// measure looks at how much memory tlog takes, for the top bar: the figure that the limit is about.
+func (m *Model) measure() { m.used = heapUsed() }
+
+// memoryTick has the memory looked at again in a while; not in the tests, which have no timers.
+func (m *Model) memoryTick() tea.Cmd {
+	if m.every == 0 {
+		return nil
+	}
+	return tea.Tick(MemoryEvery, func(time.Time) tea.Msg { return memoryMsg{} })
+}
+
+// memoryText is the memory in the top bar: "245 MB of 512 MB", or "245 MB" without a limit.
+func (m *Model) memoryText() string {
+	switch {
+	case m.used <= 0:
+		return ""
+	case m.cfg.Memory.Bytes > 0:
+		return memory.Size(m.used) + " of " + memory.Size(m.cfg.Memory.Bytes)
+	}
+	return memory.Size(m.used)
+}
+
+// memoryNear reports whether tlog takes more than MemoryNear of the limit.
+func (m *Model) memoryNear() bool {
+	return m.cfg.Memory.Bytes > 0 && float64(m.used) > MemoryNear*float64(m.cfg.Memory.Bytes)
 }
 
 // incomplete says in the top bar that not everything was read.
