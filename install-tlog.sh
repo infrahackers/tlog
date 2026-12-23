@@ -3,11 +3,11 @@
 # free country database ("IP to Country Lite", CC BY 4.0, "IP Geolocation by DB-IP"), which tlog reads from
 # /var/lib/tlog/country.mmdb.
 #
-#   sudo sh install.sh                      the latest release, to /usr/local/bin/tlog
-#   sudo sh install.sh v0.4.0               that release
-#   sudo sh install.sh --countries          the latest release and this month's country database
-#   sudo sh install.sh --countries-only     only a newer country database, for a monthly cron job
-#   DEST=$HOME/.local/bin/tlog sh install.sh
+#   sudo sh install-tlog.sh                      the latest release, to /usr/local/bin/tlog
+#   sudo sh install-tlog.sh v0.4.0               that release
+#   sudo sh install-tlog.sh --countries          the latest release and this month's country database
+#   sudo sh install-tlog.sh --countries-only     only a newer country database, for a monthly cron job
+#   DEST=$HOME/.local/bin/tlog sh install-tlog.sh
 #
 # DEST is where tlog goes, GEOIP_DEST where the country database goes. Needs curl, gzip, and sha256sum
 # (Linux) or shasum (macOS).
