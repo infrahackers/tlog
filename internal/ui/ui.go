@@ -17,6 +17,7 @@ import (
 	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/memory"
 	"github.com/infrahackers/tlog/internal/patterns"
 	"github.com/infrahackers/tlog/internal/summary"
 )
@@ -52,6 +53,8 @@ type Config struct {
 	// Countries is the country database, nil for none; Notice is something to say about it at the start.
 	Countries *geo.Countries
 	Notice    string
+	// Memory is how much memory may be used before the browser asks; no Bytes for no limit.
+	Memory memory.Limit
 }
 
 type tab int
@@ -94,6 +97,7 @@ type (
 		load int
 		log  *logs.Log
 		err  error
+		free bool // it was agreed to go past the memory limit
 	}
 	filteredMsg struct {
 		gen     int
@@ -154,6 +158,8 @@ type Model struct {
 	menu       menu        // what can be filtered on, under the filter line while it's edited
 	completing *completing // what Tab is going through
 	rangeIndex int
+	ask        *askMsg // the memory is asked about: its keys are the only ones
+	unlimited  bool    // it was agreed that this log may take more than the memory limit
 	chosen     *filter.Filter
 	gen        int
 	view       []uint32        // the places in the log of what's in the filter, oldest first
@@ -276,7 +282,10 @@ func (m *Model) load() tea.Cmd {
 		m.loadSince = chosen.Since
 	}
 	since := m.loadSince
+	m.ask, m.unlimited = nil, false
+	applyLimit(m.cfg.Memory) // again, after a round that was let past it
 	ch := make(chan tea.Msg, 64)
+	watch := &guard{limit: m.cfg.Memory, load: id, ch: ch, ctx: ctx}
 	resolve, stdin, countries := m.cfg.Inputs, m.cfg.Stdin, m.cfg.Countries
 	go func() {
 		defer close(ch)
@@ -292,13 +301,20 @@ func (m *Model) load() tea.Cmd {
 		if countries != nil {
 			country = countries.Of
 		}
-		log, err := logs.Read(inputs, stdin, logs.Options{Since: since, Context: ctx, Country: country, Progress: func(p logs.Progress) {
+		if !watch.before(inputs, since) {
+			return // another round reads less, or tlog ends
+		}
+		options := logs.Options{Since: since, Context: ctx, Country: country, Progress: func(p logs.Progress) {
 			select {
 			case ch <- progressMsg{id, Reading(p)}:
 			default:
 			}
-		}})
-		ch <- loadedMsg{load: id, log: log, err: err}
+		}}
+		if watch.limit.Bytes > 0 {
+			options.Over, options.Ask = watch.over, watch.stop
+		}
+		log, err := logs.Read(inputs, stdin, options)
+		ch <- loadedMsg{load: id, log: log, err: err, free: watch.free}
 	}()
 	return wait(ch)
 }
@@ -425,8 +441,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.requests.show(len(m.view), m.listHeight())
 		return m, nil
 	case progressMsg:
-		if msg.load == m.loadID {
+		if msg.load == m.loadID && m.ask == nil {
 			m.status = msg.text
+		}
+		return m, nil
+	case askMsg:
+		if msg.load == m.loadID {
+			m.ask = &msg
+			m.status = "waiting for your answer"
+			m.editing = false
+			m.input.Blur()
 		}
 		return m, nil
 	case loadedMsg:
@@ -499,7 +523,7 @@ func (m *Model) loaded(msg loadedMsg) tea.Cmd {
 		m.notice = msg.err.Error()
 		return nil
 	}
-	m.log, m.read = msg.log, true
+	m.log, m.read, m.unlimited = msg.log, true, msg.free
 	notes := msg.log.Notes
 	if m.cfg.Notice != "" {
 		notes = append(slices.Clone(notes), m.cfg.Notice)
@@ -561,6 +585,10 @@ func (m *Model) follow() tea.Cmd {
 	if added == 0 {
 		return m.tick()
 	}
+	if m.followedTooFar() {
+		m.stale = true
+		return nil
+	}
 	if m.tab != tabRequests && m.now().Sub(m.lastRefresh) >= FollowRefresh {
 		return tea.Batch(m.apply(), m.tick())
 	}
@@ -611,6 +639,10 @@ func (m *Model) followed(from int, under logs.Request) int {
 }
 
 func (m *Model) toggleFollow() tea.Cmd {
+	if m.log != nil && m.log.Stopped {
+		m.notice = "nothing to follow: reading was stopped at the memory limit; r reads again"
+		return nil
+	}
 	if m.log != nil && !m.log.Followable() {
 		m.notice = "nothing to follow: gzipped files and standard input don't grow"
 		return nil
@@ -628,6 +660,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	m.notice = ""
 	if k == "ctrl+c" {
 		return tea.Quit
+	}
+	if m.ask != nil {
+		return m.askKey(k)
 	}
 	if m.editing {
 		return m.editKey(msg)
@@ -810,7 +845,7 @@ func (m *Model) contentHeight() int { return max(m.height-5, 3) }
 func (m *Model) listHeight() int    { return m.contentHeight() - 1 }
 
 func (m *Model) click(mouse tea.Mouse) tea.Cmd {
-	if mouse.Button != tea.MouseLeft || m.details != nil {
+	if mouse.Button != tea.MouseLeft || m.details != nil || m.ask != nil {
 		return nil
 	}
 	m.notice = ""

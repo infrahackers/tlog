@@ -12,6 +12,7 @@ import (
 
 	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/memory"
 	"github.com/infrahackers/tlog/internal/mmdb/mmdbtest"
 	"github.com/infrahackers/tlog/internal/patterns"
 	"github.com/infrahackers/tlog/internal/sample"
@@ -21,6 +22,9 @@ import (
 func TestMain(m *testing.M) {
 	geo.DefaultPath = ""
 	os.Unsetenv("TLOG_GEOIP")
+	os.Unsetenv("TLOG_MAX_MEMORY")
+	applyLimit = func(memory.Limit) {} // the limit of a test isn't one for the tests themselves
+	liftLimit = func() {}
 	os.Exit(m.Run())
 }
 

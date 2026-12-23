@@ -55,7 +55,15 @@ Options:
                         format, or another MMDB file with country.iso_code. tlog reads it and never downloads it;
                         without one, everything but the countries works.
     --min-score N       for patterns: only the findings with a score of N or more
+    --max-memory SIZE   how much memory tlog may take before it asks, such as 512M, 2G or 1.5G; 0 for no limit
+                        (TLOG_MAX_MEMORY). Without it: half of the memory that's available when tlog starts
+                        (on macOS: half of what the machine has), and 512 MB at most.
     -v, --version       the version
+
+A log that takes more memory than the limit isn't read without asking: the browser asks before reading, by the
+sizes of the files, and again while reading if it does take more; you can read on, read only the last day or
+week, or stop and look at what's read. The commands ask the same on a terminal. Without one (cron, a script)
+they stop with exit status 1 and say how much is needed: read less with -f since:24h, or raise the limit.
 
 tlog patterns prints the score, the kind, who, the country (with a country database), when it was last seen and
 why, the most unusual first; nothing when nothing stands out. It ends with 0 either way, so it fits in cron. What's
@@ -76,10 +84,13 @@ type options struct {
 	files   []string
 	// minScore is the least score of the findings that patterns prints.
 	minScore float64
+	// maxMemory is the memory limit as it was given; "" for the usual one.
+	maxMemory string
 }
 
 func parseArgs(args []string) (options, error) {
-	o := options{home: os.Getenv("TLOG_HOME"), name: os.Getenv("TLOG_NAME"), geoip: os.Getenv("TLOG_GEOIP")}
+	o := options{home: os.Getenv("TLOG_HOME"), name: os.Getenv("TLOG_NAME"), geoip: os.Getenv("TLOG_GEOIP"),
+		maxMemory: os.Getenv("TLOG_MAX_MEMORY")}
 	if len(args) > 0 {
 		switch args[0] {
 		case "list", "summary", "top", "patterns", "help":
@@ -131,6 +142,10 @@ func parseArgs(args []string) (options, error) {
 				if o.minScore, err = strconv.ParseFloat(v, 64); err != nil || o.command != "patterns" {
 					err = fmt.Errorf("--min-score needs a number, and is for tlog patterns")
 				}
+			}
+		case name == "--max-memory":
+			if o.maxMemory, err = value(); err == nil && o.maxMemory == "" {
+				err = fmt.Errorf("--max-memory needs a size, such as 512M or 2G, or 0 for no limit")
 			}
 		case arg == "-v" || arg == "--version":
 			o.command = "version"
@@ -221,6 +236,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "tlog: - can be given once")
 		return 2
 	}
+	limit, err := limitOf(o.maxMemory)
+	if err != nil {
+		fmt.Fprintln(stderr, "tlog: --max-memory:", err)
+		return 2
+	}
 
 	if o.command == "" {
 		name := o.name
@@ -230,6 +250,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		model := ui.New(ui.Config{
 			Inputs: resolve,
 			Stdin:  stdin, Folder: folder, Home: home, Name: name, Filter: text, Countries: countries, Notice: geoNote,
+			Memory: limit,
 		})
 		if _, err := tea.NewProgram(model).Run(); err != nil {
 			fmt.Fprintln(stderr, "tlog:", err)
@@ -255,10 +276,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if bar != nil {
 		options.Progress = bar.show
 	}
+	// The memory limit: what would take more isn't read without asking, and without a terminal not at all.
+	applyLimit(limit)
+	watch := newWatcher(limit, stdin, stderr, bar)
+	if !watch.before(inputs, chosen.Since) {
+		return 1
+	}
+	if limit.Bytes > 0 {
+		options.Over, options.Ask = watch.over, watch.ask
+	}
 	log, err := logs.Read(inputs, stdin, options)
 	bar.clear()
 	if err != nil {
 		fmt.Fprintln(stderr, "tlog:", explain(err))
+		return 1
+	}
+	if watch.failed != "" {
+		fmt.Fprintln(stderr, "tlog:", watch.failed)
+		return 1
+	}
+	if watch.quit {
 		return 1
 	}
 	for _, note := range log.Notes {

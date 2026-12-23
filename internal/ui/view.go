@@ -296,6 +296,8 @@ func (m *Model) View() tea.View {
 	}
 	var content []string
 	switch {
+	case m.ask != nil:
+		content = m.askView()
 	case m.editing && m.menu.open:
 		content = m.menuView()
 	case m.details != nil:
@@ -354,6 +356,9 @@ func (m *Model) barView() string {
 	parts = append(parts, Ranges[m.rangeIndex].Name)
 	if m.following {
 		parts = append(parts, "following")
+	}
+	if m.log != nil && m.log.Stopped {
+		parts = append(parts, incomplete)
 	}
 	if m.status != "" {
 		parts = append(parts, m.status)
@@ -416,6 +421,8 @@ func (m *Model) countsView() string {
 func (m *Model) keysView() string {
 	var keys [][2]string
 	switch {
+	case m.ask != nil:
+		keys = m.askKeys()
 	case m.editing:
 		keys = m.editKeys()
 	case m.details != nil:
