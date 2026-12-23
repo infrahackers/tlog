@@ -190,6 +190,10 @@ type Log struct {
 	// weren't kept. Older is how many of the inputs weren't read at all, as they were last written before Since.
 	Since, Until int64
 	Older        int
+	// Kept is what else was asked of the requests while reading, in a filter's words; "" when nothing was. The
+	// requests it left out aren't there, and aren't counted.
+	Kept string
+	keep func() func(*Line) bool
 	// Stopped means reading was stopped before its end, at the memory limit: not all requests are there, of
 	// each file that was being read only its start. Such a log can't be followed.
 	Stopped bool

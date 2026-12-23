@@ -288,8 +288,8 @@ func TestFollow(t *testing.T) {
 	if len(m.view) != before+1 || shown(m, 0).Path != "/new-5xx" || m.summary.Statuses["5xx"] != fives+1 {
 		t.Errorf("%d shown, newest %s", len(m.view), shown(m, 0).Path)
 	}
-	if m.log.Len() != 902 { // both, though only one is shown
-		t.Errorf("%d requests", m.log.Len())
+	if m.log.Len() != before+1 || m.log.Kept != "status:5xx" { // what's followed is read with the filter too
+		t.Errorf("%d requests, read with %q", m.log.Len(), m.log.Kept)
 	}
 	if shown(m, m.requests.cursor) != current {
 		t.Error("the cursor moved off its request")

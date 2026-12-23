@@ -286,16 +286,25 @@ few of its values in the requests that are shown now. You can type the words, pi
 A word that can't be used turns red while you type, with the reason on the line under the filter: before Enter, so
 you don't have to try it first.
 
-### `since:` decides what is read
+### The filter decides what is read
 
-Only the requests from `since:` on are read and kept.
+Only the requests that the filter asks for are read and kept: the others take no memory. That goes for every word
+about the requests, turned around or not, and for `since:`. Not for `kind:`, which is about the findings.
 
 - With `since:24h`, files that were last written more than a day ago aren't opened, and older lines in the others
   are passed over. That is what makes a look at the last hours of a large log quick and small.
-- `list`, `summary`, `top` and `patterns` also pass over what is after `until:`.
-- In the browser, when you take `since:` away or move it back, the log is read again from there. The top bar says
-  from when the requests were read (`read from 12-22 14:00`).
-- In the browser, standard input is always read whole.
+- With `status:5xx` or `-client:home`, every line is still looked at, but only the requests that match are kept. A
+  log that doesn't fit in memory whole can so be looked at a part at a time.
+- `list`, `summary`, `top` and `patterns` print what they printed before: they only keep less to do it. They also
+  pass over what is after `until:`.
+- **In the browser**, the log is read with the filter that is there at that moment: the one tlog was started with
+  (`-f`), or the one of a later reading. The top bar says so, and counts what was read:
+  `1,204 requests in today and 6 days, read with status:5xx` (and `read from 12-22 14:00` for `since:`).
+  - A filter that only adds words is answered from what was read.
+  - A filter that takes one of those words away or changes it (`x` to clear it, too) reads the log again, with the
+    filter as it is then; tlog says `reading again`. The same when `since:` is taken away or moved back.
+  - Started without a filter, everything is read, and no filter reads again.
+- In the browser, standard input is always read whole: it can't be read again.
 
 ## Patterns
 
@@ -467,9 +476,11 @@ These are rules of thumb on what is in the log, and they can be wrong both ways:
   sends a referrer. A person who pages steadily through a site whose assets are on another server can look like one.
 - **A burst** can be a page with many assets, a download manager or a monitoring check. **An overload** can be a
   newsletter. They say that it was busy, not that it was meant badly.
-- **What is usual comes from what is loaded and in the filter.** A week that was all busy has no overload in it, and
-  a host that is new has nothing to compare with. A host that is quiet up to the end of the log is only seen while
-  other hosts still get requests.
+- **What is usual comes from what is in the filter**, which is also all that is read (see
+  [The filter decides what is read](#the-filter-decides-what-is-read)): with `host:shop.example.org` the other
+  hosts aren't compared with, and with `status:5xx` an hour's usual is its usual number of 5xx answers. A week
+  that was all busy has no overload in it, and a host that is new has nothing to compare with. A host that is quiet
+  up to the end of the log is only seen while other hosts still get requests.
 
 The lists are in `internal/patterns`: `agents.go` for the agents and `paths.go` for the paths, a line each. The
 thresholds are constants in `patterns.go` and `rates.go`.
@@ -642,8 +653,10 @@ memory that the tlog process takes, not only the requests it keeps.
 **Before reading**, tlog estimates the most that the process will take from the sizes of the files: of a gzipped
 file what it unpacks to, and not the files that `since:` leaves out. It counts how long the lines are in the start
 of the newest file, and takes about 100 bytes of memory for each request, plus 16 MB. That is an estimate: in the
-logs it was measured on, what the process really took was between a fifth less and a third more. When it is more
-than the limit:
+logs it was measured on, what the process really took was between a fifth less and a third more. It is the most
+for a filter with other words than `since:`: how many requests those leave out isn't known before reading, so tlog
+may ask about a log that then takes far less. While reading it goes by what is really in use. When the estimate is
+more than the limit:
 
 - **The browser** asks first:
 

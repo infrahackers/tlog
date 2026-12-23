@@ -194,8 +194,10 @@ type read struct {
 // lines reads the lines of a block that starts at base of its input. A line longer than MaxLine is skipped, and
 // counted. A last line without a newline is read when it's a whole request already, or when the input can't grow;
 // otherwise it's left for later.
-func (p *parser) lines(data []byte, source int, base int64, growing bool, out []Request) read {
-	result := read{requests: out}
+func (p *parser) lines(data []byte, source int, base int64, growing bool, out []Request) (result read) {
+	result = read{requests: out}
+	p.traefik = false
+	defer func() { result.traefik = p.traefik }()
 	offset := base
 	for len(data) > 0 {
 		line, whole := data, false
@@ -212,7 +214,6 @@ func (p *parser) lines(data []byte, source int, base int64, growing bool, out []
 		switch ok, kept := p.parse(line, place(source, offset), &r); {
 		case kept:
 			result.requests = append(result.requests, r)
-			result.traefik = result.traefik || r.Kind() == Traefik
 		case ok:
 		case !whole && growing:
 			result.end = offset // not whole yet
@@ -296,7 +297,12 @@ type Options struct {
 	// 0 for no limit), while reading, so that they take no memory. A file that was last written before Since
 	// isn't read at all: a line is written when its request ends, so none of its requests started later.
 	Since, Until int64
-	Progress     func(Progress)
+	// Keep, when not nil, leaves out more of the requests in those times while reading: it gives each reader a
+	// question of its own to ask about every request, and those it says no to take no memory. The same is asked
+	// of what Follow reads later. Kept is what was asked, for telling: the log has it.
+	Keep     func() func(*Line) bool
+	Kept     string
+	Progress func(Progress)
 	// Country gives the code of the country of a client, "" for none; nil when there's no country database. It's
 	// called once for each different client.
 	Country func(client string) string
@@ -353,6 +359,9 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 	log := &Log{
 		Strings: newTable(), Inputs: slices.Clone(inputs), Since: options.Since, Until: options.Until, short: newShorts(),
 	}
+	if options.Keep != nil {
+		log.keep, log.Kept = options.Keep, options.Kept
+	}
 	procs := max(runtime.GOMAXPROCS(0), 1)
 	work := make(chan block, procs)
 	var total atomic.Int64
@@ -362,6 +371,9 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 		go func() {
 			defer workers.Done()
 			p := &parser{cache: &cache{table: log.Strings}, short: newShortCache(log.short), since: options.Since, until: options.Until}
+			if options.Keep != nil {
+				p.keep = options.Keep()
+			}
 			for b := range work {
 				out := *batches.Get().(*[]Request)
 				result := p.lines(b.data, b.source.index, b.base, b.source.growing, out[:0])
