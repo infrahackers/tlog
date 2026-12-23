@@ -125,6 +125,7 @@ type Model struct {
 	log     *logs.Log
 	loadID  int
 	loading bool
+	read    bool  // a log was read, so a next one that fails doesn't stop tlog
 	err     error // a first read that failed: tlog stops with it
 	status  string
 	notice  string // an error to show until the next key
@@ -216,12 +217,15 @@ func (m *Model) parse() (*filter.Filter, error) {
 	return chosen, err
 }
 
-// load reads the inputs in the background, telling how far it is.
+// load reads the inputs in the background, telling how far it is. A log that was read before is let go of first,
+// so that the two don't have to fit in memory together.
 func (m *Model) load() tea.Cmd {
 	m.loading = true
 	m.loadID++
 	id := m.loadID
 	m.status = "reading…"
+	m.log, m.view, m.matcher, m.summary, m.fits = nil, nil, nil, summary.Summary{}, Fits{}
+	m.groups, m.groupCount, m.groupsGen = nil, 0, -1
 	ch := make(chan tea.Msg, 64)
 	resolve, stdin := m.cfg.Inputs, m.cfg.Stdin
 	go func() {
@@ -376,17 +380,14 @@ func (m *Model) loaded(msg loadedMsg) tea.Cmd {
 	m.loading = false
 	m.status = ""
 	if msg.err != nil {
-		if m.log == nil {
+		if !m.read {
 			m.err = msg.err
 			return tea.Quit
 		}
 		m.notice = msg.err.Error()
 		return nil
 	}
-	if m.log != msg.log {
-		m.view, m.matcher = nil, nil // places in the log that was there
-	}
-	m.log = msg.log
+	m.log, m.read = msg.log, true
 	m.notice = strings.Join(msg.log.Notes, "; ")
 	return m.apply()
 }

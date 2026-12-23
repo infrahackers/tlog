@@ -81,10 +81,11 @@ like `tail -f`. At the top the newest come into view; further down, the cursor s
 following, the summary and the groups are made again at most every 5 seconds. When the log is rotated at midnight,
 tlog reads everything again. Standard input is read to its end and can't be followed.
 
-`r` reads the files again. Lines that aren't JSON requests, such as those from before the log was switched to JSON,
-are skipped and counted; so are a line longer than 1 MiB and a line with a time before 1970 or after 2261. A rotated
-file that's gone by the time it's read, or a gzipped one that's cut short (logrotate at work), is named at the
-bottom and the rest is shown.
+`r` reads the files again. While they're read the list is empty: the log that was shown
+is let go of first, so that the two don't have to fit in memory together. Lines that aren't JSON requests, such as
+those from before the log was switched to JSON, are skipped and counted; so are a line longer than 1 MiB and a line
+with a time before 1970 or after 2261. A rotated file that's gone by the time it's read, or a gzipped one that's cut
+short (logrotate at work), is named at the bottom and the rest is shown.
 
 Text from the log is shown with everything escaped that isn't a visible character or a space: control characters,
 so a request can't steer your terminal, and also the characters that turn the writing direction around or have no

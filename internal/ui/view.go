@@ -205,6 +205,14 @@ func cell(c column, text string) string {
 	return fit(text, c.width, c.right)
 }
 
+// unread is what to show instead of the log while there's none.
+func (m *Model) unread() string {
+	if m.loading {
+		return m.status
+	}
+	return "The log couldn't be read; r reads it again."
+}
+
 func (m *Model) routes() bool { return m.log != nil && m.log.Routes }
 
 func (m *Model) longTimes() bool {
@@ -382,7 +390,7 @@ func (m *Model) keysView() string {
 
 func (m *Model) requestsView() []string {
 	if m.log == nil {
-		return []string{"", "  " + m.status}
+		return []string{"", "  " + m.unread()}
 	}
 	if len(m.view) == 0 {
 		return []string{"", "  No requests in this filter."}
@@ -403,7 +411,7 @@ func (m *Model) requestsView() []string {
 
 func (m *Model) groupsView() []string {
 	if m.log == nil {
-		return []string{"", "  " + m.status}
+		return []string{"", "  " + m.unread()}
 	}
 	by := summary.Fields[m.groupField]
 	title := fmt.Sprintf(" Grouped by %s · %s groups", summary.FieldNames[by], comma(m.groupCount))
@@ -643,7 +651,7 @@ func Sparkline(values []int, width, height int) []string {
 
 func (m *Model) summaryView() []string {
 	if m.log == nil {
-		return []string{"", "  " + m.status}
+		return []string{"", "  " + m.unread()}
 	}
 	s := m.summary
 	if s.Total == 0 {

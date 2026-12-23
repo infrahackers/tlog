@@ -19,6 +19,36 @@ func typeFilter(m *Model, text string) {
 	press(m, "enter")
 }
 
+// While the log is read again there's no log, so that two don't have to fit in memory; one that then can't be
+// read leaves tlog open.
+func TestReadingAgainLetsGo(t *testing.T) {
+	m, dir := browser(t, "")
+	press(m, "g", "enter")
+	cmd := m.load()
+	if s := screen(m); m.log != nil || m.view != nil || m.matcher != nil || m.groups != nil || !strings.Contains(s, "reading…") {
+		t.Fatalf("the log is still there\n%s", s)
+	}
+	press(m, "down", "enter", "s", "g", "F") // nothing to move in or to open
+	run(m, func() tea.Msg { return tickMsg{} })
+	run(m, cmd)
+	if m.log == nil || len(m.view) == 0 || len(m.view) >= 900 {
+		t.Fatalf("not read again: %d shown", len(m.view))
+	}
+	os.Chmod(filepath.Join(dir, "access.log"), 0)
+	defer os.Chmod(filepath.Join(dir, "access.log"), 0o644)
+	if os.Getuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	press(m, "r")
+	if s := screen(m); m.log != nil || m.err != nil || !strings.Contains(s, "permission denied") || !strings.Contains(s, "couldn't be read") {
+		t.Fatalf("a log that can't be read:\n%s", s)
+	}
+	os.Chmod(filepath.Join(dir, "access.log"), 0o644)
+	if press(m, "r"); m.log == nil || len(m.view) == 0 {
+		t.Error("not read again after that")
+	}
+}
+
 // A request that's followed can have started before ones that are there already: it's put in its place, with the
 // cursor still on its request, also when that's one that moved.
 func TestFollowedInBetween(t *testing.T) {
