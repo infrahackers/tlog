@@ -148,7 +148,25 @@ database's 8 MB in memory, that costs about 10 MB and no time that shows.
 
 ## Installing
 
-Each release has `tlog` for Linux (amd64, arm64) and macOS (arm64), and `SHA256SUMS`:
+`install.sh` downloads a release, checks it against the release's `SHA256SUMS` and installs it; with `--countries`
+it also gets DB-IP's country database (see [Countries](#countries)). Read it before you run it as root:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/infrahackers/tlog/main/install.sh
+sudo sh install.sh                       # the latest release, to /usr/local/bin/tlog
+sudo sh install.sh v0.4.0 --countries    # that release, and this month's country database
+sudo sh install.sh --countries-only      # only a newer country database
+```
+
+`DEST` and `GEOIP_DEST` change where they go (`/usr/local/bin/tlog`, `/var/lib/tlog/country.mmdb`). The country
+database is replaced only when the download passes `gzip -t` and tlog itself reads it, and only when a newer month
+is out, so a monthly cron job is cheap:
+
+```
+17 4 2 * * root sh /usr/local/sbin/install.sh --countries-only
+```
+
+By hand: each release has `tlog` for Linux (amd64, arm64) and macOS (arm64), and `SHA256SUMS`:
 
 ```sh
 version=X.Y.Z
