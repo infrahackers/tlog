@@ -146,6 +146,8 @@ type Model struct {
 	filterText string
 	input      textinput.Model
 	editing    bool
+	menu       menu        // what can be filtered on, under the filter line while it's edited
+	completing *completing // what Tab is going through
 	rangeIndex int
 	chosen     *filter.Filter
 	gen        int
@@ -408,7 +410,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case loadedMsg:
 		return m, m.loaded(msg)
 	case filteredMsg:
-		return m, m.filtered(msg)
+		cmd := m.filtered(msg)
+		if m.editing && m.menu.open {
+			cmd = tea.Batch(cmd, m.countValues()) // the menu's values are those of what's in view now
+		}
+		return m, cmd
+	case valuesMsg:
+		m.counted(msg)
+		return m, nil
 	case groupedMsg:
 		if msg.gen == m.gen && msg.by == summary.Fields[m.groupField] {
 			m.groups, m.groupCount, m.groupsBy = msg.rows, msg.count, msg.by
@@ -590,25 +599,7 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return tea.Quit
 	}
 	if m.editing {
-		switch k {
-		case "enter":
-			m.editing = false
-			m.input.Blur()
-			cmd := m.setFilter(m.input.Value())
-			if m.notice != "" { // keep editing what can't be used
-				m.editing = true
-				return m.input.Focus()
-			}
-			return cmd
-		case "esc":
-			m.editing = false
-			m.input.Blur()
-			m.input.SetValue(m.filterText)
-			return nil
-		}
-		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(msg)
-		return cmd
+		return m.editKey(msg)
 	}
 	if m.details != nil {
 		return m.detailsKey(k)
@@ -619,7 +610,13 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "f", "/":
 		m.editing = true
 		m.input.CursorEnd()
-		return m.input.Focus()
+		return tea.Batch(m.input.Focus(), m.openMenu())
+	case "esc":
+		// Back to the requests, where nothing else is closed with it.
+		if m.tab != tabRequests && !(m.tab == tabPatterns && m.foundHelp) {
+			m.tab = tabRequests
+			return nil
+		}
 	case "4":
 		return m.setFilter(filter.Toggle(m.filterText, "status:4xx"))
 	case "5":
@@ -788,8 +785,23 @@ func (m *Model) click(mouse tea.Mouse) tea.Cmd {
 	m.notice = ""
 	switch {
 	case mouse.Y == 1:
+		if m.editing {
+			return nil
+		}
 		m.editing = true
-		return m.input.Focus()
+		return tea.Batch(m.input.Focus(), m.openMenu())
+	case m.editing && m.menu.open:
+		// A row of the menu: a click goes to it, a double click is Enter.
+		if row := m.menu.list.top + mouse.Y - 4; mouse.Y >= 4 && row < m.menuLen() {
+			double := row == m.lastRow && time.Since(m.lastClick) < 400*time.Millisecond
+			m.menu.list.cursor, m.lastRow, m.lastClick = row, row, time.Now()
+			if double {
+				return m.editKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+			}
+		}
+		return nil
+	case m.editing:
+		return nil // the lists under the filter line wait until it's applied or left
 	case mouse.Y == 2:
 		x := 1
 		for i, name := range tabNames {
@@ -834,6 +846,14 @@ func (m *Model) wheel(mouse tea.Mouse) {
 	if mouse.Button == tea.MouseWheelUp {
 		by = -3
 	} else if mouse.Button != tea.MouseWheelDown {
+		return
+	}
+	if m.editing {
+		for range 3 {
+			if key := map[bool]string{true: "up", false: "down"}[by < 0]; m.menu.open {
+				m.menuKey(key, tea.KeyPressMsg{})
+			}
+		}
 		return
 	}
 	switch m.tab {

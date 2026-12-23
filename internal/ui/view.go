@@ -288,8 +288,16 @@ func (m *Model) requestLine(r logs.Record, columns []column, longTimes, selected
 // View draws the browser.
 func (m *Model) View() tea.View {
 	lines := []string{m.barView(), m.input.View(), m.tabsView()}
+	if m.editing {
+		lines[1] = m.filterLine()
+		if _, reason := m.badWords(); reason != "" {
+			lines[2] = red.Render(" " + Clean(reason)) // why the word in red can't be used, right under it
+		}
+	}
 	var content []string
 	switch {
+	case m.editing && m.menu.open:
+		content = m.menuView()
 	case m.details != nil:
 		content = m.detailsView()
 	case m.tab == tabRequests:
@@ -407,7 +415,7 @@ func (m *Model) keysView() string {
 	var keys [][2]string
 	switch {
 	case m.editing:
-		keys = [][2]string{{"enter", "Apply"}, {"esc", "Cancel"}, {"tlog help filter", "the words"}}
+		keys = m.editKeys()
 	case m.details != nil:
 		keys = [][2]string{{"esc", "Back"}, {"c", "This client"}, {"h", "This host"}, {"p", "This path"}, {"r", "Raw JSON"}}
 	default:
@@ -415,25 +423,40 @@ func (m *Model) keysView() string {
 		case tabRequests:
 			keys = [][2]string{{"enter", "Details"}}
 		case tabSummary:
-			keys = [][2]string{{"tab", "Next list"}, {"enter", "Filter on it"}}
+			keys = [][2]string{{"enter", "Filter on it"}, {"tab", "Next list"}, {"esc", "Back"}}
 		case tabGroups:
-			keys = [][2]string{{"g", "Next field"}, {"enter", "Filter on it"}}
+			keys = [][2]string{{"enter", "Filter on it"}, {"g", "Next field"}, {"esc", "Back"}}
 		case tabPatterns:
-			keys = [][2]string{{"enter", "Requests"}, {"?", "Kinds"}}
+			keys = [][2]string{{"enter", "Requests"}, {"?", "Kinds"}, {"esc", "Back"}}
 		}
 		keys = append(keys, [][2]string{{"f", "Filter"}, {"x", "Clear"}, {"4", "4xx"}, {"5", "5xx"}, {"n", "No route"}, {"t", "Time"},
 			{"s", "Summary"}, {"g", "Group by"}, {"p", "Patterns"}, {"F", "Follow"}, {"r", "Reload"}, {"q", "Quit"}}...)
 		keys = slices.DeleteFunc(keys, func(k [2]string) bool {
-			return k[1] == "Group by" && m.tab == tabGroups || k[1] == "No route" && m.log != nil && !m.routes() ||
+			return k[1] == "Group by" && m.tab == tabGroups || k[1] == "Summary" && m.tab == tabSummary || k[1] == "No route" && m.log != nil && !m.routes() ||
 				k[1] == "Patterns" && m.tab == tabPatterns || k[1] == "Clear" && m.filterText == "" && m.rangeIndex == 0
 		})
 	}
-	parts := make([]string, len(keys))
-	for i, k := range keys {
-		parts[i] = keyName.Render(k[0]) + " " + k[1]
+	// As many as fit: in a narrow window the ones that are needed least go first, and the rest keeps its order.
+	line := func() string {
+		parts := make([]string, len(keys))
+		for i, k := range keys {
+			parts[i] = keyName.Render(k[0]) + " " + k[1]
+		}
+		return " " + strings.Join(parts, "  ")
 	}
-	return " " + strings.Join(parts, "  ")
+	for _, rare := range rareKeys {
+		if ansi.StringWidth(line()) <= m.width {
+			break
+		}
+		keys = slices.DeleteFunc(keys, func(k [2]string) bool { return k[1] == rare })
+	}
+	return line()
 }
+
+// rareKeys are the keys that the keys line leaves out when it doesn't fit, the first one first. They still work.
+var rareKeys = []string{"Reload", "Follow", "No route", "5xx", "4xx", "Time", "Next list", "Next field", "Kinds", "Back",
+	"Clear", "Group by", "Summary", "Patterns", "Raw JSON", "This path", "This host",
+	"to narrow", "Delete word", "Word", "Complete", "Fields", "Field", "Value", "Close", "Add as not"}
 
 func (m *Model) requestsView() []string {
 	if m.log == nil {
