@@ -545,3 +545,22 @@ func TestNoCountries(t *testing.T) {
 		t.Error(screen(m))
 	}
 }
+
+func TestClearFilter(t *testing.T) {
+	m, _ := browser(t, "status:4xx host:shop.*")
+	press(m, "t")
+	if !strings.Contains(m.keysView(), "Clear") {
+		t.Errorf("no x in the keys: %s", ansi.Strip(m.keysView()))
+	}
+	press(m, "x")
+	if m.filterText != "" || m.rangeIndex != 0 || m.input.Value() != "" {
+		t.Errorf("not cleared: %q, range %d", m.filterText, m.rangeIndex)
+	}
+	if strings.Contains(m.keysView(), "Clear") {
+		t.Errorf("x in the keys without a filter: %s", ansi.Strip(m.keysView()))
+	}
+	press(m, "x") // nothing to clear: nothing happens
+	if m.filterText != "" || m.notice != "" {
+		t.Errorf("%q %q", m.filterText, m.notice)
+	}
+}

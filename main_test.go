@@ -421,3 +421,29 @@ func TestPatterns(t *testing.T) {
 		t.Error(out)
 	}
 }
+
+// A path that many clients asked for keeps the paths of "Paths with most 4xx" in one column.
+func TestSummaryWideClients(t *testing.T) {
+	var lines strings.Builder
+	when := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	for i := range 12000 {
+		client := fmt.Sprintf("2001:db8::%x", i+1)
+		lines.WriteString(sample.Line(when, client, "www.example.org", "site-1", "GET", "/missing", 404, "x", "", nil) + "\n")
+	}
+	for i := range 3 {
+		lines.WriteString(sample.Line(when, "192.0.2.1", "www.example.org", "site-1", "GET", fmt.Sprintf("/gone-%d", i), 404, "x", "", nil) + "\n")
+	}
+	code, out, errOut := runMain(lines.String(), "summary", "-")
+	if code != 0 {
+		t.Fatalf("%d %s", code, errOut)
+	}
+	_, part, _ := strings.Cut(out, "Paths with most 4xx\n")
+	part, _, _ = strings.Cut(part, "\n\n")
+	starts := map[int]bool{}
+	for _, line := range strings.Split(part, "\n") {
+		starts[strings.Index(line, "/")] = true
+	}
+	if len(starts) != 1 || !strings.Contains(part, "12000 clients  /missing") {
+		t.Errorf("the paths don't start in one column:\n%s", part)
+	}
+}

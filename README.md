@@ -70,7 +70,7 @@ filter on its client, host or path, `r` shows the raw JSON and Esc goes back.
 `since:2h`, `until:2026-12-22T14:00`, and plain words, which are looked for in the host, path, client and agent. A
 leading `-` turns a word around; values with spaces go in quotes. `f` or `/` edits it, Enter applies it, Esc leaves it
 as it was. `4`, `5` and `n` switch 4xx, 5xx and no route on and off; `t` goes through the time ranges (all days, last
-24 h, last hour, today, last 7 days).
+24 h, last hour, today, last 7 days); `x` clears the filter and the time range, back to all the requests.
 
 Only the requests from `since:` on are read and kept: with `since:24h`, the files that were last written more than a
 day ago aren't opened, and older lines in the others are passed over. That goes for `tlog -f since:24h` as for

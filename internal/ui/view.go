@@ -418,11 +418,11 @@ func (m *Model) keysView() string {
 		case tabPatterns:
 			keys = [][2]string{{"enter", "Requests"}, {"?", "Kinds"}}
 		}
-		keys = append(keys, [][2]string{{"f", "Filter"}, {"4", "4xx"}, {"5", "5xx"}, {"n", "No route"}, {"t", "Time"},
+		keys = append(keys, [][2]string{{"f", "Filter"}, {"x", "Clear"}, {"4", "4xx"}, {"5", "5xx"}, {"n", "No route"}, {"t", "Time"},
 			{"s", "Summary"}, {"g", "Group by"}, {"p", "Patterns"}, {"F", "Follow"}, {"r", "Reload"}, {"q", "Quit"}}...)
 		keys = slices.DeleteFunc(keys, func(k [2]string) bool {
 			return k[1] == "Group by" && m.tab == tabGroups || k[1] == "No route" && m.log != nil && !m.routes() ||
-				k[1] == "Patterns" && m.tab == tabPatterns
+				k[1] == "Patterns" && m.tab == tabPatterns || k[1] == "Clear" && m.filterText == "" && m.rangeIndex == 0
 		})
 	}
 	parts := make([]string, len(keys))

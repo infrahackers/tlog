@@ -73,8 +73,13 @@ func printSummary(out io.Writer, s summary.Summary, routes bool, countries *geo.
 			100*float64(c.Errors)/float64(c.Requests), mark)
 	}
 	fmt.Fprintln(w, "\nPaths with most 4xx")
+	// The clients as wide as the largest number, at least 4, so the paths start in one column.
+	clients := 4
 	for _, p := range s.ErrorPaths {
-		fmt.Fprintf(w, "  %8d  %4d clients  %s\n", p.N, p.Clients, ui.Clean(p.Path))
+		clients = max(clients, len(fmt.Sprint(p.Clients)))
+	}
+	for _, p := range s.ErrorPaths {
+		fmt.Fprintf(w, "  %8d  %*d clients  %s\n", p.N, clients, p.Clients, ui.Clean(p.Path))
 	}
 	fmt.Fprintln(w, "\nAgents")
 	for _, a := range s.Agents {

@@ -631,6 +631,13 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "t":
 		m.rangeIndex = (m.rangeIndex + 1) % len(Ranges)
 		return m.apply()
+	case "x":
+		if m.filterText == "" && m.rangeIndex == 0 {
+			return nil
+		}
+		// The whole filter and the time range: back to all the requests.
+		m.rangeIndex = 0
+		return m.setFilter("")
 	case "s":
 		if m.tab == tabSummary {
 			m.tab = tabRequests
