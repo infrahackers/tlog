@@ -59,6 +59,18 @@ func run(m *Model, cmd tea.Cmd) {
 	}
 }
 
+// shown is the request on a row of the list, written out.
+func shown(m *Model, row int) logs.Record { return m.log.Record(m.row(row)) }
+
+// inView are the requests in the filter, written out.
+func inView(m *Model) []logs.Record {
+	var out []logs.Record
+	for row := range m.view {
+		out = append(out, shown(m, row))
+	}
+	return out
+}
+
 func key(k string) tea.KeyPressMsg {
 	codes := map[string]rune{"enter": tea.KeyEnter, "esc": tea.KeyEscape, "up": tea.KeyUp, "down": tea.KeyDown,
 		"home": tea.KeyHome, "end": tea.KeyEnd, "pgdown": tea.KeyPgDown, "pgup": tea.KeyPgUp, "tab": tea.KeyTab,
@@ -86,7 +98,7 @@ func screen(m *Model) string { return ansi.Strip(m.View().Content) }
 
 func TestRequestsNewestFirst(t *testing.T) {
 	m, _ := browser(t, "")
-	if len(m.view) != 900 || m.view[0].Time < m.view[899].Time {
+	if len(m.view) != 900 || shown(m, 0).Time < shown(m, 899).Time {
 		t.Fatalf("%d requests", len(m.view))
 	}
 	s := screen(m)
@@ -111,13 +123,13 @@ func TestRequestsNewestFirst(t *testing.T) {
 func TestQuickKeysAndFilter(t *testing.T) {
 	m, _ := browser(t, "")
 	press(m, "4")
-	for _, r := range m.view {
+	for _, r := range inView(m) {
 		if r.Status < 400 || r.Status >= 500 {
 			t.Fatalf("%d in 4xx", r.Status)
 		}
 	}
 	press(m, "4", "n")
-	if m.filterText != "route:none" || len(m.view) == 0 || m.view[0].Router != "" {
+	if m.filterText != "route:none" || len(m.view) == 0 || shown(m, 0).Router != "" {
 		t.Errorf("%q", m.filterText)
 	}
 	press(m, "n", "f")
@@ -126,7 +138,7 @@ func TestQuickKeysAndFilter(t *testing.T) {
 	if m.filterText != "ua:zgrab" || m.editing {
 		t.Errorf("%q editing %v", m.filterText, m.editing)
 	}
-	for _, r := range m.view {
+	for _, r := range inView(m) {
 		if !strings.Contains(r.Agent, "zgrab") {
 			t.Fatalf("%q", r.Agent)
 		}
@@ -165,7 +177,7 @@ func TestSummaryAndDrillDown(t *testing.T) {
 	if m.tab != tabRequests || m.filterText != "client:"+client {
 		t.Fatalf("tab %d, %q", m.tab, m.filterText)
 	}
-	for _, r := range m.view {
+	for _, r := range inView(m) {
 		if r.Client != client {
 			t.Fatalf("%s", r.Client)
 		}
@@ -198,7 +210,7 @@ func TestGroupBy(t *testing.T) {
 
 func TestDetails(t *testing.T) {
 	m, _ := browser(t, "")
-	r := m.view[0]
+	r := shown(m, 0)
 	press(m, "enter")
 	if m.details == nil {
 		t.Fatal("no details")
@@ -221,7 +233,7 @@ func TestDetails(t *testing.T) {
 	if m.details != nil {
 		t.Error("esc")
 	}
-	rows := DetailRows(&logs.Request{Client: "192.0.2.1", Status: 404}, nil)
+	rows := DetailRows(&logs.Record{Client: "192.0.2.1", Status: 404}, nil)
 	if !strings.Contains(rows[len(rows)-1][1], "no longer in the log files") || rows[4][1] != "no route matched" {
 		t.Errorf("%v", rows)
 	}
@@ -231,26 +243,26 @@ func TestFollow(t *testing.T) {
 	m, dir := browser(t, "status:5xx")
 	before, fives := len(m.view), m.summary.Statuses["5xx"]
 	press(m, "down", "down")
-	current := m.view[m.requests.cursor]
+	current := shown(m, m.requests.cursor)
 	press(m, "F")
 	if !m.following || !strings.Contains(screen(m), "following") || m.requests.cursor != 0 {
 		t.Fatal("not following")
 	}
 	press(m, "down", "down")
 	// After the newest request: the sample's today runs to midnight.
-	later := time.Unix(0, m.log.Requests[len(m.log.Requests)-1].Time).Add(time.Second)
+	later := time.Unix(0, m.log.At(m.log.Len()-1).Time).Add(time.Second)
 	f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString(sample.Line(later, "192.0.2.9", "shop.example.org", "shop-1", "GET", "/new-5xx", 503, "x", "", nil) + "\n")
 	f.WriteString(sample.Line(later, "192.0.2.9", "shop.example.org", "shop-1", "GET", "/new-200", 200, "x", "", nil) + "\n")
 	f.Close()
 	run(m, func() tea.Msg { return tickMsg{} })
-	if len(m.view) != before+1 || m.view[0].Path != "/new-5xx" || m.summary.Statuses["5xx"] != fives+1 {
-		t.Errorf("%d shown, newest %s", len(m.view), m.view[0].Path)
+	if len(m.view) != before+1 || shown(m, 0).Path != "/new-5xx" || m.summary.Statuses["5xx"] != fives+1 {
+		t.Errorf("%d shown, newest %s", len(m.view), shown(m, 0).Path)
 	}
-	if len(m.log.Requests) != 902 { // both, though only one is shown
-		t.Errorf("%d requests", len(m.log.Requests))
+	if m.log.Len() != 902 { // both, though only one is shown
+		t.Errorf("%d requests", m.log.Len())
 	}
-	if m.view[m.requests.cursor] != current {
+	if shown(m, m.requests.cursor) != current {
 		t.Error("the cursor moved off its request")
 	}
 	press(m, "F")
@@ -367,7 +379,7 @@ func TestClientWidth(t *testing.T) {
 
 	m, dir := browser(t, "")
 	f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
-	later := time.Unix(0, m.log.Requests[len(m.log.Requests)-1].Time).Add(time.Second)
+	later := time.Unix(0, m.log.At(m.log.Len()-1).Time).Add(time.Second)
 	f.WriteString(sample.Line(later, long, "shop.example.org", "shop-1", "PROPFIND", "/", 200, "x", "", nil) + "\n")
 	f.Close()
 	press(m, "r")

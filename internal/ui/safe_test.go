@@ -52,14 +52,14 @@ func TestNoControlsOnScreen(t *testing.T) {
 func TestDetailsOfLongPath(t *testing.T) {
 	path := "/" + strings.Repeat("a", logs.MaxText) + "/the-end"
 	m, dir := browserWith(t, sample.Line(time.Now(), "192.0.2.1", "www.example.org", "site-1", "GET", path, 200, "x", "", nil))
-	if r := m.view[0]; !strings.HasSuffix(r.Path, logs.Cut) || len(r.Path) > logs.MaxText+len(logs.Cut) {
+	if r := shown(m, 0); !strings.HasSuffix(r.Path, logs.Cut) || len(r.Path) > logs.MaxText+len(logs.Cut) {
 		t.Fatalf("a path of %d bytes is kept", len(r.Path))
 	}
 	press(m, "enter")
 	if m.details == nil || m.details.reading || m.details.data == nil {
 		t.Fatalf("%+v", m.details)
 	}
-	rows := detailRows(m.details.request, m.details.data, false)
+	rows := detailRows(&m.details.record, m.details.data, false)
 	if !strings.HasSuffix(rows[2][1], "/the-end  HTTP/2.0") {
 		t.Errorf("request: …%s", rows[2][1][len(rows[2][1])-40:])
 	}
@@ -101,7 +101,7 @@ func TestClickBelowTheList(t *testing.T) {
 func TestSummaryAfterFollowing(t *testing.T) {
 	m, dir := browser(t, "")
 	press(m, "F")
-	later := time.Unix(0, m.log.Requests[len(m.log.Requests)-1].Time).Add(time.Second)
+	later := time.Unix(0, m.log.At(m.log.Len()-1).Time).Add(time.Second)
 	f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
 	for range 400 {
 		f.WriteString(sample.Line(later, "192.0.2.99", "new.example.org", "new-1", "GET", "/", 200, "x", "", nil) + "\n")

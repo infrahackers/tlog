@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"reflect"
 	"strings"
@@ -17,25 +18,36 @@ func same(text string) string {
 	if len(line) == 0 || line[0] != '{' {
 		return ""
 	}
-	want := p.slow(line)
-	got, sure := p.quick(line)
+	var want, got found
+	wanted := p.slow(line, &want)
+	want = keep(want) // quick's texts are in the parser
+	is, sure := p.quick(line, &got)
 	if !sure {
 		return ""
 	}
-	if (got == nil) != (want == nil) || got != nil && !reflect.DeepEqual(*got, *want) {
-		return strings.TrimSpace(strings.Join([]string{"quick:", describe(got), "encoding/json:", describe(want)}, " "))
+	got = keep(got)
+	if is != wanted || is && !reflect.DeepEqual(got, want) {
+		return strings.TrimSpace(strings.Join([]string{"quick:", describe(is, got), "encoding/json:", describe(wanted, want)}, " "))
 	}
 	return ""
 }
 
-func describe(r *Request) string {
-	if r == nil {
+func keep(f found) found {
+	for i, text := range f.texts {
+		f.texts[i] = append([]byte{}, text...)
+	}
+	return f
+}
+
+func describe(is bool, f found) string {
+	if !is {
 		return "no request"
 	}
 	b := new(strings.Builder)
-	b.WriteString(time.Unix(0, r.Time).UTC().Format(time.RFC3339Nano))
-	for _, s := range []string{r.Client, r.Method, r.Host, r.Path, r.Router, r.Agent, r.Referrer} {
-		b.WriteString(" " + strings.ToValidUTF8(s, "?"))
+	b.WriteString(time.Unix(0, f.time).UTC().Format(time.RFC3339Nano))
+	fmt.Fprint(b, " ", f.status, " ", f.duration, " ", f.kind)
+	for _, text := range f.texts {
+		b.WriteString(" " + strings.ToValidUTF8(string(text), "?"))
 	}
 	return b.String()
 }
@@ -119,10 +131,10 @@ func TestQuickIsAsEncodingJSON(t *testing.T) {
 			if diff := same(string(changed)); diff != "" {
 				t.Fatalf("line %q: %s", changed, diff)
 			}
-			p := new(parser)
-			if r, sure := p.quick(changed); sure {
+			var f found
+			if is, sure := new(parser).quick(changed, &f); sure {
 				quick++
-				if r != nil {
+				if is {
 					requests++
 				}
 			}
@@ -130,7 +142,7 @@ func TestQuickIsAsEncodingJSON(t *testing.T) {
 	}
 	// The quick way has to be the usual one, or it's of no use.
 	for _, text := range all[:400] {
-		if _, sure := new(parser).quick([]byte(text)); !sure {
+		if _, sure := new(parser).quick([]byte(text), new(found)); !sure {
 			t.Errorf("not read the quick way: %s", text)
 		}
 	}
@@ -169,14 +181,16 @@ func BenchmarkParse(b *testing.B) {
 		"GET", "/product/42?page=2&sort=price", 200, "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0", "https://search.example.com/", nil))
 	for _, way := range []string{"quick", "encoding/json"} {
 		b.Run(way, func(b *testing.B) {
-			p := &parser{share: &sharer{table: newTable()}}
+			p := &parser{cache: &cache{table: newTable()}}
+			var f found
 			b.SetBytes(int64(len(text)))
 			b.ReportAllocs()
 			for b.Loop() {
 				if way == "quick" {
-					p.quick(text)
+					var r Request
+					p.parse(text, 0, &r)
 				} else {
-					p.slow(text)
+					p.slow(text, &f)
 				}
 			}
 		})

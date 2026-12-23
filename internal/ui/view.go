@@ -159,9 +159,32 @@ const (
 // Fits is how wide the longest client and method in view are.
 type Fits struct{ Client, Method int }
 
-func (f *Fits) add(r *logs.Request) {
-	f.Client = max(f.Client, len(r.Client))
-	f.Method = max(f.Method, len(r.Method))
+func (f *Fits) add(log *logs.Log, r *logs.Request) {
+	f.Client = max(f.Client, len(log.Text(r.Client)))
+	f.Method = max(f.Method, len(log.Text(r.Method)))
+}
+
+// fitter finds the Fits of many requests: it looks at each different client and method once.
+type fitter struct {
+	Fits
+	log  *logs.Log
+	seen [2][]uint64 // for a client's number, and a method's: whether it was looked at
+}
+
+func (f *fitter) add(r *logs.Request) {
+	for i, id := range [2]uint32{r.Client, r.Method} {
+		if f.seen[i] == nil {
+			f.seen[i] = make([]uint64, f.log.Strings.Len()/64+1)
+		}
+		if at, bit := id>>6, uint64(1)<<(id&63); f.seen[i][at]&bit == 0 {
+			f.seen[i][at] |= bit
+			if size := len(f.log.Text(id)); i == 0 {
+				f.Client = max(f.Client, size)
+			} else {
+				f.Method = max(f.Method, size)
+			}
+		}
+	}
 }
 
 // fitMiddle is fit, but cuts text in the middle, as for an address both its start (the network) and its end matter.
@@ -189,11 +212,11 @@ func (m *Model) longTimes() bool {
 		return false
 	}
 	now := m.now()
-	oldest := m.view[len(m.view)-1].When()
+	oldest := m.row(len(m.view) - 1).When()
 	return oldest.Year() != now.Year() || oldest.YearDay() != now.YearDay()
 }
 
-func (m *Model) requestLine(r *logs.Request, columns []column, longTimes, selected bool) string {
+func (m *Model) requestLine(r logs.Record, columns []column, longTimes, selected bool) string {
 	layout := "15:04:05"
 	if longTimes {
 		layout = "01-02 15:04:05"
@@ -267,7 +290,7 @@ func (m *Model) View() tea.View {
 func (m *Model) barView() string {
 	parts := []string{"tlog — " + m.cfg.Name}
 	if m.log != nil {
-		n := comma(len(m.log.Requests)) + " requests"
+		n := comma(m.log.Len()) + " requests"
 		inputs := len(m.log.Inputs)
 		switch {
 		case m.cfg.Folder && inputs == 1:
@@ -373,7 +396,7 @@ func (m *Model) requestsView() []string {
 	lines := []string{bold.Render(strings.Join(titles, " "))}
 	end := min(m.requests.top+m.listHeight(), len(m.view))
 	for i := m.requests.top; i < end; i++ {
-		lines = append(lines, m.requestLine(m.view[i], columns, longTimes, i == m.requests.cursor))
+		lines = append(lines, m.requestLine(m.log.Record(m.row(i)), columns, longTimes, i == m.requests.cursor))
 	}
 	return lines
 }

@@ -11,20 +11,32 @@ import (
 
 var start = time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
 
-func request(minutes int, client string, status int, path, router string) *logs.Request {
-	return &logs.Request{
+func request(minutes int, client string, status int, path, router string) logs.Record {
+	return logs.Record{
 		Time: start.Add(time.Duration(minutes) * time.Minute).UnixNano(), Client: client, Status: status,
 		Method: "GET", Host: "a.example", Path: path, Router: router, Agent: "x",
 	}
 }
 
+// all are the places of all requests of a log.
+func all(log *logs.Log) []uint32 {
+	view := make([]uint32, log.Len())
+	for i := range view {
+		view[i] = uint32(i)
+	}
+	return view
+}
+
+func nobody(string) bool { return false }
+
 func TestMake(t *testing.T) {
-	var requests []*logs.Request
+	var requests []logs.Record
 	for i := range 25 {
 		requests = append(requests, request(i, "203.0.113.7", 404, fmt.Sprintf("/probe%d", i%3), "site"))
 	}
 	requests = append(requests, request(30, "198.51.100.200", 200, "/", "site"), request(40, "192.0.2.1", 502, "/", ""))
-	s := Make(requests, func(c string) bool { return c == "198.51.100.200" }, 10)
+	log := logs.Of(requests...)
+	s := Make(log, all(log), func(c string) bool { return c == "198.51.100.200" }, 10)
 	if s.Total != 27 || s.Statuses["4xx"] != 25 || s.Statuses["2xx"] != 1 || s.Statuses["5xx"] != 1 || s.NoRoute != 1 {
 		t.Errorf("counts: %+v", s)
 	}
@@ -40,30 +52,36 @@ func TestMake(t *testing.T) {
 	if p := s.ErrorPaths[0]; p.Path != "/probe0" || p.N != 9 || p.Clients != 1 {
 		t.Errorf("paths: %+v", s.ErrorPaths)
 	}
-	empty := Make(nil, func(string) bool { return false }, 10)
+	empty := Make(log, nil, nobody, 10)
 	if empty.Total != 0 || empty.Statuses["2xx"] != 0 {
 		t.Errorf("empty: %+v", empty)
 	}
-	empty.Add(requests[0])
+	empty.Add(log.At(0))
 	if empty.Total != 1 || empty.Statuses["4xx"] != 1 {
 		t.Errorf("add: %+v", empty)
+	}
+	if empty.Remove(log.At(0)); empty.Total != 0 || empty.Statuses["4xx"] != 0 {
+		t.Errorf("remove: %+v", empty)
 	}
 }
 
 func TestBuckets(t *testing.T) {
-	month := []*logs.Request{request(0, "a", 200, "/", "r"), request(31*24*60-1, "a", 200, "/", "r")}
-	s := Make(month, func(string) bool { return false }, 10)
+	month := []logs.Record{request(0, "a", 200, "/", "r"), request(31*24*60-1, "a", 200, "/", "r")}
+	log := logs.Of(month...)
+	s := Make(log, all(log), nobody, 10)
 	if s.Bucket != 24*time.Hour || len(s.Timeline) > 32 {
 		t.Errorf("a month: %v, %d bars", s.Bucket, len(s.Timeline))
 	}
 	// Requests that are years apart (a damaged line, or old files) don't make the timeline longer.
-	years := []*logs.Request{request(0, "a", 200, "/", "r"), request(20*365*24*60, "a", 200, "/", "r")}
-	s = Make(years, func(string) bool { return false }, 10)
+	years := []logs.Record{request(0, "a", 200, "/", "r"), request(20*365*24*60, "a", 200, "/", "r")}
+	log = logs.Of(years...)
+	s = Make(log, all(log), nobody, 10)
 	if s.Bucket != 77*24*time.Hour || len(s.Timeline) > MaxBuckets+1 || s.Timeline[len(s.Timeline)-1] != 1 {
 		t.Errorf("twenty years: %v, %d bars", s.Bucket, len(s.Timeline))
 	}
-	far := []*logs.Request{{Time: 0}, {Time: time.Date(2261, 12, 31, 0, 0, 0, 0, time.UTC).UnixNano()}}
-	if s = Make(far, func(string) bool { return false }, 10); len(s.Timeline) > MaxBuckets+1 {
+	far := []logs.Record{{Time: 0}, {Time: time.Date(2261, 12, 31, 0, 0, 0, 0, time.UTC).UnixNano()}}
+	log = logs.Of(far...)
+	if s = Make(log, all(log), nobody, 10); len(s.Timeline) > MaxBuckets+1 {
 		t.Errorf("1970 to 2261: %d bars", len(s.Timeline))
 	}
 	for d, want := range map[time.Duration]string{5 * time.Minute: "5 min", 3 * time.Hour: "3 h", 24 * time.Hour: "day",
@@ -86,19 +104,20 @@ func TestNetwork(t *testing.T) {
 }
 
 func TestGroupBy(t *testing.T) {
-	requests := []*logs.Request{
+	requests := []logs.Record{
 		request(10, "192.0.2.1", 200, "/", "r"),
 		request(30, "192.0.2.2", 404, "/", "r"),
 		request(20, "192.0.2.1", 503, "/", "r"),
 		request(5, "198.51.100.1", 301, "/", "r"),
 	}
 	requests[1].Host = "b.example"
-	rows, count := GroupBy(requests, "network", GroupLimit)
+	log := logs.Of(requests...)
+	rows, count := GroupBy(log, all(log), "network", GroupLimit)
 	if count != 2 || rows[0].Value != "192.0.2.0/24" || rows[0].Requests != 3 || rows[0].Statuses != [4]int{1, 0, 1, 1} ||
 		rows[0].Hosts != 2 || rows[0].First != requests[0].Time || rows[0].Last != requests[1].Time {
 		t.Errorf("%+v", rows)
 	}
-	rows, count = GroupBy(requests, "client", 1)
+	rows, count = GroupBy(log, all(log), "client", 1)
 	if len(rows) != 1 || count != 3 || rows[0].Value != "192.0.2.1" {
 		t.Errorf("limit: %+v %d", rows, count)
 	}
@@ -106,7 +125,7 @@ func TestGroupBy(t *testing.T) {
 
 // Every term matches exactly the requests of its group.
 func TestTermsMatchTheirGroup(t *testing.T) {
-	requests := []*logs.Request{
+	requests := []logs.Record{
 		request(1, "192.0.2.1", 200, "/a*b[1]", "r"),
 		request(2, "192.0.2.1", 200, "/other", "r"),
 		request(3, "192.0.2.1", 404, "/x", ""),
@@ -118,8 +137,9 @@ func TestTermsMatchTheirGroup(t *testing.T) {
 	requests[4].Agent = "Mozilla/5.0 (X11) Firefox/140.0"
 	requests[5].Agent = "Mozilla/5.0 (X11) Firefox/140.0 extra"
 	requests[0].Agent = "mozilla/5.0 (x11) firefox/140.0"
+	log := logs.Of(requests...)
 	for _, by := range Fields {
-		rows, _ := GroupBy(requests, by, GroupLimit)
+		rows, _ := GroupBy(log, all(log), by, GroupLimit)
 		for _, g := range rows {
 			term := Term(by, g.Value)
 			if term == "" {
@@ -129,13 +149,7 @@ func TestTermsMatchTheirGroup(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s %q: %q: %v", by, g.Value, term, err)
 			}
-			n := 0
-			for _, r := range requests {
-				if f.Match(r) {
-					n++
-				}
-			}
-			if n != g.Requests {
+			if n := len(f.On(log).All()); n != g.Requests {
 				t.Errorf("%s %q: %q matches %d, not %d", by, g.Value, term, n, g.Requests)
 			}
 		}
