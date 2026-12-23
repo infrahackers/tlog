@@ -8,24 +8,90 @@ import (
 	"time"
 )
 
-// Request is one line of the log, with what the lists, the filter and the summary need. It's 56 bytes and has no
+// Request is one line of the log, with what the lists, the filter and the summary need. It's 44 bytes and has no
 // pointers: the texts are numbers in the log's Table, so a log of millions of requests is one flat list that the
 // garbage collector doesn't have to walk through.
 //
-// One byte is left, after Kind, for a number that fits in one (a country).
+// To be that small, and not 48 bytes, nothing in it is wider than 32 bits, so the time is in two halves. The
+// method and the router, of which a log has few, have a short number of their own, which the Log turns into
+// their number in the Table (Log.Method, Log.Router, Log.ID).
 type Request struct {
-	Time     int64         // Unix nanoseconds, when the request started
-	place    uint64        // its input (the top 16 bits) and where its line starts in it
-	Duration time.Duration //
-	Client   uint32        // these are numbers in the Table
-	Method   uint32        //
-	Host     uint32        //
-	Path     uint32        //
-	Router   uint32        // Traefik's router, without "@file"; 0 when no route matched, and for nginx
-	Agent    uint32        //
-	Referrer uint32        //
-	Status   uint16        //
-	Kind     Kind          //
+	time     [2]uint32 // Unix nanoseconds, when the request started: the low half and the high one
+	took     uint32    // how long it took: see Duration
+	Client   uint32    // these are numbers in the Table
+	Host     uint32    //
+	Path     uint32    //
+	Agent    uint32    //
+	Referrer uint32    //
+	offset   uint32    // where its line starts in its input: the low 32 bits
+	source   uint16    // its input
+	router   uint16    // Traefik's router, without "@file"; 0 when no route matched, and for nginx
+	Status   uint16    //
+	method   uint8     //
+	bits     uint8     // its kind (2 bits) and the high 6 bits of the offset
+}
+
+const (
+	kindBits = 2
+	// A method or a router that the short numbers have no room for has this one, and is in the log's odd ones.
+	oddMethod = math.MaxUint8
+	oddRouter = math.MaxUint16
+)
+
+// Time is when the request started, in Unix nanoseconds.
+func (r *Request) Time() int64 { return int64(uint64(r.time[1])<<32 | uint64(r.time[0])) }
+
+// Kind is the log the request came from.
+func (r *Request) Kind() Kind { return Kind(r.bits & (1<<kindBits - 1)) }
+
+// The time a request took is kept in 30 bits and two flags: in microseconds up to nearly 18 minutes, and in
+// milliseconds above that, up to nearly 12 and a half days, which stands for everything longer. The flag for
+// more says that the request took a part of such a unit longer: Duration adds a nanosecond for it, so that the
+// time is at the same side of every whole microsecond (or millisecond) as it was, and is shown and compared as
+// the exact time would be.
+const (
+	tookMillis = 1 << 31
+	tookMore   = 1 << 30
+	tookMost   = 1<<30 - 1
+)
+
+// pack packs a duration; one below zero is none.
+func pack(d time.Duration) uint32 {
+	if d <= 0 {
+		return 0
+	}
+	unit, bits := time.Microsecond, uint32(0)
+	if d/unit > tookMost {
+		unit, bits = time.Millisecond, tookMillis
+		if d/unit > tookMost {
+			return bits | tookMost
+		}
+	}
+	if d%unit != 0 {
+		bits |= tookMore
+	}
+	return bits | uint32(d/unit)
+}
+
+// Duration is how long the request took, as exact as a request keeps it: see Took.
+func (r *Request) Duration() time.Duration {
+	d := time.Duration(r.took&tookMost) * time.Microsecond
+	if r.took&tookMillis != 0 {
+		d *= 1000
+	}
+	if r.took&tookMore != 0 {
+		d++
+	}
+	return d
+}
+
+// Took is a duration as a request keeps it. Up to nearly 18 minutes that's in whole microseconds, above it in
+// whole milliseconds, with one nanosecond more when something was left off; nothing is longer than nearly 12 and
+// a half days, or shorter than 0. nginx writes milliseconds, which are kept as they are; of Traefik's
+// nanoseconds, the part under a microsecond is only known to be there.
+func Took(d time.Duration) time.Duration {
+	r := Request{took: pack(d)}
+	return r.Duration()
 }
 
 // Field is one of a request's texts.
@@ -45,47 +111,44 @@ const (
 	Country Field = fields
 )
 
-// ID is the number of one of the request's texts.
-func (r *Request) ID(f Field) uint32 {
-	switch f {
-	case Client:
-		return r.Client
-	case Method:
-		return r.Method
-	case Host:
-		return r.Host
-	case Path:
-		return r.Path
-	case Router:
-		return r.Router
-	case Agent:
-		return r.Agent
-	}
-	return r.Referrer
-}
-
 const (
-	offsetBits = 48
-	maxInputs  = 1 << (64 - offsetBits)
+	// offsetBits is how much of a place is the offset: files up to MaxSize can be read.
+	offsetBits = 38
+	maxInputs  = 1 << 16
+	// MaxSize is the most of one input that can be read: a request's line has to start before it.
+	MaxSize = 1 << offsetBits
 )
 
+// place is where a line is: its input, and where it starts in it. Places are in the order of the lines.
 func place(source int, offset int64) uint64 { return uint64(source)<<offsetBits | uint64(offset) }
 
+func (r *Request) place() uint64 { return place(int(r.source), r.Offset()) }
+
+// request is a request at a time and a place, of a kind.
+func request(when int64, where uint64, kind Kind) Request {
+	offset := where & (1<<offsetBits - 1)
+	return Request{
+		time: [2]uint32{uint32(when), uint32(uint64(when) >> 32)}, source: uint16(where >> offsetBits),
+		offset: uint32(offset), bits: uint8(kind) | uint8(offset>>32)<<kindBits,
+	}
+}
+
 // Source is the index of the request's input in Log.Inputs.
-func (r *Request) Source() int { return int(r.place >> offsetBits) }
+func (r *Request) Source() int { return int(r.source) }
 
 // Offset is where the request's line starts in its input.
-func (r *Request) Offset() int64 { return int64(r.place & (1<<offsetBits - 1)) }
+func (r *Request) Offset() int64 { return int64(r.bits>>kindBits)<<32 | int64(r.offset) }
 
 // NoRoute reports whether Traefik found no route for the request; nginx has no routes.
-func (r *Request) NoRoute() bool { return r.Kind == Traefik && r.Router == 0 }
+func (r *Request) NoRoute() bool { return r.Kind() == Traefik && r.router == 0 }
 
 // When is the request's start time.
-func (r *Request) When() time.Time { return time.Unix(0, r.Time) }
+func (r *Request) When() time.Time { return time.Unix(0, r.Time()) }
 
 // before is the order of the log: by time, and requests of the same time by their input and their place in it.
 func (r *Request) before(o *Request) bool {
-	return r.Time < o.Time || r.Time == o.Time && r.place < o.place
+	a, b := r.Time(), o.Time()
+	return a < b || a == b && r.place() < o.place()
 }
 
 // Record is a request with its texts written out, for showing one and for making a log by hand.
@@ -99,7 +162,7 @@ type Record struct {
 	Agent    string
 	Referrer string
 	Status   int
-	Duration time.Duration
+	Duration time.Duration // as a request keeps it: see Took
 	Kind     Kind
 	Country  string // the code of the client's country; "" for none, and without a country database
 }
@@ -132,6 +195,7 @@ type Log struct {
 	Stopped bool
 
 	list
+	short *shorts
 	// countryOf gives the country of a client, when there's a country database. It's asked once for each
 	// different client: country has, by a client's number, the number of its country's code and one more, and 0
 	// for a client that wasn't asked about yet.
@@ -163,9 +227,9 @@ func (l *Log) Text(id uint32) string { return l.Strings.Text(id) }
 // Record writes a request out.
 func (l *Log) Record(r *Request) Record {
 	return Record{
-		Time: r.Time, Client: l.Text(r.Client), Method: l.Text(r.Method), Host: l.Text(r.Host), Path: l.Text(r.Path),
-		Router: l.Text(r.Router), Agent: l.Text(r.Agent), Referrer: l.Text(r.Referrer), Status: int(r.Status),
-		Duration: r.Duration, Kind: r.Kind, Country: l.Text(l.Country(r)),
+		Time: r.Time(), Client: l.Text(r.Client), Method: l.Text(l.Method(r)), Host: l.Text(r.Host), Path: l.Text(r.Path),
+		Router: l.Text(l.Router(r)), Agent: l.Text(r.Agent), Referrer: l.Text(r.Referrer), Status: int(r.Status),
+		Duration: r.Duration(), Kind: r.Kind(), Country: l.Text(l.Country(r)),
 	}
 }
 
@@ -183,12 +247,42 @@ func (l *Log) CountryOf(client uint32) uint32 {
 	return l.country[client] - 1
 }
 
+// Method is the number in the Table of the request's method.
+func (l *Log) Method(r *Request) uint32 {
+	if r.method == oddMethod {
+		return l.short.odd(r).method
+	}
+	return l.short.methods.id(uint16(r.method))
+}
+
+// Router is the number in the Table of the request's router: Traefik's, without "@file"; 0 when no route
+// matched, and for nginx.
+func (l *Log) Router(r *Request) uint32 {
+	if r.router == oddRouter {
+		return l.short.odd(r).router
+	}
+	return l.short.routers.id(r.router)
+}
+
 // ID is the number of one of a request's texts, the country of its client included.
 func (l *Log) ID(r *Request, f Field) uint32 {
-	if f == Country {
-		return l.Country(r)
+	switch f {
+	case Client:
+		return r.Client
+	case Method:
+		return l.Method(r)
+	case Host:
+		return r.Host
+	case Path:
+		return r.Path
+	case Router:
+		return l.Router(r)
+	case Agent:
+		return r.Agent
+	case Referrer:
+		return r.Referrer
 	}
-	return r.ID(f)
+	return l.Country(r)
 }
 
 // locate finds the countries of the clients of the requests from a place on, for those that are new.
@@ -209,7 +303,7 @@ func (l *Log) locate(from int) {
 
 // From is the place of the first request at or after a time; Len when there's none.
 func (l *Log) From(t int64) int {
-	return sort.Search(l.n, func(i int) bool { return l.At(i).Time >= t })
+	return sort.Search(l.n, func(i int) bool { return l.At(i).Time() >= t })
 }
 
 // Reading keeps Follow from changing the log until done is called; for what reads the log outside the browser's
@@ -222,19 +316,19 @@ func (l *Log) Reading() (done func()) {
 // Of makes a log of requests written out, as the first input's lines one after another; they're put in the order
 // of their times.
 func Of(records ...Record) *Log {
-	l := &Log{Strings: newTable(), Inputs: []Input{{Path: "-"}}}
+	l := &Log{Strings: newTable(), Inputs: []Input{{Path: "-"}}, short: newShorts()}
 	countries := map[string]string{}
 	for i, record := range records {
 		if record.Country != "" {
 			countries[record.Client] = record.Country
 			l.countryOf = func(client string) string { return countries[client] }
 		}
-		l.add(Request{
-			Time: record.Time, place: place(0, int64(i)), Duration: record.Duration, Client: l.Strings.ID(record.Client),
-			Method: l.Strings.ID(record.Method), Host: l.Strings.ID(record.Host), Path: l.Strings.ID(record.Path),
-			Router: l.Strings.ID(record.Router), Agent: l.Strings.ID(record.Agent), Referrer: l.Strings.ID(record.Referrer),
-			Status: status(int64(record.Status)), Kind: record.Kind,
-		})
+		r := request(record.Time, place(0, int64(i)), record.Kind)
+		r.took, r.Status = pack(record.Duration), status(int64(record.Status))
+		r.Client, r.Host, r.Path = l.Strings.ID(record.Client), l.Strings.ID(record.Host), l.Strings.ID(record.Path)
+		r.Agent, r.Referrer = l.Strings.ID(record.Agent), l.Strings.ID(record.Referrer)
+		l.short.set(&r, l.Strings.ID(record.Method), l.Strings.ID(record.Router))
+		l.add(r)
 		l.Routes = l.Routes || record.Kind == Traefik
 	}
 	l.order(0)

@@ -61,6 +61,7 @@ type found struct {
 // parser turns lines into requests; each reader has its own.
 type parser struct {
 	cache  *cache // nil to read a line without keeping its texts
+	short  *shortCache
 	values [slots]value
 	buf    []byte
 	path   []byte
@@ -104,12 +105,11 @@ func (p *parser) parse(line []byte, where uint64, r *Request) (ok, kept bool) {
 	if p.since != 0 && f.time < p.since || p.until != 0 && f.time >= p.until {
 		return true, false
 	}
-	*r = Request{
-		Time: f.time, place: where, Duration: f.duration, Status: f.status, Kind: f.kind,
-		Client: p.cache.id(f.texts[Client]), Method: p.cache.id(f.texts[Method]), Host: p.cache.id(f.texts[Host]),
-		Path: p.cache.id(f.texts[Path]), Router: p.cache.id(f.texts[Router]), Agent: p.cache.id(f.texts[Agent]),
-		Referrer: p.cache.id(f.texts[Referrer]),
-	}
+	*r = request(f.time, where, f.kind)
+	r.took, r.Status = pack(f.duration), f.status
+	r.Client, r.Host, r.Path = p.cache.id(f.texts[Client]), p.cache.id(f.texts[Host]), p.cache.id(f.texts[Path])
+	r.Agent, r.Referrer = p.cache.id(f.texts[Agent]), p.cache.id(f.texts[Referrer])
+	p.short.set(r, p.cache.id(f.texts[Method]), p.cache.id(f.texts[Router]))
 	return true, true
 }
 

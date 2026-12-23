@@ -205,10 +205,10 @@ func (m *Matcher) All() []uint32 {
 // Match reports whether a request of the log matches all words.
 func (m *Matcher) Match(r *logs.Request) bool {
 	f := m.filter
-	if f.Since != 0 && r.Time < f.Since {
+	if f.Since != 0 && r.Time() < f.Since {
 		return false
 	}
-	if f.Until != 0 && r.Time >= f.Until {
+	if f.Until != 0 && r.Time() >= f.Until {
 		return false
 	}
 	for i := range f.words {
@@ -567,7 +567,7 @@ func test(key, value string, home []netip.Prefix) (rule, error) {
 		if err != nil {
 			return rule{}, err
 		}
-		return rule{request: func(r *logs.Request) bool { return r.Duration >= threshold }}, nil
+		return rule{request: func(r *logs.Request) bool { return r.Duration() >= threshold }}, nil
 	}
 }
 

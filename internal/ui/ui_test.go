@@ -279,7 +279,7 @@ func TestFollow(t *testing.T) {
 	}
 	press(m, "down", "down")
 	// After the newest request: the sample's today runs to midnight.
-	later := time.Unix(0, m.log.At(m.log.Len()-1).Time).Add(time.Second)
+	later := time.Unix(0, m.log.At(m.log.Len()-1).Time()).Add(time.Second)
 	f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString(sample.Line(later, "192.0.2.9", "shop.example.org", "shop-1", "GET", "/new-5xx", 503, "x", "", nil) + "\n")
 	f.WriteString(sample.Line(later, "192.0.2.9", "shop.example.org", "shop-1", "GET", "/new-200", 200, "x", "", nil) + "\n")
@@ -412,7 +412,7 @@ func TestClientWidth(t *testing.T) {
 
 	m, dir := browser(t, "")
 	f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
-	later := time.Unix(0, m.log.At(m.log.Len()-1).Time).Add(time.Second)
+	later := time.Unix(0, m.log.At(m.log.Len()-1).Time()).Add(time.Second)
 	f.WriteString(sample.Line(later, long, "shop.example.org", "shop-1", "PROPFIND", "/", 200, "x", "", nil) + "\n")
 	f.Close()
 	press(m, "r")

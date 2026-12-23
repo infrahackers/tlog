@@ -212,7 +212,7 @@ func (p *parser) lines(data []byte, source int, base int64, growing bool, out []
 		switch ok, kept := p.parse(line, place(source, offset), &r); {
 		case kept:
 			result.requests = append(result.requests, r)
-			result.traefik = result.traefik || r.Kind == Traefik
+			result.traefik = result.traefik || r.Kind() == Traefik
 		case ok:
 		case !whole && growing:
 			result.end = offset // not whole yet
@@ -350,7 +350,9 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 	ctx, stopReading := context.WithCancel(outer)
 	defer stopReading()
 	var gate sync.RWMutex // held for writing while Ask decides: no reader hands out more
-	log := &Log{Strings: newTable(), Inputs: slices.Clone(inputs), Since: options.Since, Until: options.Until}
+	log := &Log{
+		Strings: newTable(), Inputs: slices.Clone(inputs), Since: options.Since, Until: options.Until, short: newShorts(),
+	}
 	procs := max(runtime.GOMAXPROCS(0), 1)
 	work := make(chan block, procs)
 	var total atomic.Int64
@@ -359,7 +361,7 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			p := &parser{cache: &cache{table: log.Strings}, since: options.Since, until: options.Until}
+			p := &parser{cache: &cache{table: log.Strings}, short: newShortCache(log.short), since: options.Since, until: options.Until}
 			for b := range work {
 				out := *batches.Get().(*[]Request)
 				result := p.lines(b.data, b.source.index, b.base, b.source.growing, out[:0])
@@ -496,7 +498,7 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 	// nearly the order of time.
 	inOrder := slices.DeleteFunc(slices.Clone(sources), func(s *source) bool { return s.n == 0 })
 	slices.SortStableFunc(inOrder, func(a, b *source) int {
-		return cmp.Compare(a.pieces[0][0].Time, b.pieces[0][0].Time)
+		return cmp.Compare(a.pieces[0][0].Time(), b.pieces[0][0].Time())
 	})
 	for _, s := range inOrder {
 		log.take(&s.list)
@@ -565,6 +567,9 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 	}
 	seq := 0
 	past, skipped, err := cut(reader, 0, func(base int64, data []byte) error {
+		if base+int64(len(data)) > maxSize {
+			return errTooLarge
+		}
 		s.handed(len(data))
 		s.gate.RLock() // waits while it's asked whether to go on
 		s.gate.RUnlock()
@@ -599,6 +604,12 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 		}
 	}
 }
+
+// maxSize is MaxSize; the tests have a smaller one.
+var maxSize int64 = MaxSize
+
+// errTooLarge is an input that has more than a request can say where its line is.
+var errTooLarge = fmt.Errorf("it's larger than %d GB, which is the most of one file that tlog can read", MaxSize>>30)
 
 // counter counts the bytes read of a source's file, for Progress.
 type counter struct {

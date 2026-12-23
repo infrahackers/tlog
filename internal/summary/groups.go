@@ -113,17 +113,17 @@ func GroupBy(log *logs.Log, view []uint32, by string, limit int) ([]Group, int) 
 		case "path":
 			group = g.text(r.Path, nil)
 		case "route":
-			if r.Kind != logs.Traefik {
+			if r.Kind() != logs.Traefik {
 				group = &g.groups[g.named(NoRouter)-1]
-			} else if r.Router == 0 {
+			} else if log.Router(r) == 0 {
 				group = &g.groups[g.named("")-1]
 			} else {
-				group = g.text(r.Router, nil)
+				group = g.text(log.Router(r), nil)
 			}
 		case "agent":
 			group = g.text(r.Agent, nil)
 		case "method": // this and the referrer aren't in Fields: the filter's menu counts them
-			group = g.text(r.Method, nil)
+			group = g.text(log.Method(r), nil)
 		case "referrer":
 			group = g.text(r.Referrer, nil)
 		default:
@@ -138,7 +138,7 @@ func GroupBy(log *logs.Log, view []uint32, by string, limit int) ([]Group, int) 
 			group = &g.groups[n-1]
 		}
 		if group.Requests == 0 {
-			group.First, group.Last, group.host, group.Hosts = r.Time, r.Time, r.Host, 1
+			group.First, group.Last, group.host, group.Hosts = r.Time(), r.Time(), r.Host, 1
 		}
 		group.Requests++
 		if r.Status >= 200 && r.Status < 600 {
@@ -151,8 +151,8 @@ func GroupBy(log *logs.Log, view []uint32, by string, limit int) ([]Group, int) 
 			group.hosts[r.Host] = struct{}{}
 			group.Hosts = len(group.hosts)
 		}
-		group.First = min(group.First, r.Time)
-		group.Last = max(group.Last, r.Time)
+		group.First = min(group.First, r.Time())
+		group.Last = max(group.Last, r.Time())
 	}
 	// The busiest, without sorting them all: there can be as many groups as requests.
 	order := func(a, b *Group) int {

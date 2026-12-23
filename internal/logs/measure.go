@@ -22,8 +22,8 @@ type Sizes struct {
 const (
 	// RequestBytes is about how much memory the process takes for a request while the log is read: the
 	// request, its share of the texts, and what reading needs besides. Measured on logs of 1 and 3 million
-	// requests, where the most the process took was 73 to 138 bytes for each request.
-	RequestBytes = 110
+	// requests, where the most the process took was 61 to 126 bytes for each request.
+	RequestBytes = 100
 	// BaseBytes is what the process takes whatever it reads.
 	BaseBytes = 16 << 20
 	// usualLine is a line's length when it couldn't be counted, and gzFactor is how much smaller gzip makes

@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -23,12 +25,127 @@ import (
 
 func TestRequestIsSmall(t *testing.T) {
 	t.Parallel()
-	if size := unsafe.Sizeof(Request{}); size != 56 {
+	if size := unsafe.Sizeof(Request{}); size != 44 {
 		t.Errorf("a request takes %d bytes", size)
 	}
-	r := Request{place: place(maxInputs-1, 1<<offsetBits-1)}
-	if r.Source() != maxInputs-1 || r.Offset() != 1<<offsetBits-1 {
-		t.Errorf("input %d, offset %d", r.Source(), r.Offset())
+	// No pointers: the garbage collector has nothing to look at in a list of them.
+	kind := reflect.TypeFor[Request]()
+	for i := range kind.NumField() {
+		switch f := kind.Field(i).Type; f.Kind() {
+		case reflect.Uint8, reflect.Uint16, reflect.Uint32:
+		case reflect.Array:
+			if f.Elem().Kind() != reflect.Uint32 {
+				t.Errorf("%s is a %s", kind.Field(i).Name, f)
+			}
+		default:
+			t.Errorf("%s is a %s", kind.Field(i).Name, f)
+		}
+	}
+	// Every time, place and kind comes back as it went in.
+	for _, when := range []int64{0, 1, -1, 1 << 32, 1<<32 - 1, -1 << 40, math.MaxInt64, math.MinInt64, 1798035816123456789} {
+		for _, where := range [][2]int64{{0, 0}, {maxInputs - 1, MaxSize - 1}, {1, 1 << 32}, {7, 1<<32 - 1}, {65000, 3<<32 + 5}} {
+			for _, kind := range []Kind{Traefik, Nginx} {
+				r := request(when, place(int(where[0]), where[1]), kind)
+				if r.Time() != when || r.Source() != int(where[0]) || r.Offset() != where[1] || r.Kind() != kind ||
+					r.place() != place(int(where[0]), where[1]) {
+					t.Errorf("%d at %v of kind %d is %d at %d, %d of kind %d", when, where, kind, r.Time(), r.Source(), r.Offset(), r.Kind())
+				}
+			}
+		}
+	}
+	// The order is that of the times, then of the inputs, then of the lines.
+	a, b := request(5, place(1, 1<<33), Traefik), request(5, place(2, 0), Traefik)
+	c, d := request(5, place(1, 1<<33+1), Traefik), request(-5, place(9, 9), Traefik)
+	if !a.before(&b) || b.before(&a) || !a.before(&c) || c.before(&a) || !d.before(&a) || a.before(&d) || a.before(&a) {
+		t.Error("not in the order of time, input and line")
+	}
+}
+
+// What a request took is kept in 32 bits: exact in what's shown of it and compared with it.
+func TestTook(t *testing.T) {
+	t.Parallel()
+	const us, ms = time.Microsecond, time.Millisecond
+	for d, want := range map[time.Duration]time.Duration{
+		0: 0, -5: 0, 1: 1, 999: 1, us: us, us + 1: us + 1, us + 999: us + 1, 1500 * us: 1500 * us, 1250400: 1250001,
+		569999999: 569999001, 123 * ms: 123 * ms, 30 * time.Second: 30 * time.Second,
+		tookMost * us: tookMost * us, tookMost*us + 1: tookMost*us + 1, (tookMost + 1) * us: 1073741*ms + 1,
+		time.Hour: time.Hour, time.Hour + 1: time.Hour + 1, time.Hour + ms - 1: time.Hour + 1, 3 * 24 * time.Hour: 3 * 24 * time.Hour,
+		tookMost * ms: tookMost * ms, tookMost*ms + 1: tookMost*ms + 1, (tookMost + 1) * ms: tookMost * ms, math.MaxInt64: tookMost * ms,
+	} {
+		if got := Took(d); got != want {
+			t.Errorf("%d is kept as %d, not %d", d, got, want)
+		}
+	}
+	// Whatever a request took, up to the longest that's kept in microseconds: its milliseconds, its tenths of
+	// them as the details show them, and whether it's at least as slow as a whole number of microseconds, are
+	// those of the exact time.
+	rng := rand.New(rand.NewPCG(3, 3))
+	for i := range 200000 {
+		d := time.Duration(rng.Int64N(int64(tookMost * us)))
+		switch i % 4 {
+		case 0:
+			d = time.Duration(rng.Int64N(int64(2 * ms)))
+		case 1:
+			d = d / (50 * us) * (50 * us) // on the edge of a tenth
+			d += time.Duration(rng.IntN(3)) - 1
+		}
+		d = max(d, 0)
+		got := Took(d)
+		edge := time.Duration(rng.Int64N(int64(time.Second))) / us * us
+		if i%8 == 1 {
+			edge = d / us * us
+		}
+		if got.Milliseconds() != d.Milliseconds() || got.Microseconds() != d.Microseconds() || (got >= edge) != (d >= edge) ||
+			fmt.Sprintf("%.1f", float64(got)/float64(ms)) != fmt.Sprintf("%.1f", float64(d)/float64(ms)) ||
+			fmt.Sprintf("%.0f", float64(got)/float64(ms)) != fmt.Sprintf("%.0f", float64(d)/float64(ms)) {
+			t.Fatalf("%d is kept as %d", d, got)
+		}
+	}
+	// Above that it's whole milliseconds.
+	for range 10000 {
+		d := tookMost*us + time.Duration(rng.Int64N(int64(tookMost*ms-tookMost*us)))
+		if got := Took(d); got.Milliseconds() != d.Milliseconds() || got < d/ms*ms || got > d {
+			t.Fatalf("%d is kept as %d", d, got)
+		}
+	}
+}
+
+// A log with more methods or routers than there are short numbers for keeps them all.
+func TestManyMethodsAndRouters(t *testing.T) {
+	t.Parallel()
+	var records []Record
+	for i := range 70000 {
+		records = append(records, Record{
+			Time: int64(i), Client: "192.0.2.1", Method: fmt.Sprint("M", i%300), Router: fmt.Sprint("router-", i%66000), Path: "/",
+		})
+	}
+	log := Of(records...)
+	if len(log.short.odds) < 70000-65535 || len(log.short.odds) > 70000*46/300+70000-65534 {
+		t.Errorf("%d odd ones", len(log.short.odds))
+	}
+	for i, want := range records {
+		r := log.At(i)
+		if got := log.Record(r); got != want || log.ID(r, Method) != log.Strings.ID(want.Method) || log.ID(r, Router) != log.Strings.ID(want.Router) {
+			t.Fatalf("request %d is %+v", i, got)
+		}
+	}
+	// Read from lines, by several readers at once, as well.
+	var lines []string
+	for i := range 3000 {
+		lines = append(lines, sample.Line(time.Unix(int64(1798000000+i), 0), "192.0.2.1", "www.example.org", "", fmt.Sprint("M", i%300), "/", 200, "x", "", nil))
+	}
+	path := filepath.Join(t.TempDir(), "access.log")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	read, err := Read([]Input{{Path: path}}, nil, Options{})
+	if err != nil || read.Len() != len(lines) || len(read.short.odds) != 3000/300*(300-254) {
+		t.Fatalf("%v, %d requests, %d odd ones", err, read.Len(), len(read.short.odds))
+	}
+	for i := range read.Len() {
+		if got := read.Text(read.Method(read.At(i))); got != fmt.Sprint("M", i%300) {
+			t.Fatalf("request %d has method %s", i, got)
+		}
 	}
 }
 
@@ -113,7 +230,7 @@ func TestReadIsAsLineByLine(t *testing.T) {
 				t.Errorf("request %d isn't at %d of input %d", i, r.Offset(), r.Source())
 			}
 		}
-		if got := log.From(want[100].Time); log.At(got).Time != want[100].Time || got > 100 || log.From(want[len(want)-1].Time+1) != log.Len() {
+		if got := log.From(want[100].Time); log.At(got).Time() != want[100].Time || got > 100 || log.From(want[len(want)-1].Time+1) != log.Len() {
 			t.Errorf("the place of a time: %d", got)
 		}
 	}
@@ -150,7 +267,7 @@ func TestTake(t *testing.T) {
 	for _, n := range []int{5, 0, pieceLen, 3, 2*pieceLen + 7, pieceLen - 15, 1} {
 		var one list
 		for range n {
-			one.add(Request{Time: next})
+			one.add(request(next, 0, Traefik))
 			next++
 		}
 		all.take(&one)
@@ -159,7 +276,7 @@ func TestTake(t *testing.T) {
 		t.Fatalf("%d requests in %d pieces", all.n, len(all.pieces))
 	}
 	for i := range all.n {
-		if got := all.pieces[i>>pieceBits][i&(pieceLen-1)].Time; got != int64(i) {
+		if got := all.pieces[i>>pieceBits][i&(pieceLen-1)].Time(); got != int64(i) {
 			t.Fatalf("request %d is %d", i, got)
 		}
 	}
@@ -461,7 +578,7 @@ func TestFollowedIsAsRead(t *testing.T) {
 					t.Errorf("changed from %d, %d before, of %d", from, before, was)
 				}
 				for i := from; i < log.Len(); i++ {
-					if r := log.At(i); log.Added(r) != (r.place >= log.fresh[0]) {
+					if r := log.At(i); log.Added(r) != (r.place() >= log.fresh[0]) {
 						t.Errorf("request %d added: %v", i, log.Added(r))
 					}
 				}
@@ -481,7 +598,7 @@ func TestFollowedIsAsRead(t *testing.T) {
 		t.Errorf("%v: %d requests followed in %d times, %d read", err, log.Len(), changes, again.Len())
 	}
 	for _, i := range []int{0, pieceLen - 2001, pieceLen, log.Len() - 1} {
-		if r := log.At(i); r.place != again.At(i).place || log.Raw(r)["RequestPath"] != log.Text(r.Path) {
+		if r := log.At(i); r.place() != again.At(i).place() || log.Raw(r)["RequestPath"] != log.Text(r.Path) {
 			t.Errorf("request %d isn't the one of its line", i)
 		}
 	}

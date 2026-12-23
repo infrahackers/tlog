@@ -126,7 +126,7 @@ func TestReadingAgainLetsGo(t *testing.T) {
 func TestFollowedInBetween(t *testing.T) {
 	t.Parallel()
 	m, dir := browser(t, "")
-	last := m.log.At(m.log.Len() - 1).Time
+	last := m.log.At(m.log.Len() - 1).Time()
 	add := func(at time.Time, path string) {
 		t.Helper()
 		f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
@@ -134,7 +134,7 @@ func TestFollowedInBetween(t *testing.T) {
 		f.Close()
 		run(m, func() tea.Msg { return tickMsg{} })
 		for row := range len(m.view) - 1 {
-			if a, b := m.row(row), m.row(row+1); a.Time < b.Time {
+			if a, b := m.row(row), m.row(row+1); a.Time() < b.Time() {
 				t.Fatalf("after %s: row %d is older than the one below it", path, row)
 			}
 		}
@@ -227,7 +227,7 @@ func TestFollowWhileFilteringAndGrouping(t *testing.T) {
 	press(m, "F")
 	f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
 	defer f.Close()
-	last := time.Unix(0, m.log.At(m.log.Len()-1).Time)
+	last := time.Unix(0, m.log.At(m.log.Len()-1).Time())
 	pending := make(chan tea.Msg, 100)
 	background := func(cmd tea.Cmd) {
 		if cmd != nil {
@@ -266,7 +266,7 @@ func TestFollowWhileFilteringAndGrouping(t *testing.T) {
 		t.Errorf("%d requests, %d shown, %d in the summary", m.log.Len(), len(m.view), m.summary.Total)
 	}
 	for row := range len(m.view) - 1 {
-		if m.row(row).Time < m.row(row+1).Time {
+		if m.row(row).Time() < m.row(row+1).Time() {
 			t.Fatalf("row %d is older than the one below it", row)
 		}
 	}

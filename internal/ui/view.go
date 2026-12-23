@@ -180,7 +180,7 @@ type Fits struct{ Client, Method int }
 
 func (f *Fits) add(log *logs.Log, r *logs.Request) {
 	f.Client = max(f.Client, len(log.Text(r.Client)))
-	f.Method = max(f.Method, len(log.Text(r.Method)))
+	f.Method = max(f.Method, len(log.Text(log.Method(r))))
 }
 
 // fitter finds the Fits of many requests: it looks at each different client and method once.
@@ -191,7 +191,7 @@ type fitter struct {
 }
 
 func (f *fitter) add(r *logs.Request) {
-	for i, id := range [2]uint32{r.Client, r.Method} {
+	for i, id := range [2]uint32{r.Client, f.log.Method(r)} {
 		if f.seen[i] == nil {
 			f.seen[i] = make([]uint64, f.log.Strings.Len()/64+1)
 		}

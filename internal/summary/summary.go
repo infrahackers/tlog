@@ -153,7 +153,7 @@ func Make(log *logs.Log, view []uint32, isHome func(string) bool, top int) Summa
 	if len(view) == 0 {
 		return s
 	}
-	first, last := log.At(int(view[0])).Time, log.At(int(view[len(view)-1])).Time
+	first, last := log.At(int(view[0])).Time(), log.At(int(view[len(view)-1])).Time()
 	s.First, s.Last = time.Unix(0, first), time.Unix(0, last)
 	span := max(time.Duration(last-first), time.Second)
 	s.Bucket = (span/(MaxBuckets*day) + 1) * day
@@ -175,7 +175,7 @@ func Make(log *logs.Log, view []uint32, isHome func(string) bool, top int) Summa
 	var statuses [len(classes)]int
 	for _, at := range view {
 		r := log.At(int(at))
-		s.Timeline[(r.Time-start)/bucket]++
+		s.Timeline[(r.Time()-start)/bucket]++
 		class := class(r.Status)
 		statuses[class]++
 		hosts[r.Host]++

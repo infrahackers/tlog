@@ -641,7 +641,7 @@ memory that the tlog process takes, not only the requests it keeps.
 
 **Before reading**, tlog estimates the most that the process will take from the sizes of the files: of a gzipped
 file what it unpacks to, and not the files that `since:` leaves out. It counts how long the lines are in the start
-of the newest file, and takes about 110 bytes of memory for each request, plus 16 MB. That is an estimate: in the
+of the newest file, and takes about 100 bytes of memory for each request, plus 16 MB. That is an estimate: in the
 logs it was measured on, what the process really took was between a fifth less and a third more. When it is more
 than the limit:
 
@@ -726,14 +726,17 @@ cores:
 
 | Requests | Time | Most memory in use |
 | --- | --- | --- |
-| 1 million | 0.1 to 0.3 s (0.8 s on one core) | 110 to 160 MB |
-| 3 million | 0.3 s | 260 MB |
+| 1 million | 0.1 to 0.3 s (0.8 s on one core) | 100 to 150 MB |
+| 3 million | 0.3 s | 225 MB |
 
 How much depends on how many different paths and agents the log has. tlog asks before it takes more than a
 limit: see [Memory](#memory).
 
-- A request is kept as 56 bytes: its time, its duration, its status, and a number for each of its texts (the client,
+- A request is kept as 44 bytes: its time, its duration, its status, and a number for each of its texts (the client,
   the host, the path and so on). Each different text is kept once.
+- How long a request took is kept in whole microseconds, and above 18 minutes in whole milliseconds; what took longer
+  than 12 days counts as 12 days. The raw JSON in the details of a request has what the log says.
+- One file can be up to 256 GB (a gzipped one: unpacked), and 65,536 files can be read at once.
 - A path, agent or referrer is cut at 2 KiB, shown with `…`. The details of a request have them in full: they are
   read from the request's line in the file when you open it.
 - Standard input is kept in memory as well, for those details.

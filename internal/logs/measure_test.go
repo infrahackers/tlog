@@ -247,3 +247,28 @@ func TestReadToTheEndIsWhole(t *testing.T) {
 		t.Errorf("asked %v, stopped %v, %d requests, %v, %v", asked, log.Stopped, log.Len(), log.Notes, err)
 	}
 }
+
+// A file with more in it than a request can say where its line is, isn't read past that: it's an error.
+func TestTooLarge(t *testing.T) {
+	old := maxSize
+	defer func() { maxSize = old }()
+	path := filepath.Join(t.TempDir(), "access.log")
+	if err := os.WriteFile(path, []byte(strings.Repeat(line+"\n", 10)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	log, err := Read([]Input{{Path: path}}, nil, Options{})
+	if err != nil || log.Len() != 10 {
+		t.Fatal(err)
+	}
+	maxSize = int64(5 * (len(line) + 1))
+	if _, err := Read([]Input{{Path: path}}, nil, Options{}); err == nil ||
+		!strings.HasSuffix(err.Error(), "access.log: it's larger than 256 GB, which is the most of one file that tlog can read") {
+		t.Errorf("read past the most: %v", err)
+	}
+	// Following stops there too.
+	maxSize = int64(12 * (len(line) + 1))
+	appendTo(t, path, strings.Repeat(line+"\n", 5))
+	if _, err := follow(log); err == nil || !strings.Contains(err.Error(), "larger than 256 GB") {
+		t.Errorf("followed past the most: %v", err)
+	}
+}

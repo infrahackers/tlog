@@ -186,10 +186,10 @@ type few struct {
 
 func (f *few) add(r *logs.Request) {
 	if f.requests == 0 {
-		f.first, f.clients = r.Time, map[uint32]struct{}{}
+		f.first, f.clients = r.Time(), map[uint32]struct{}{}
 	}
 	f.requests++
-	f.last = r.Time
+	f.last = r.Time()
 	f.clients[r.Client] = struct{}{}
 }
 
@@ -265,7 +265,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		r := log.At(int(at))
 		ci := index[r.Client]
 		if ci == 0 {
-			clients = append(clients, client{id: r.Client, first: r.Time, home: isHome(table.Text(r.Client))})
+			clients = append(clients, client{id: r.Client, first: r.Time(), home: isHome(table.Text(r.Client))})
 			ci = uint32(len(clients))
 			index[r.Client] = ci
 		}
@@ -274,17 +274,17 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 			continue
 		}
 		c.requests++
-		c.last = r.Time
+		c.last = r.Time()
 
 		path := paths[r.Path]
 		if path == 0 {
 			path = classify(table.Text(r.Path))
 			paths[r.Path] = path
 		}
-		method := methods[r.Method]
+		method := methods[log.Method(r)]
 		if method == 0 {
-			method = methodKind(table.Text(r.Method))
-			methods[r.Method] = method
+			method = methodKind(table.Text(log.Method(r)))
+			methods[log.Method(r)] = method
 		}
 		missed := r.NoRoute()
 		if r.Status >= 400 && r.Status < 500 {
@@ -326,7 +326,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 			if kind, name, word, ok := Recognise(table.Text(r.Agent)); ok {
 				key := string(rune(kind)) + strings.ToLower(name)
 				if g = byName[key]; g == 0 {
-					groups = append(groups, agents{kind: kind, name: name, word: word, first: r.Time,
+					groups = append(groups, agents{kind: kind, name: name, word: word, first: r.Time(),
 						clients: map[uint32]struct{}{}, hosts: map[uint32]struct{}{}})
 					g = uint32(len(groups) - 1)
 					byName[key] = g
@@ -337,7 +337,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		if g > 1 {
 			group := &groups[g]
 			group.requests++
-			group.last = r.Time
+			group.last = r.Time()
 			if c.group != g {
 				c.group = g
 				group.clients[r.Client] = struct{}{}
@@ -355,10 +355,10 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		}
 
 		if method == 3 {
-			f := odd[r.Method]
+			f := odd[log.Method(r)]
 			if f == nil {
 				f = &few{}
-				odd[r.Method] = f
+				odd[log.Method(r)] = f
 			}
 			f.add(r)
 		}
