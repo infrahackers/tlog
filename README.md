@@ -142,3 +142,7 @@ A tag `vX.Y.Z` on a commit of `main` publishes the release `X.Y.Z` with the bina
 own: the job that builds and publishes runs no test code. A tag elsewhere, or a version
 that exists already, fails: a published version is never replaced. Servers pin the version in their playbook, and
 Renovate there proposes a newer one.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Report a vulnerability privately, see [SECURITY.md](SECURITY.md).
