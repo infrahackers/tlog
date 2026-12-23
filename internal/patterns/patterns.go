@@ -208,14 +208,23 @@ type actor struct {
 // Like the summary it counts per different text, and asks what a path or an agent is once for each different one.
 // Different paths per client are only counted, in a second round, for the clients that may be scanners.
 func Find(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
-	found := findAll(log, view, isHome)
+	found := findAll(log, view, isHome, nil)
 	return found[:min(len(found), Limit)]
 }
 
 // FindKinds is Find for the kinds that a filter's kind: words leave in. all is how many findings there are of
 // every kind.
 func FindKinds(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter) (found []Finding, all int) {
-	found = findAll(log, view, isHome)
+	return FindReporting(log, view, isHome, chosen, nil)
+}
+
+// FindReporting is FindKinds that tells report how far it is while it looks: at most every ProgressEvery, from
+// the goroutine it's called in, and once more when it's done. A nil report is told nothing.
+func FindReporting(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter,
+	report func(Progress)) (found []Finding, all int) {
+	p := newProgress(report, len(view))
+	defer p.end()
+	found = findAll(log, view, isHome, p)
 	all = min(len(found), Limit)
 	if chosen != nil && chosen.HasKinds() {
 		found = slices.DeleteFunc(found, func(f Finding) bool { return !chosen.Kind(f.Kind.String()) })
@@ -229,7 +238,7 @@ func init() {
 	}
 }
 
-func findAll(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
+func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress) []Finding {
 	if len(view) == 0 {
 		return nil
 	}
@@ -248,7 +257,11 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
 	noRoute := few{}
 	noRouteHosts := map[uint32]int{}
 
-	for _, at := range view {
+	p.start(0)
+	for i, at := range view {
+		if i&(progressStep-1) == 0 {
+			p.at(i)
+		}
 		r := log.At(int(at))
 		ci := index[r.Client]
 		if ci == 0 {
@@ -459,7 +472,11 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
 	if len(counted) > 0 || len(changing) > 0 {
 		// Each pair of who and what once: the pairs are sorted, which is quicker than keeping a set of them.
 		var pairs, agentPairs []uint64
-		for _, at := range view {
+		p.start(1)
+		for i, at := range view {
+			if i&(progressStep-1) == 0 {
+				p.at(i)
+			}
 			r := log.At(int(at))
 			c := &clients[index[r.Client]-1]
 			if c.actor != 0 {
@@ -630,7 +647,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
 	}
 
 	// What takes knowing what's usual: scrapers, bursts, and hosts that are overloaded or quiet.
-	found = append(found, baselines(log, view, index, clients, paths, methods, country)...)
+	found = append(found, baselines(log, view, index, clients, paths, methods, country, p)...)
 
 	slices.SortFunc(found, func(a, b Finding) int {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(b.Requests, a.Requests), cmp.Compare(a.Kind, b.Kind),

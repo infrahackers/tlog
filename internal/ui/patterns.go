@@ -85,8 +85,13 @@ func (m *Model) patternsView() []string {
 		}
 	}
 	lines := []string{bold.Render(title) + muted.Render(" · rules of thumb, the most unusual first · ? the kinds")}
-	if m.foundGen != m.gen {
-		return append(lines, "", "  looking for patterns…")
+	if m.foundGen != m.gen || m.foundOf != m.gen+1 {
+		// Nothing for this filter yet. While following, what was found stays until the newer is there.
+		looking := m.looking
+		if looking == "" {
+			looking = Looking(patterns.Progress{})
+		}
+		return append(lines, "", "  "+looking)
 	}
 	if len(m.found) == 0 && kinds && m.foundAll > 0 {
 		text := "  No findings of this kind; without the kind: words there are " + comma(m.foundAll) + "."

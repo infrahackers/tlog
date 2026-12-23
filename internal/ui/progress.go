@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/patterns"
 )
 
 // barWidth is how many cells the progress bar takes.
@@ -26,4 +27,16 @@ func Reading(p logs.Progress) string {
 	}
 	fmt.Fprintf(&b, " · %d of %d %s · %s requests", p.Done, p.Inputs, files, comma(p.Requests))
 	return b.String()
+}
+
+// Looking tells how far looking for patterns is, with a bar once that's known:
+// "looking for patterns ██████████░░░░░░░░░░░░░░  42 % · rates of hosts and clients".
+func Looking(p patterns.Progress) string {
+	if p.Total <= 0 {
+		return "looking for patterns…"
+	}
+	share := min(max(float64(p.Done)/float64(p.Total), 0), 1)
+	full := int(share * barWidth)
+	return fmt.Sprintf("looking for patterns %s%s %3d %% · %s", strings.Repeat("█", full), strings.Repeat("░", barWidth-full),
+		int(share*100), p.Pass)
 }

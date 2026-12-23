@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/patterns"
 	"github.com/infrahackers/tlog/internal/ui"
 )
 
@@ -38,17 +39,23 @@ func newReadingBar(stderr io.Writer) *readingBar {
 	return &readingBar{w: f, width: width, start: time.Now()}
 }
 
-func (b *readingBar) show(p logs.Progress) {
-	if time.Since(b.start) < barDelay {
+func (b *readingBar) show(p logs.Progress) { b.write(ui.Reading(p)) }
+
+// looking shows how far looking for patterns is, in the place of how far reading was.
+func (b *readingBar) looking(p patterns.Progress) { b.write(ui.Looking(p)) }
+
+func (b *readingBar) write(text string) {
+	if b == nil || time.Since(b.start) < barDelay {
 		return
 	}
 	// One cell less than the width, so the line never wraps and \r goes back to its start.
-	fmt.Fprintf(b.w, "\r%s\x1b[K", ansi.Truncate(ui.Reading(p), b.width-1, ""))
+	fmt.Fprintf(b.w, "\r%s\x1b[K", ansi.Truncate(text, b.width-1, ""))
 	b.shown = true
 }
 
 func (b *readingBar) clear() {
 	if b != nil && b.shown {
 		fmt.Fprint(b.w, "\r\x1b[K")
+		b.shown = false
 	}
 }

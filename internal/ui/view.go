@@ -357,6 +357,8 @@ func (m *Model) barView() string {
 	}
 	if m.status != "" {
 		parts = append(parts, m.status)
+	} else if m.looking != "" {
+		parts = append(parts, m.looking)
 	}
 	return barLine.Render(fit(" "+strings.Join(parts, " · "), m.width, false))
 }

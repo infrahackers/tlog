@@ -110,8 +110,13 @@ type (
 		rows  []summary.Group
 		count int
 	}
+	lookingMsg struct { // how far looking for patterns is
+		gen, find int
+		text      string
+	}
 	patternsMsg struct {
 		gen   int
+		find  int
 		found []patterns.Finding
 		all   int
 	}
@@ -170,7 +175,10 @@ type Model struct {
 	groupsBy   string
 	groupList  list
 	found      []patterns.Finding
-	foundGen   int // the filter the findings are for; -1 when there are none
+	foundGen   int    // the filter the findings are for; -1 when there are none
+	foundOf    int    // the filter that the findings that show were found for, counted from 1
+	findID     int    // the round of looking for patterns that's the newest
+	looking    string // how far that round is, once it takes long enough to tell
 	foundList  list
 	foundAll   int  // how many findings there are of every kind, where kind: words show some
 	foundHelp  bool // the kinds are explained in place of the findings
@@ -315,6 +323,7 @@ func (m *Model) apply() tea.Cmd {
 		return m.load()
 	}
 	m.gen++
+	m.looking = ""
 	m.status = "filtering…"
 	gen, log, isHome := m.gen, m.log, m.isHome
 	return func() tea.Msg {
@@ -337,13 +346,26 @@ func (m *Model) apply() tea.Cmd {
 // findPatterns looks for patterns in what's in the filter, in the background.
 func (m *Model) findPatterns() tea.Cmd {
 	m.foundGen = m.gen
-	gen, log, view, isHome, chosen := m.gen, m.log, m.view, m.isHome, m.chosen
-	return func() tea.Msg {
+	m.findID++
+	m.looking = ""
+	gen, id, log, view, isHome, chosen := m.gen, m.findID, m.log, m.view, m.isHome, m.chosen
+	ch := make(chan tea.Msg, 16)
+	go func() {
+		defer close(ch)
 		defer log.Reading()()
-		found, all := patterns.FindKinds(log, view, isHome, chosen)
-		return patternsMsg{gen, found, all}
-	}
+		found, all := findKinds(log, view, isHome, chosen, func(p patterns.Progress) {
+			select { // how far it is can be missed, what's found can't
+			case ch <- lookingMsg{gen, id, Looking(p)}:
+			default:
+			}
+		})
+		ch <- patternsMsg{gen, id, found, all}
+	}()
+	return wait(ch)
 }
+
+// findKinds looks for the patterns; the tests have a slow one.
+var findKinds = patterns.FindReporting
 
 // makeGroups groups what's in the filter, in the background.
 func (m *Model) makeGroups() tea.Cmd {
@@ -424,8 +446,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.groupList.show(len(m.groups), m.contentHeight()-2)
 		}
 		return m, nil
+	case lookingMsg:
+		if msg.gen == m.gen && msg.find == m.findID {
+			m.looking = msg.text
+		}
+		return m, nil
 	case patternsMsg:
+		if msg.find == m.findID {
+			m.looking = "" // found, or for a filter that's gone: a newer round has a newer number
+		}
 		if msg.gen == m.gen {
+			m.foundOf = msg.gen + 1
 			m.found, m.foundAll = msg.found, msg.all
 			m.foundList.cursor = min(m.foundList.cursor, max(len(m.found)-1, 0))
 			m.foundList.show(len(m.found), m.contentHeight()-2)
