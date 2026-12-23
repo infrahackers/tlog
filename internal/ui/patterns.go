@@ -76,9 +76,20 @@ func (m *Model) patternsView() []string {
 	if len(m.found) == 1 {
 		title = " Patterns · 1 finding in the requests of this filter"
 	}
+	kinds := m.chosen != nil && m.chosen.HasKinds() && m.foundGen == m.gen
+	if kinds {
+		title = fmt.Sprintf(" Patterns · %s of %s findings, %s", comma(len(m.found)), comma(m.foundAll),
+			Clean(m.chosen.KindWords()))
+		if m.foundAll == 1 {
+			title = fmt.Sprintf(" Patterns · %d of 1 finding, %s", len(m.found), Clean(m.chosen.KindWords()))
+		}
+	}
 	lines := []string{bold.Render(title) + muted.Render(" · rules of thumb, the most unusual first · ? the kinds")}
 	if m.foundGen != m.gen {
 		return append(lines, "", "  looking for patterns…")
+	}
+	if len(m.found) == 0 && kinds && m.foundAll > 0 {
+		return append(lines, "", "  No findings of this kind; without the kind: words there are "+comma(m.foundAll)+".")
 	}
 	if len(m.found) == 0 {
 		return append(lines, "", "  Nothing stands out in these requests.")

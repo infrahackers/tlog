@@ -59,9 +59,11 @@ Options:
 
 tlog patterns prints the score, the kind, who, the country (with a country database), when it was last seen and
 why, the most unusual first; nothing when nothing stands out. It ends with 0 either way, so it fits in cron. What's
-usual for a host is taken from the days in the filter, so give it a few:
+usual for a host is taken from the days in the filter, so give it a few. The filter word kind: chooses kinds of
+findings (tlog help filter):
 
     tlog patterns -f since:3d --min-score 20
+    tlog patterns -f 'since:3d kind:scanner kind:login-attempts'
 `
 
 type options struct {
@@ -273,7 +275,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		rows, count := summary.GroupBy(log, matching, o.field, 100)
 		err = printGroups(stdout, rows, count, o.field, countries, credit)
 	case "patterns":
-		err = printPatterns(stdout, patterns.Find(log, matching, isHome), o.minScore, credit)
+		found, _ := patterns.FindKinds(log, matching, isHome, chosen)
+		err = printPatterns(stdout, found, o.minScore, credit)
 	}
 	if err != nil && !errors.Is(err, syscall.EPIPE) {
 		fmt.Fprintln(stderr, "tlog:", err)

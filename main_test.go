@@ -471,3 +471,56 @@ func TestReadingBar(t *testing.T) {
 		t.Errorf("not cleared: %q", out.String())
 	}
 }
+
+func TestPatternsOfAKind(t *testing.T) {
+	dir := t.TempDir()
+	lines := patterns.Demo(time.Date(2026, 12, 23, 12, 17, 0, 0, time.UTC), 1)
+	if err := os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kindsOf := func(out string) (kinds []string) {
+		for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+			if len(line) > 23 {
+				kinds = append(kinds, strings.TrimSpace(line[7:21]))
+			}
+		}
+		return kinds
+	}
+	for filter, want := range map[string]string{
+		"since:3d kind:scanner kind:login-attempts": "scanner,login attempts,scanner,login attempts",
+		`kind:"Login Attempts"`:                     "login attempts,login attempts",
+		"kind:*crawler":                             "AI crawler,AI crawler,SEO crawler,search crawler",
+		"kind:*crawler -kind:ai-crawler":            "SEO crawler,search crawler",
+		"kind:scraper,quiet":                        "scraper,quiet",
+		"kind:x*":                                   "",
+	} {
+		code, out, errOut := runMain("", "patterns", "-f", filter, dir)
+		if got := strings.Join(kindsOf(out), ","); code != 0 || got != want || errOut != "" {
+			t.Errorf("%q: %d %q, not %q (%s)", filter, code, got, want, errOut)
+		}
+	}
+	// With --min-score.
+	code, out, _ := runMain("", "patterns", "-f", "since:3d kind:scanner kind:login-attempts", "--min-score", "28", dir)
+	if got := strings.Join(kindsOf(out), ","); code != 0 || got != "scanner,login attempts" {
+		t.Errorf("from 28: %d %q", code, got)
+	}
+	// A kind that there isn't.
+	code, _, errOut := runMain("", "patterns", "-f", "kind:scaner", dir)
+	if code != 2 || !strings.Contains(errOut, `no kind "scaner"; the kinds are scanner, login attempts, `) {
+		t.Errorf("%d %q", code, errOut)
+	}
+	// The other commands print what they print without it.
+	for _, command := range [][]string{{"list"}, {"summary"}, {"top", "client"}} {
+		_, with, _ := runMain("", append(command, "-f", "status:4xx kind:scanner", dir)...)
+		_, without, _ := runMain("", append(command, "-f", "status:4xx", dir)...)
+		if with != without || with == "" {
+			t.Errorf("%v changes with kind:", command)
+		}
+	}
+	if _, out, _ := runMain("", "help", "filter"); !strings.Contains(out, "kind:login-attempts") {
+		t.Error(out)
+	}
+	if _, out, _ := runMain("", "help"); !strings.Contains(out, "kind:scanner kind:login-attempts") {
+		t.Error(out)
+	}
+}

@@ -292,3 +292,74 @@ func TestCountry(t *testing.T) {
 		t.Error("a filter without country: says that it asks for countries")
 	}
 }
+
+func TestKinds(t *testing.T) {
+	defer func(before []string) { Kinds = before }(Kinds)
+	Kinds = []string{"scanner", "login attempts", "AI crawler", "SEO crawler", "search crawler", "script", "long URLs"}
+	for text, want := range map[string][]string{
+		"":                                    Kinds,
+		"status:4xx host:shop.*":              Kinds,
+		"kind:scanner":                        {"scanner"},
+		"KIND:Scanner":                        {"scanner"},
+		`kind:"login attempts"`:               {"login attempts"},
+		"kind:'Login Attempts'":               {"login attempts"},
+		"kind:login-attempts":                 {"login attempts"},
+		"kind:ai-crawler":                     {"AI crawler"},
+		"kind:long-urls":                      {"long URLs"},
+		"kind:*crawler":                       {"AI crawler", "SEO crawler", "search crawler"},
+		"kind:s*":                             {"scanner", "SEO crawler", "search crawler", "script"},
+		"kind:s?anner":                        {"scanner"},
+		"kind:*-crawler -kind:seo-crawler":    {"AI crawler", "search crawler"},
+		"kind:scanner kind:login-attempts":    {"scanner", "login attempts"},
+		"kind:scanner,login-attempts":         {"scanner", "login attempts"},
+		`kind:script,"long urls" status:4xx`:  {"script", "long URLs"},
+		"-kind:script":                        {"scanner", "login attempts", "AI crawler", "SEO crawler", "search crawler", "long URLs"},
+		"-kind:script -kind:*crawler":         {"scanner", "login attempts", "long URLs"},
+		"-kind:script,*crawler,long-urls":     {"scanner", "login attempts"},
+		"kind:scanner -kind:scanner":          nil,
+		"kind:x*":                             nil,
+		"kind:scanner since:2h -client:home":  {"scanner"},
+		"kind:scanner kind:script -kind:s*pt": {"scanner"},
+	} {
+		f, err := Parse(text, now, home)
+		if err != nil {
+			t.Errorf("%q: %v", text, err)
+			continue
+		}
+		var got []string
+		for _, kind := range Kinds {
+			if f.Kind(kind) {
+				got = append(got, kind)
+			}
+		}
+		if !slices.Equal(got, want) || f.HasKinds() != (text != "" && text != "status:4xx host:shop.*") {
+			t.Errorf("%q leaves %v, not %v", text, got, want)
+		}
+	}
+	// A kind that there isn't is said, with the kinds that there are; a pattern that fits none is just empty.
+	for _, text := range []string{"kind:scaner", "kind:", "-kind:", "kind:scanner,", "kind:scanner,nothing", "-kind:login", "kind:crawler"} {
+		var unusable *Error
+		if _, err := Parse(text, now, home); !errors.As(err, &unusable) {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+	_, err := Parse("kind:scaner", now, home)
+	if want := `kind: no kind "scaner"; the kinds are scanner, login attempts, AI crawler, SEO crawler, search crawler, script, long URLs` +
+		" (a - may stand for a space)"; err == nil || err.Error() != want {
+		t.Errorf("%v", err)
+	}
+	// The words as they were written, for showing; and requests don't see them.
+	f := must(Parse(`status:4xx kind:"login attempts" host:kind:x -Kind:script kind`, now, home))
+	if got := f.KindWords(); got != "'kind:login attempts' -Kind:script" {
+		t.Errorf("%q", got)
+	}
+	check(t, "kind:scanner", true, nil)
+	check(t, "-kind:scanner", true, nil)
+	check(t, "kind:scanner status:404", false, nil)
+	check(t, "kind:scanner kind", false, nil)
+	// Without a list of kinds, any name is taken.
+	Kinds = nil
+	if f, err := Parse("kind:anything", now, home); err != nil || !f.Kind("anything") || f.Kind("scanner") {
+		t.Errorf("%v", err)
+	}
+}

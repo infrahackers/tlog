@@ -45,6 +45,7 @@ tlog summary -f -client:home                 # print the summary
 tlog top network -f status:4xx               # print the requests grouped by a field
 tlog top country -f status:4xx               # with a country database: see Countries
 tlog patterns -f since:3d --min-score 20     # print what stands out: see Patterns
+tlog patterns -f 'since:3d kind:scanner'     # only the findings of a kind
 tlog help filter                             # the filter words
 ```
 
@@ -75,6 +76,10 @@ filter on its client, host or path, `r` shows the raw JSON and Esc goes back.
 leading `-` turns a word around; values with spaces go in quotes. `f` or `/` edits it, Enter applies it, Esc leaves it
 as it was. `4`, `5` and `n` switch 4xx, 5xx and no route on and off; `t` goes through the time ranges (all days, last
 24 h, last hour, today, last 7 days); `x` clears the filter and the time range, back to all the requests.
+
+One word isn't about the requests: `kind:scanner` chooses which findings **Patterns** shows (see
+[Patterns](#patterns)). The requests, the summary and the groups stay as they are with it, and say so in the line
+with the counts.
 
 Only the requests from `since:` on are read and kept: with `since:24h`, the files that were last written more than a
 day ago aren't opened, and older lines in the others are passed over. That goes for `tlog -f since:24h` as for
@@ -148,6 +153,20 @@ goes to the requests; `p` again brings the findings of what's left. Your home ad
 (with a country database), when it was last seen and why. `--min-score 20` leaves out what scores less. It prints
 nothing when nothing stands out, and ends with 0 either way. Give it a few days (`-f since:3d`), so that it knows
 what's usual for a host.
+
+The filter word `kind:` chooses kinds of findings, in the tab and in `tlog patterns`. The name is the one in the Kind
+column, ignoring case; a name with a space goes in quotes or gets a `-` for the space (`kind:"login attempts"`,
+`kind:login-attempts`, `kind:ai-crawler`), and wildcards work (`kind:*crawler` for the three kinds of crawler).
+Several `kind:` words, or kinds with commas between them (`kind:scanner,scraper`), show the findings of any of them;
+`-kind:script` leaves a kind out. A kind that there isn't is an error that lists the kinds. The tab then says how
+many it shows of how many ("5 of 23 findings, kind:scanner"). `kind:` doesn't choose requests: the findings are
+still looked for in all the requests of the rest of the filter, and Enter on a finding keeps the word, so `p` comes
+back to the same kinds.
+
+```sh
+tlog patterns -f 'since:3d kind:scanner kind:login-attempts' --min-score 20
+tlog patterns -f 'since:3d -kind:*crawler -kind:script'
+```
 
 The kinds:
 

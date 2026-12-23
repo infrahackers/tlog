@@ -499,3 +499,48 @@ func TestTook(t *testing.T) {
 		}
 	}
 }
+
+func TestFindKinds(t *testing.T) {
+	log := logOf(t, Demo(noon, 1))
+	everything := Find(log, all(log), nobody)
+	for text, want := range map[string]int{
+		"": 23, "kind:scanner": 2, "kind:Login-Attempts": 2, `kind:"login attempts" kind:scanner`: 4, "kind:*crawler": 4,
+		"-kind:*crawler -kind:script": 17, "kind:burst,quiet,overload": 4, "kind:scan*": 3, "kind:x*": 0,
+		"kind:scanner status:599": 2, // requests aren't chosen here: the view is
+	} {
+		chosen, err := filter.Parse(text, noon, nil)
+		if err != nil {
+			t.Fatalf("%q: %v", text, err)
+		}
+		found, total := FindKinds(log, all(log), nobody, chosen)
+		if len(found) != want || total != len(everything) {
+			t.Errorf("%q: %d of %d findings, not %d of %d", text, len(found), total, want, len(everything))
+		}
+		for i, f := range found {
+			if !chosen.Kind(f.Kind.String()) || i > 0 && f.Score > found[i-1].Score {
+				t.Errorf("%q: %s at %d", text, f.Kind, i)
+			}
+		}
+	}
+	if found, total := FindKinds(log, all(log), nobody, nil); len(found) != 23 || total != 23 {
+		t.Errorf("without a filter: %d of %d", len(found), total)
+	}
+	// Every kind can be asked for by its name, with a - too, and no other name can.
+	for kind := Kind(1); kind < kinds; kind++ {
+		for _, name := range []string{filter.Quote(kind.String()), strings.ReplaceAll(strings.ToUpper(kind.String()), " ", "-")} {
+			chosen, err := filter.Parse("kind:"+name, noon, nil)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			for other := Kind(1); other < kinds; other++ {
+				if chosen.Kind(other.String()) != (other == kind) {
+					t.Errorf("kind:%s and %s", name, other)
+				}
+			}
+		}
+	}
+	if _, err := filter.Parse("kind:scaner", noon, nil); err == nil || !strings.Contains(err.Error(), "the kinds are scanner, login attempts, overload,") ||
+		!strings.Contains(err.Error(), ", old browser (") {
+		t.Errorf("%v", err)
+	}
+}
