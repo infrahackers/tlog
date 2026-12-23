@@ -5,7 +5,6 @@ package ui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/netip"
 	"slices"
@@ -281,9 +280,9 @@ func (m *Model) load() tea.Cmd {
 		if countries != nil {
 			country = countries.Of
 		}
-		log, err := logs.Read(inputs, stdin, logs.Options{Since: since, Context: ctx, Country: country, Progress: func(done, total, requests int) {
+		log, err := logs.Read(inputs, stdin, logs.Options{Since: since, Context: ctx, Country: country, Progress: func(p logs.Progress) {
 			select {
-			case ch <- progressMsg{id, fmt.Sprintf("reading: %d of %d files, %s requests", done, total, comma(requests))}:
+			case ch <- progressMsg{id, Reading(p)}:
 			default:
 			}
 		}})

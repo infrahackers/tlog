@@ -58,6 +58,10 @@ Options: `-f`/`--filter` the filter, `--home` your own addresses and networks, c
 is usually root's, so on a server: `sudo tlog`. sudo doesn't pass the environment on, so there the options are what
 works.
 
+While a large log is read, a bar shows how far it is: in the browser's top bar, and for the commands on standard error
+when that's a terminal and reading takes longer than a moment. It's cleared before the output starts, and it never
+goes into a file or a pipe.
+
 **Requests** are newest first, a line each: the status in colour (4xx yellow, 5xx red), requests that matched no route
 in grey, a duration of a second or more in red, and your own addresses greyed out. ↑ ↓, Page up/down, Home (newest)
 and End (oldest) move, and so do the mouse wheel and a click. Enter (or a double click) opens a request with all its

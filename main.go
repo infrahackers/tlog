@@ -249,7 +249,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if geoNote != "" {
 		fmt.Fprintln(stderr, "tlog:", geoNote)
 	}
+	bar := newReadingBar(stderr)
+	if bar != nil {
+		options.Progress = bar.show
+	}
 	log, err := logs.Read(inputs, stdin, options)
+	bar.clear()
 	if err != nil {
 		fmt.Fprintln(stderr, "tlog:", explain(err))
 		return 1

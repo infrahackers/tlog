@@ -447,3 +447,27 @@ func TestSummaryWideClients(t *testing.T) {
 		t.Errorf("the paths don't start in one column:\n%s", part)
 	}
 }
+
+// The bar writes over its own line and clears it; before barDelay it shows nothing, and off a terminal there's none.
+func TestReadingBar(t *testing.T) {
+	if newReadingBar(&bytes.Buffer{}) != nil {
+		t.Error("a bar on a buffer")
+	}
+	var out bytes.Buffer
+	b := &readingBar{w: &out, width: 40, start: time.Now()}
+	b.show(logs.Progress{Done: 1, Inputs: 2, Read: 50, Size: 100})
+	b.clear()
+	if out.Len() != 0 {
+		t.Errorf("shown too soon: %q", out.String())
+	}
+	b.start = time.Now().Add(-time.Second)
+	b.show(logs.Progress{Done: 1, Inputs: 2, Requests: 1234, Read: 50, Size: 100})
+	line := out.String()
+	if !strings.HasPrefix(line, "\r") || !strings.HasSuffix(line, "\x1b[K") || len([]rune(strings.Trim(line, "\r\x1b[K"))) > 39 {
+		t.Errorf("%q", line)
+	}
+	b.clear()
+	if !strings.HasSuffix(out.String(), "\r\x1b[K") {
+		t.Errorf("not cleared: %q", out.String())
+	}
+}

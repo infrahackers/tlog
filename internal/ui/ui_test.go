@@ -564,3 +564,18 @@ func TestClearFilter(t *testing.T) {
 		t.Errorf("%q %q", m.filterText, m.notice)
 	}
 }
+
+func TestReading(t *testing.T) {
+	for _, c := range []struct {
+		p    logs.Progress
+		want string
+	}{
+		{logs.Progress{Done: 2, Inputs: 7, Requests: 1234567, Read: 35, Size: 100}, "reading ████████░░░░░░░░░░░░░░░░  35 % · 2 of 7 files · 1,234,567 requests"},
+		{logs.Progress{Done: 1, Inputs: 1, Requests: 10, Read: 120, Size: 100}, "reading ████████████████████████ 100 % · 1 of 1 file · 10 requests"},
+		{logs.Progress{Done: 0, Inputs: 1, Requests: 5}, "reading · 0 of 1 file · 5 requests"},
+	} {
+		if got := Reading(c.p); got != c.want {
+			t.Errorf("%+v:\n got %s\nwant %s", c.p, got, c.want)
+		}
+	}
+}
