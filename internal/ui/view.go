@@ -456,8 +456,8 @@ func (m *Model) keysView() string {
 }
 
 // rareKeys are the keys that the keys line leaves out when it doesn't fit, the first one first. They still work.
-var rareKeys = []string{"Reload", "Follow", "No route", "5xx", "4xx", "Time", "Next list", "Next field", "Kinds", "Back",
-	"Clear", "Group by", "Summary", "Patterns", "Raw JSON", "This path", "This host",
+var rareKeys = []string{"Reload", "Follow", "No route", "5xx", "4xx", "Time", "Next list", "Next field", "Kinds", "Clear",
+	"Group by", "Summary", "Patterns", "Raw JSON", "This path", "This host", "Back",
 	"to narrow", "Delete word", "Word", "Complete", "Fields", "Field", "Value", "Close", "Add as not"}
 
 func (m *Model) requestsView() []string {

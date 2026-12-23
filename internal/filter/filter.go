@@ -44,6 +44,12 @@ It leaves the requests as they are: the list, the summary and the groups don't c
 Only the requests from since: on are read and kept (by list, summary, top and patterns: up to until:), and a file
 that was last written before since: isn't opened. The browser reads the log again when the filter then asks for
 earlier ones.
+
+In the browser, f or / edits the filter, with a list under it of what can be filtered on: ↓ and Enter open a
+field's most common values in what's shown, where typing narrows them or is a value of your own, Enter adds the
+word and Ctrl+N adds it turned around. In the line itself, Tab completes a field's name and then its values, a
+word that can't be used turns red with the reason under it, Alt+← and Alt+→ go word by word, and Ctrl+W removes
+a word.
 `
 
 // rule is one word of a filter. It looks at the request itself (its status, how long it took), or at its texts.
