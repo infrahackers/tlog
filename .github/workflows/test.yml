@@ -33,6 +33,10 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # The downloaded modules are what go.sum says.
+      - name: Verify the modules
+        run: go mod verify
+
       - name: Check the formatting
         run: |
           unformatted=$(gofmt -l .)
@@ -61,6 +65,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Go's build cache and the modules, so a run doesn't compile the standard library and the dependencies again.
+      # Only this job, on main, writes it: a cache belongs to its branch, and pull requests can't write main's. The
+      # release job keeps building from nothing, so no cache can reach a released binary.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /root/.cache/go-build
+            /go/pkg/mod
+          key: test-main-go1.27.5-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            test-main-go1.27.5-${{ hashFiles('go.sum') }}-
+            test-main-go1.27.5-
+
+      # The downloaded modules are what go.sum says (also when they came from the cache).
+      - name: Verify the modules
+        run: go mod verify
 
       - name: Check the formatting
         run: |
