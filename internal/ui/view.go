@@ -107,12 +107,18 @@ type column struct {
 
 // Columns are the columns of the request list for a width: the Route column only for a log with routes (Traefik's).
 // Host and path, and the agent, share what's left.
-func Columns(width int, longTimes, routes bool) []column {
+//
+// The Client and Method columns are as wide as the longest client and method shown (fits): a client from an IPv4
+// address (15) to a full IPv6 address (39), a method from 6 (DELETE) to 10. When Host / path would get narrow, they
+// give back what they have beyond their least.
+func Columns(width int, longTimes, routes bool, fits Fits) []column {
 	timeWidth := 8
 	if longTimes {
 		timeWidth = 14
 	}
-	fixed := []column{{"Time", timeWidth, false}, {"Client", 15, false}, {"St", 3, true}, {"Method", 6, false}}
+	client := min(max(fits.Client, minClient), maxClient)
+	method := min(max(fits.Method, minMethod), maxMethod)
+	fixed := []column{{"Time", timeWidth, false}, {"Client", client, false}, {"St", 3, true}, {"Method", method, false}}
 	var after []column
 	if routes {
 		after = append(after, column{"Route", 14, false})
@@ -122,12 +128,53 @@ func Columns(width int, longTimes, routes bool) []column {
 	for _, c := range append(fixed, after...) {
 		left -= c.width
 	}
+	for _, c := range []struct{ index, least int }{{1, minClient}, {3, minMethod}} {
+		if short := minHostPath - left; short > 0 {
+			give := min(short, fixed[c.index].width-c.least)
+			fixed[c.index].width -= give
+			left += give
+		}
+	}
 	target := max(left*3/5, 12)
 	agent := max(left-target, 0)
 	if agent < 12 {
 		return append(append(fixed, column{"Host / path", max(left, 12), false}), after...)
 	}
 	return append(append(append(fixed, column{"Host / path", target, false}), after...), column{"Agent", agent, false})
+}
+
+const (
+	minClient   = 15 // 255.255.255.255
+	maxClient   = 39 // ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+	minMethod   = 6  // DELETE
+	maxMethod   = 10 // past PROPPATCH, only junk from scanners
+	minHostPath = 30
+)
+
+// Fits is how wide the longest client and method in view are.
+type Fits struct{ Client, Method int }
+
+func (f *Fits) add(r *logs.Request) {
+	f.Client = max(f.Client, len(r.Client))
+	f.Method = max(f.Method, len(r.Method))
+}
+
+// fitMiddle is fit, but cuts text in the middle, as for an address both its start (the network) and its end matter.
+func fitMiddle(text string, width int) string {
+	runes := []rune(text)
+	if width <= 0 || len(runes) <= width || ansi.StringWidth(text) != len(runes) {
+		return fit(text, width, false)
+	}
+	head := width / 2
+	return string(runes[:head]) + "…" + string(runes[len(runes)-(width-1-head):])
+}
+
+// cell fits a value into its column; clients are cut in the middle.
+func cell(c column, text string) string {
+	if strings.HasPrefix(c.title, "Client") {
+		return fitMiddle(text, c.width)
+	}
+	return fit(text, c.width, c.right)
 }
 
 func (m *Model) routes() bool { return m.log != nil && m.log.Routes }
@@ -160,7 +207,7 @@ func (m *Model) requestLine(r *logs.Request, columns []column, longTimes, select
 	}
 	cells := make([]string, len(columns))
 	for i, c := range columns {
-		cells[i] = fit(values[c.title], c.width, c.right)
+		cells[i] = cell(c, values[c.title])
 	}
 	line := strings.Join(cells, " ")
 	switch {
@@ -313,7 +360,7 @@ func (m *Model) requestsView() []string {
 		return []string{"", "  No requests in this filter."}
 	}
 	longTimes := m.longTimes()
-	columns := Columns(m.width, longTimes, m.routes())
+	columns := Columns(m.width, longTimes, m.routes(), m.fits)
 	titles := make([]string, len(columns))
 	for i, c := range columns {
 		titles[i] = fit(c.title, c.width, c.right)
@@ -377,7 +424,7 @@ func (m *Model) groupsView() []string {
 			time.Unix(0, g.Last).Format("01-02 15:04"))
 		cells := make([]string, len(columns))
 		for j, c := range columns {
-			cells[j] = fit(values[j], c.width, c.right)
+			cells[j] = cell(c, values[j])
 		}
 		line := " " + strings.Join(cells, " ")
 		if i == m.groupList.cursor {
@@ -482,7 +529,7 @@ func (m *Model) renderSection(index int, s section, width int) []string {
 	cells := func(values []string) []string {
 		out := make([]string, len(columns))
 		for i, c := range columns {
-			out[i] = fit(Clean(values[i]), c.width, c.right)
+			out[i] = cell(c, Clean(values[i]))
 		}
 		return out
 	}

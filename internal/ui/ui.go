@@ -92,6 +92,7 @@ type (
 		gen, version int
 		view         []*logs.Request // newest first
 		summary      summary.Summary
+		fits         Fits // the longest client and method in view
 	}
 	groupedMsg struct {
 		gen   int
@@ -129,6 +130,7 @@ type Model struct {
 	gen        int
 	view       []*logs.Request // newest first
 	summary    summary.Summary
+	fits       Fits // the longest client and method in view, for their columns
 
 	width, height int
 	tab           tab
@@ -239,14 +241,16 @@ func (m *Model) apply() tea.Cmd {
 	gen, version, requests, isHome := m.gen, m.logVersion, m.log.Requests, m.isHome
 	return func() tea.Msg {
 		view := make([]*logs.Request, 0, len(requests)/4)
+		var fits Fits
 		for _, r := range requests {
 			if chosen.Match(r) {
 				view = append(view, r)
+				fits.add(r)
 			}
 		}
 		made := summary.Make(view, isHome, SummaryTop)
 		slices.Reverse(view)
-		return filteredMsg{gen, version, view, made}
+		return filteredMsg{gen, version, view, made, fits}
 	}
 }
 
@@ -358,7 +362,7 @@ func (m *Model) filtered(msg filteredMsg) tea.Cmd {
 	if msg.gen != m.gen {
 		return nil
 	}
-	m.view, m.summary = msg.view, msg.summary
+	m.view, m.summary, m.fits = msg.view, msg.summary, msg.fits
 	m.status = ""
 	m.requests.cursor = min(m.requests.cursor, max(len(m.view)-1, 0))
 	m.requests.show(len(m.view), m.listHeight())
@@ -419,6 +423,9 @@ func (m *Model) follow() tea.Cmd {
 		m.requests.top += above
 	}
 	m.view = mergeNewest(m.view, matching)
+	for _, r := range matching {
+		m.fits.add(r)
+	}
 	m.requests.show(len(m.view), m.listHeight())
 	for _, r := range matching {
 		m.summary.Add(r)

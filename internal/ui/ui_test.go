@@ -269,7 +269,7 @@ func TestColumnsFit(t *testing.T) {
 	for _, width := range []int{60, 80, 120, 200} {
 		for _, long := range []bool{false, true} {
 			total := 0
-			for _, c := range Columns(width, long, true) {
+			for _, c := range Columns(width, long, true, Fits{}) {
 				total += c.width + 1
 			}
 			if total-1 > max(width, 90) {
@@ -278,7 +278,7 @@ func TestColumnsFit(t *testing.T) {
 		}
 	}
 	has := func(width int) bool {
-		for _, c := range Columns(width, false, true) {
+		for _, c := range Columns(width, false, true, Fits{}) {
 			if c.title == "Agent" {
 				return true
 			}
@@ -314,5 +314,51 @@ func TestNginx(t *testing.T) {
 	press(m, "s")
 	if strings.Contains(screen(m), "no route") {
 		t.Error(screen(m))
+	}
+}
+
+func TestClientWidth(t *testing.T) {
+	long := "2a02:a44b:5755:0:d8d:7fd:4a51:54c5"
+	width := func(width int, fits Fits, title string) int {
+		for _, c := range Columns(width, false, true, fits) {
+			if c.title == title {
+				return c.width
+			}
+		}
+		return 0
+	}
+	if w := width(130, Fits{11, 3}, "Client"); w != 15 {
+		t.Errorf("IPv4: %d", w)
+	}
+	if w := width(130, Fits{len(long), 3}, "Client"); w != len(long) {
+		t.Errorf("IPv6: %d", w)
+	}
+	if w := width(200, Fits{60, 3}, "Client"); w != 39 {
+		t.Errorf("at most 39: %d", w)
+	}
+	if w := width(90, Fits{len(long), 3}, "Client"); w >= len(long) || w < 15 {
+		t.Errorf("narrow: %d", w)
+	}
+	if a, b := width(130, Fits{15, 8}, "Method"), width(130, Fits{15, 40}, "Method"); a != 8 || b != 10 {
+		t.Errorf("method: %d %d", a, b)
+	}
+	if w := width(80, Fits{39, 10}, "Method"); w != 6 {
+		t.Errorf("method narrow: %d", w)
+	}
+	if got := fitMiddle(long, 20); got != "2a02:a44b:…4a51:54c5" {
+		t.Errorf("%q", got)
+	}
+	if got := fitMiddle("192.0.2.1", 15); got != "192.0.2.1      " {
+		t.Errorf("%q", got)
+	}
+
+	m, dir := browser(t, "")
+	f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
+	later := time.Unix(0, m.log.Requests[len(m.log.Requests)-1].Time).Add(time.Second)
+	f.WriteString(sample.Line(later, long, "shop.example.org", "shop-1", "PROPFIND", "/", 200, "x", "", nil) + "\n")
+	f.Close()
+	press(m, "r")
+	if s := screen(m); !strings.Contains(s, long+" ") || !strings.Contains(s, "PROPFIND ") {
+		t.Errorf("the whole address or method isn't shown\n%s", s)
 	}
 }
