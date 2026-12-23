@@ -34,17 +34,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 install_release() {
-  # The latest release: GitHub redirects /releases/latest to its tag.
-  if [ -z "$version" ]; then
-    version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
-    version=${version##*/}
-  fi
-  case $version in
-    v[0-9]*.[0-9]*.[0-9]*) ;;
-    [0-9]*.[0-9]*.[0-9]*) version=v$version ;;
-    *) echo "tlog install: not a version: $version" >&2; exit 2 ;;
-  esac
-
+  # What there's a tlog for, before anything is downloaded.
   case $(uname -s) in
     Linux) os=linux ;;
     Darwin) os=darwin ;;
@@ -55,7 +45,23 @@ install_release() {
     aarch64 | arm64) arch=arm64 ;;
     *) echo "tlog install: no tlog for $(uname -m)" >&2; exit 1 ;;
   esac
+  if [ "$os-$arch" = darwin-amd64 ]; then
+    echo "tlog install: the releases have tlog for macOS on Apple silicon (arm64) only, not for an Intel Mac." >&2
+    echo "On an Intel Mac, build it from the source: see Development in the README." >&2
+    exit 1
+  fi
   file=tlog-$os-$arch
+
+  # The latest release: GitHub redirects /releases/latest to its tag.
+  if [ -z "$version" ]; then
+    version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
+    version=${version##*/}
+  fi
+  case $version in
+    v[0-9]*.[0-9]*.[0-9]*) ;;
+    [0-9]*.[0-9]*.[0-9]*) version=v$version ;;
+    *) echo "tlog install: not a version: $version" >&2; exit 2 ;;
+  esac
 
   echo "Downloading $file $version"
   curl -fsSL -o "$tmp/$file" "$repo/releases/download/$version/$file"
