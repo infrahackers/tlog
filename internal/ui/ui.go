@@ -171,6 +171,7 @@ type Model struct {
 	foundGen   int // the filter the findings are for; -1 when there are none
 	foundList  list
 	foundHelp  bool // the kinds are explained in place of the findings
+	helpTop    int  // the first line of that which is shown
 
 	details *details
 
