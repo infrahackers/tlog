@@ -89,6 +89,7 @@ func (l *list) show(rows, height int) {
 
 // Messages.
 type (
+	pipedMsg    struct{ load int } // standard input is among what's read
 	progressMsg struct {
 		load int
 		text string
@@ -146,6 +147,7 @@ type Model struct {
 	loadID    int
 	loading   bool
 	loadSince int64              // from when the log that's being read has its requests; 0 for all
+	loadKept  string             // the filter's words that it's read with; "" for none
 	cancel    context.CancelFunc // stops the reading that's going on
 	read      bool               // a log was read, so a next one that fails doesn't stop tlog
 	err       error              // a first read that failed: tlog stops with it
@@ -278,16 +280,22 @@ func (m *Model) load() tea.Cmd {
 	m.status = "reading…"
 	m.log, m.view, m.matcher, m.summary, m.fits = nil, nil, nil, summary.Summary{}, Fits{}
 	m.groups, m.groupCount, m.groupsGen = nil, 0, -1
-	m.loadSince = 0
-	if chosen, err := m.parse(); err == nil {
-		m.loadSince = chosen.Since
+	m.loadSince, m.loadKept = 0, ""
+	var country func(string) string
+	if m.cfg.Countries != nil {
+		country = m.cfg.Countries.Of
 	}
-	since := m.loadSince
+	var keep func() func(*logs.Line) bool
+	if chosen, err := m.parse(); err == nil {
+		// What the filter leaves out isn't kept while reading: a filter that asks less reads again.
+		m.loadSince, m.loadKept, keep = chosen.Since, chosen.ReadingWords(), chosen.Reading(country)
+	}
+	since, kept := m.loadSince, m.loadKept
 	m.ask, m.unlimited = nil, false
 	applyLimit(m.cfg.Memory) // again, after a round that was let past it
 	ch := make(chan tea.Msg, 64)
 	watch := &guard{limit: m.cfg.Memory, load: id, ch: ch, ctx: ctx}
-	resolve, stdin, countries := m.cfg.Inputs, m.cfg.Stdin, m.cfg.Countries
+	resolve, stdin := m.cfg.Inputs, m.cfg.Stdin
 	go func() {
 		defer close(ch)
 		inputs, err := resolve()
@@ -296,16 +304,14 @@ func (m *Model) load() tea.Cmd {
 			return
 		}
 		if slices.ContainsFunc(inputs, logs.Input.Stdin) {
-			since = 0 // it can't be read again for what's older
-		}
-		var country func(string) string
-		if countries != nil {
-			country = countries.Of
+			// It can't be read again for what's older, or for what a filter left out: it's read whole.
+			since, keep, kept = 0, nil, ""
+			ch <- pipedMsg{id}
 		}
 		if !watch.before(inputs, since) {
 			return // another round reads less, or tlog ends
 		}
-		options := logs.Options{Since: since, Context: ctx, Country: country, Progress: func(p logs.Progress) {
+		options := logs.Options{Since: since, Keep: keep, Kept: kept, Context: ctx, Country: country, Progress: func(p logs.Progress) {
 			select {
 			case ch <- progressMsg{id, Reading(p)}:
 			default:
@@ -331,13 +337,20 @@ func (m *Model) apply() tea.Cmd {
 	m.chosen = chosen
 	m.lastRefresh = m.now()
 	if m.log == nil {
-		if m.loading && m.loadSince != 0 && chosen.Since < m.loadSince {
+		if m.loading && (m.loadSince != 0 && chosen.Since < m.loadSince || !chosen.Within(m.loadKept)) {
 			return m.load()
 		}
 		return nil
 	}
 	if m.log.Since != 0 && chosen.Since < m.log.Since {
 		return m.load()
+	}
+	if !chosen.Within(m.log.Kept) {
+		// The log was read with a filter that this one doesn't have all of: what it left out is read now.
+		was := m.log.Kept
+		cmd := m.load()
+		m.notice = "reading again: only what matched " + Clean(was) + " was read"
+		return cmd
 	}
 	m.gen++
 	m.looking = ""
@@ -447,6 +460,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.input.SetWidth(max(m.width-len(m.input.Prompt)-2, 10))
 		m.requests.show(len(m.view), m.listHeight())
+		return m, nil
+	case pipedMsg:
+		if msg.load == m.loadID {
+			m.loadSince, m.loadKept = 0, "" // standard input is read whole
+		}
 		return m, nil
 	case progressMsg:
 		if msg.load == m.loadID && m.ask == nil {

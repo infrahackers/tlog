@@ -263,7 +263,7 @@ func TestFollowStopsAtTheLimit(t *testing.T) {
 	}
 	add := func(path string) {
 		t.Helper()
-		later := time.Unix(0, m.log.At(m.log.Len()-1).Time).Add(time.Second)
+		later := time.Unix(0, m.log.At(m.log.Len()-1).Time()).Add(time.Second)
 		f, err := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
 		if err != nil {
 			t.Fatal(err)

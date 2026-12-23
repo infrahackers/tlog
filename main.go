@@ -265,12 +265,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	// What's outside the filter's times isn't kept while reading.
+	// What's outside the filter isn't kept while reading: its times, and its words about the requests.
 	options := logs.Options{Since: chosen.Since, Until: chosen.Until}
 	credit := ""
 	if countries != nil {
 		options.Country, credit = countries.Of, ui.Clean(countries.Credit())
 	}
+	options.Keep, options.Kept = chosen.Reading(options.Country), chosen.ReadingWords()
 	if geoNote != "" {
 		fmt.Fprintln(stderr, "tlog:", geoNote)
 	}

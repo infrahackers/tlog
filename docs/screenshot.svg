@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1036 666" width="1036" height="666" role="img">
-<title>tlog in a terminal:  tlog — web1 · 8,000 requests in today and 3 days · all days · 38 MB of 512 MB                                          </title>
+<title>tlog in a terminal:  tlog — web1 · 7,762 requests in today and 3 days, read with -client:home · all days · 38 MB of 512 MB                  </title>
 <rect width="1036" height="666" rx="9" fill="#1d2129"/>
 <path d="M0 30V9a9 9 0 0 1 9-9H1027a9 9 0 0 1 9 9V30z" fill="#2a2f3a"/>
 <circle cx="18" cy="15" r="5.5" fill="#f47067"/>
@@ -12,22 +12,25 @@
 <text x="68.6" y="58.0" text-anchor="middle" fill="#1d2129">—</text>
 <text x="81.2" y="58.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#1d2129">web1</text>
 <text x="127.4" y="58.0" text-anchor="middle" fill="#1d2129">·</text>
-<text x="140.0" y="58.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#1d2129">8,000</text>
+<text x="140.0" y="58.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#1d2129">7,762</text>
 <text x="190.4" y="58.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#1d2129">requests</text>
 <text x="266.0" y="58.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">in</text>
 <text x="291.2" y="58.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#1d2129">today</text>
 <text x="341.6" y="58.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#1d2129">and</text>
 <text x="375.2" y="58.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#1d2129">3</text>
-<text x="392.0" y="58.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#1d2129">days</text>
-<text x="438.2" y="58.0" text-anchor="middle" fill="#1d2129">·</text>
-<text x="450.8" y="58.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#1d2129">all</text>
-<text x="484.4" y="58.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#1d2129">days</text>
-<text x="530.6" y="58.0" text-anchor="middle" fill="#1d2129">·</text>
-<text x="543.2" y="58.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">38</text>
-<text x="568.4" y="58.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">MB</text>
-<text x="593.6" y="58.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">of</text>
-<text x="618.8" y="58.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#1d2129">512</text>
-<text x="652.4" y="58.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">MB</text>
+<text x="392.0" y="58.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#1d2129">days,</text>
+<text x="442.4" y="58.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#1d2129">read</text>
+<text x="484.4" y="58.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#1d2129">with</text>
+<text x="526.4" y="58.0" textLength="100.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">-client:home</text>
+<text x="639.8" y="58.0" text-anchor="middle" fill="#1d2129">·</text>
+<text x="652.4" y="58.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#1d2129">all</text>
+<text x="686.0" y="58.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#1d2129">days</text>
+<text x="732.2" y="58.0" text-anchor="middle" fill="#1d2129">·</text>
+<text x="744.8" y="58.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">38</text>
+<text x="770.0" y="58.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">MB</text>
+<text x="795.2" y="58.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">of</text>
+<text x="820.4" y="58.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#1d2129">512</text>
+<text x="854.0" y="58.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">MB</text>
 <text x="14.0" y="77.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">filter:</text>
 <text x="81.2" y="77.0" textLength="100.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">-client:home</text>
 <rect x="22.4" y="82.0" width="84.0" height="19.0" fill="#d5d9e0"/>

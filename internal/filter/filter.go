@@ -3,6 +3,7 @@ package filter
 
 import (
 	"fmt"
+	"hash/maphash"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -41,9 +42,10 @@ One word isn't about the requests but about the findings of Patterns (the tab, a
 
 It leaves the requests as they are: the list, the summary and the groups don't change with it.
 
-Only the requests from since: on are read and kept (by list, summary, top and patterns: up to until:), and a file
-that was last written before since: isn't opened. The browser reads the log again when the filter then asks for
-earlier ones.
+Only the requests that the filter asks for are read and kept: those from since: on (by list, summary, top and
+patterns: up to until:) that match its other words; a file that was last written before since: isn't opened. The
+browser reads with the filter of that moment, and says so in the top bar (read with status:5xx). It reads the log
+again when a later filter asks for earlier requests, or no longer has one of those words.
 
 In the browser, f or / edits the filter, with a list under it of what can be filtered on: ↓ and Enter open a
 field's most common values in what's shown, where typing narrows them or is a value of your own, Enter adds the
@@ -56,6 +58,7 @@ a word.
 type rule struct {
 	negate  bool
 	request func(r *logs.Request) bool
+	line    func(l *logs.Line) bool // the same question, of a request that's being read
 	texts   []look
 }
 
@@ -205,10 +208,10 @@ func (m *Matcher) All() []uint32 {
 // Match reports whether a request of the log matches all words.
 func (m *Matcher) Match(r *logs.Request) bool {
 	f := m.filter
-	if f.Since != 0 && r.Time < f.Since {
+	if f.Since != 0 && r.Time() < f.Since {
 		return false
 	}
-	if f.Until != 0 && r.Time >= f.Until {
+	if f.Until != 0 && r.Time() >= f.Until {
 		return false
 	}
 	for i := range f.words {
@@ -249,6 +252,112 @@ func (a *answers) is(id uint32, match func(string) bool, table *logs.Table) bool
 		}
 	}
 	return a.yes[at]&bit != 0
+}
+
+// Reading gives what logs.Read asks to keep only the requests that match the filter's words while it reads, so
+// that the others take no memory: for each reader a question of its own. The words about times aren't in it:
+// Read has those itself. Nor are the kind: words, which aren't about requests. country gives the country of a
+// client, as the log is read with; nil without a country database.
+//
+// It's nil when the filter has no words to ask.
+func (f *Filter) Reading(country func(client string) string) func() func(*logs.Line) bool {
+	if len(f.words) == 0 {
+		return nil
+	}
+	if country == nil {
+		country = func(string) string { return "" }
+	}
+	return func() func(*logs.Line) bool {
+		// What a reader found out about the texts it saw last: the answer for a text is the same each time.
+		asked := make([][]seen, len(f.words))
+		for i, w := range f.words {
+			asked[i] = make([]seen, len(w.texts))
+			for j, l := range w.texts {
+				asked[i][j] = seen{seed: maphash.MakeSeed(), match: l.match}
+				if len(l.fields) == 1 && l.fields[0] == logs.Country {
+					asked[i][j].match = func(client string) bool { return l.match(country(client)) }
+				}
+			}
+		}
+		return func(line *logs.Line) bool {
+			for i := range f.words {
+				w := &f.words[i]
+				holds := false
+				if w.line != nil {
+					holds = w.line(line)
+				} else {
+				looks:
+					for j := range w.texts {
+						for _, field := range w.texts[j].fields {
+							if field == logs.Country {
+								field = logs.Client // asked of the client: see above
+							}
+							if asked[i][j].is(line.Text(field)) {
+								holds = true
+								break looks
+							}
+						}
+					}
+				}
+				if holds == w.negate {
+					return false
+				}
+			}
+			return true
+		}
+	}
+}
+
+// seen is the answers of one look for the texts that one reader saw last.
+type seen struct {
+	seed  maphash.Seed
+	match func(string) bool
+	slots [1 << seenBits]struct {
+		text       string
+		known, yes bool
+	}
+}
+
+const seenBits = 10
+
+func (s *seen) is(text []byte) bool {
+	slot := &s.slots[maphash.Bytes(s.seed, text)&(1<<seenBits-1)]
+	if !slot.known || slot.text != string(text) {
+		slot.text, slot.known = string(text), true
+		slot.yes = s.match(slot.text)
+	}
+	return slot.yes
+}
+
+// requestWord reports whether a word of a filter is about the requests themselves: not about the times that
+// are read, and not about the findings.
+func requestWord(word string) bool {
+	if len(word) > 1 {
+		word = strings.TrimPrefix(word, "-")
+	}
+	key, _, colon := strings.Cut(word, ":")
+	key = strings.ToLower(key)
+	return !colon || key != "kind" && key != "since" && key != "until"
+}
+
+// ReadingWords are the words that Reading asks about, as they were written: what a log that was read with them
+// has left out the others for.
+func (f *Filter) ReadingWords() string {
+	words, _ := Split(f.Text)
+	return Join(slices.DeleteFunc(words, func(word string) bool { return !requestWord(word) }))
+}
+
+// Within reports whether the filter asks everything that the words of another reading asked, and so shows
+// nothing that a log read with those doesn't have. A word counts when it's written the same.
+func (f *Filter) Within(readingWords string) bool {
+	read, _ := Split(readingWords)
+	mine, _ := Split(f.Text)
+	for _, word := range read {
+		if !slices.Contains(mine, word) {
+			return false
+		}
+	}
+	return true
 }
 
 // NoCountries is why a filter or a field that asks for countries can't be used without a country database.
@@ -335,14 +444,18 @@ func statusTest(value string) (rule, error) {
 			return rule{}, errorf("status: %q is not a status, a class such as 4xx or a range such as 400-403", part)
 		}
 	}
-	return rule{request: func(r *logs.Request) bool {
+	in := func(status uint16) bool {
 		for _, s := range spans {
-			if s.low <= r.Status && r.Status <= s.high {
+			if s.low <= status && status <= s.high {
 				return true
 			}
 		}
 		return false
-	}}, nil
+	}
+	return rule{
+		request: func(r *logs.Request) bool { return in(r.Status) },
+		line:    func(l *logs.Line) bool { return in(l.Status()) },
+	}, nil
 }
 
 // Wildcard turns a pattern with *, ? and [...] (as in a shell) into a regular expression for the whole value.
@@ -553,7 +666,7 @@ func test(key, value string, home []netip.Prefix) (rule, error) {
 		return wildcardTest(fields[key], value, false)
 	case "route":
 		if strings.EqualFold(value, "none") {
-			return rule{request: (*logs.Request).NoRoute}, nil
+			return rule{request: (*logs.Request).NoRoute, line: (*logs.Line).NoRoute}, nil
 		}
 		return wildcardTest(fields[key], value, true)
 	case "client":
@@ -567,7 +680,10 @@ func test(key, value string, home []netip.Prefix) (rule, error) {
 		if err != nil {
 			return rule{}, err
 		}
-		return rule{request: func(r *logs.Request) bool { return r.Duration >= threshold }}, nil
+		return rule{
+			request: func(r *logs.Request) bool { return r.Duration() >= threshold },
+			line:    func(l *logs.Line) bool { return l.Duration() >= threshold },
+		}, nil
 	}
 }
 

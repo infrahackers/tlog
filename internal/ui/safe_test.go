@@ -105,7 +105,7 @@ func TestSummaryAfterFollowing(t *testing.T) {
 	t.Parallel()
 	m, dir := browser(t, "")
 	press(m, "F")
-	later := time.Unix(0, m.log.At(m.log.Len()-1).Time).Add(time.Second)
+	later := time.Unix(0, m.log.At(m.log.Len()-1).Time()).Add(time.Second)
 	f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
 	for range 400 {
 		f.WriteString(sample.Line(later, "192.0.2.99", "new.example.org", "new-1", "GET", "/", 200, "x", "", nil) + "\n")

@@ -181,10 +181,10 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 			rd.network = n
 			networks[n-1].addresses++
 		}
-		rd.add(r.Time)
+		rd.add(r.Time())
 		network := &networks[rd.network-1]
-		network.add(r.Time)
-		if m := r.Time / minute; rd.seenAt != m || rd.requests == 1 {
+		network.add(r.Time())
+		if m := r.Time() / minute; rd.seenAt != m || rd.requests == 1 {
 			rd.seenAt = m
 			network.fromNow++
 		}
@@ -194,18 +194,18 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 		switch {
 		case path&pathAsset != 0:
 			rd.assets++
-		case path&(pathData|pathAttack|pathProbe) == 0 && methods[r.Method] == 1 && r.Status >= 200 && r.Status < 400:
+		case path&(pathData|pathAttack|pathProbe) == 0 && methods[log.Method(r)] == 1 && r.Status >= 200 && r.Status < 400:
 			rd.pages++
 			if r.Referrer != 0 {
 				rd.referred++
 			}
-			if gap := r.Time - rd.lastPage; rd.pages > 1 && gap >= 0 && gap <= int64(ScrapePause) {
+			if gap := r.Time() - rd.lastPage; rd.pages > 1 && gap >= 0 && gap <= int64(ScrapePause) {
 				seconds := float64(gap) / float64(time.Second)
 				rd.gaps++
 				rd.gapSum += seconds
 				rd.gapSq += seconds * seconds
 			}
-			rd.lastPage = r.Time
+			rd.lastPage = r.Time()
 		}
 
 		// The host's hour. Names without a route aren't hosts that are served here.
@@ -214,12 +214,12 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 		}
 		hi := hostIndex[r.Host]
 		if hi == 0 {
-			hosts = append(hosts, hours{id: r.Host, first: r.Time / hour})
+			hosts = append(hosts, hours{id: r.Host, first: r.Time() / hour})
 			hi = uint32(len(hosts))
 			hostIndex[r.Host] = hi
 		}
 		h := &hosts[hi-1]
-		nth := r.Time/hour - h.first
+		nth := r.Time()/hour - h.first
 		if nth < 0 || nth >= MaxHours {
 			continue // a time before the one before it, or far off: not what a log has
 		}
@@ -232,7 +232,7 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 		if r.Status >= 500 && r.Status < 600 {
 			in.failed++
 		}
-		if r.Duration >= SlowAnswer {
+		if r.Duration() >= SlowAnswer {
 			in.slow++
 		}
 	}
@@ -246,7 +246,7 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 	var found []Finding
 	found = append(found, scrapers(log, view, index, clients, readers, paths, methods, networkOf, country, p)...)
 	found = append(found, bursts(table, clients, readers, networks, networkOf, country)...)
-	first, last := log.At(int(view[0])).Time, log.At(int(view[len(view)-1])).Time
+	first, last := log.At(int(view[0])).Time(), log.At(int(view[len(view)-1])).Time()
 	for i := range hosts {
 		found = append(found, hostFindings(table, &hosts[i], first, last)...)
 	}
@@ -303,7 +303,7 @@ func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, re
 		r := log.At(int(at))
 		ci := index[r.Client] - 1
 		if a := readers[ci].actor; a != 0 && paths[r.Path]&(pathAsset|pathData|pathAttack|pathProbe) == 0 &&
-			methods[r.Method] == 1 && r.Status >= 200 && r.Status < 400 {
+			methods[log.Method(r)] == 1 && r.Status >= 200 && r.Status < 400 {
 			pairs = append(pairs, uint64(a)<<32|uint64(r.Path))
 		}
 	}

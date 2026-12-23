@@ -286,16 +286,25 @@ few of its values in the requests that are shown now. You can type the words, pi
 A word that can't be used turns red while you type, with the reason on the line under the filter: before Enter, so
 you don't have to try it first.
 
-### `since:` decides what is read
+### The filter decides what is read
 
-Only the requests from `since:` on are read and kept.
+Only the requests that the filter asks for are read and kept: the others take no memory. That goes for every word
+about the requests, turned around or not, and for `since:`. Not for `kind:`, which is about the findings.
 
 - With `since:24h`, files that were last written more than a day ago aren't opened, and older lines in the others
   are passed over. That is what makes a look at the last hours of a large log quick and small.
-- `list`, `summary`, `top` and `patterns` also pass over what is after `until:`.
-- In the browser, when you take `since:` away or move it back, the log is read again from there. The top bar says
-  from when the requests were read (`read from 12-22 14:00`).
-- In the browser, standard input is always read whole.
+- With `status:5xx` or `-client:home`, every line is still looked at, but only the requests that match are kept. A
+  log that doesn't fit in memory whole can so be looked at a part at a time.
+- `list`, `summary`, `top` and `patterns` print what they printed before: they only keep less to do it. They also
+  pass over what is after `until:`.
+- **In the browser**, the log is read with the filter that is there at that moment: the one tlog was started with
+  (`-f`), or the one of a later reading. The top bar says so, and counts what was read:
+  `1,204 requests in today and 6 days, read with status:5xx` (and `read from 12-22 14:00` for `since:`).
+  - A filter that only adds words is answered from what was read.
+  - A filter that takes one of those words away or changes it (`x` to clear it, too) reads the log again, with the
+    filter as it is then; tlog says `reading again`. The same when `since:` is taken away or moved back.
+  - Started without a filter, everything is read, and no filter reads again.
+- In the browser, standard input is always read whole: it can't be read again.
 
 ## Patterns
 
@@ -467,9 +476,11 @@ These are rules of thumb on what is in the log, and they can be wrong both ways:
   sends a referrer. A person who pages steadily through a site whose assets are on another server can look like one.
 - **A burst** can be a page with many assets, a download manager or a monitoring check. **An overload** can be a
   newsletter. They say that it was busy, not that it was meant badly.
-- **What is usual comes from what is loaded and in the filter.** A week that was all busy has no overload in it, and
-  a host that is new has nothing to compare with. A host that is quiet up to the end of the log is only seen while
-  other hosts still get requests.
+- **What is usual comes from what is in the filter**, which is also all that is read (see
+  [The filter decides what is read](#the-filter-decides-what-is-read)): with `host:shop.example.org` the other
+  hosts aren't compared with, and with `status:5xx` an hour's usual is its usual number of 5xx answers. A week
+  that was all busy has no overload in it, and a host that is new has nothing to compare with. A host that is quiet
+  up to the end of the log is only seen while other hosts still get requests.
 
 The lists are in `internal/patterns`: `agents.go` for the agents and `paths.go` for the paths, a line each. The
 thresholds are constants in `patterns.go` and `rates.go`.
@@ -627,7 +638,7 @@ Good to know for scripts:
 ## Memory
 
 tlog keeps the requests in memory, and a log server often has little to spare. So there is a limit, and tlog asks
-before it goes past it.
+before it goes past it. What it does to need little is in [How tlog keeps memory low](#how-tlog-keeps-memory-low).
 
 **The limit** is half of the memory that is available when tlog starts, and 512 MB at most. It is about all the
 memory that the tlog process takes, not only the requests it keeps.
@@ -641,9 +652,11 @@ memory that the tlog process takes, not only the requests it keeps.
 
 **Before reading**, tlog estimates the most that the process will take from the sizes of the files: of a gzipped
 file what it unpacks to, and not the files that `since:` leaves out. It counts how long the lines are in the start
-of the newest file, and takes about 110 bytes of memory for each request, plus 16 MB. That is an estimate: in the
-logs it was measured on, what the process really took was between a fifth less and a third more. When it is more
-than the limit:
+of the newest file, and takes about 100 bytes of memory for each request, plus 16 MB. That is an estimate: in the
+logs it was measured on, what the process really took was between a fifth less and a third more. It is the most
+for a filter with other words than `since:`: how many requests those leave out isn't known before reading, so tlog
+may ask about a log that then takes far less. While reading it goes by what is really in use. When the estimate is
+more than the limit:
 
 - **The browser** asks first:
 
@@ -683,6 +696,87 @@ Good to know:
   makes reading slower, up to twice as slow in the measurements.
 - What comes after reading (the summary, the groups, the patterns) is not asked about.
 - The remedies: read less (`-f since:24h`, or `2` in the browser), or raise the limit (`--max-memory 2G`, or `0`).
+
+### How tlog keeps memory low
+
+For who wants to know what the memory goes to. The code is in `internal/logs` (`table.go`, `request.go`, `read.go`)
+and `internal/memory`.
+
+**Each different text is kept once.** A client, host, path, agent or referrer is in a table of strings, and a
+request holds its number there (32 bits).
+
+- A text is whole or not there: `/product/7` and `/product/8` are two texts, their common start isn't shared.
+- The table is filled by all readers at once, in 128 parts with a lock each. Every reader also remembers the 4,096
+  texts it saw last, and finds those without a lock.
+- A path, agent or referrer is cut at 2 KiB before it goes in.
+- The filter, the summary and the groups keep their answers by those numbers: a bit or a counter for each
+  different text, not for each request.
+
+**A request is 44 bytes, without pointers.** So a list of them is nothing that Go's garbage collector has to look
+through. The requests are in batches of 16,384, so the list grows without being copied.
+
+| Field | Bytes | Holds | Limit |
+| --- | --- | --- | --- |
+| time | 8 | when it started, in nanoseconds | |
+| duration | 4 | microseconds; above 18 minutes milliseconds | 12 days; more counts as that |
+| client, host, path, agent, referrer | 5 × 4 | the text's number in the table | 4 billion different texts |
+| place | 4 + 2, and 6 bits | its file (16 bits) and where its line starts (38 bits) | 65,536 files of 256 GB |
+| status | 2 | as sent | 65,535 |
+| router | 2 | a short number: a log has few | 65,534 routers |
+| method | 1 | a short number | 254 methods |
+| kind | 2 bits | Traefik or nginx | |
+
+A log with more methods or routers than that still has them all: those requests have theirs in a list beside it.
+
+**What isn't kept.**
+
+- The line itself, and its other fields. The details of a request read its line again, from its place in the file.
+- Lines that aren't a JSON request: they're counted.
+- What the filter leaves out, while reading, see
+  [The filter decides what is read](#the-filter-decides-what-is-read):
+  - a file that was last written before `since:` (a minute's margin) isn't opened;
+  - a request outside `since:` and `until:`, or that another word of the filter doesn't match, is dropped before
+    its texts get a number, so those take nothing either;
+  - the browser reads again when a later filter asks for more than that.
+
+**Files are read as a stream**, in blocks of 256 KiB of whole lines that as many readers as there are processors
+turn into requests. A gzipped file is unpacked while it's read: never to disk, and never whole in memory.
+**Standard input is the exception**: it can't be read again for the details, so all of it stays in memory, byte
+for byte, on top of the requests. A file is cheaper than a pipe.
+
+**The limit** (see above) is about the whole process.
+
+- Before reading: 16 MB and 100 bytes for each request, with the number of requests taken from the sizes of the
+  files and the length of the lines at the start of the newest.
+- While reading: what Go's runtime has of the system (`runtime/metrics`: the total, less what it gave back),
+  looked at every 100 ms and after every 4 MB of lines.
+- The runtime is told as well (`debug.SetMemoryLimit`), and collects harder near it.
+- The default is the lower of 512 MB and half of what is available: on Linux `MemAvailable`, or what a control
+  group (version 2) leaves when that is less; on macOS half of all the memory.
+
+**What it comes to.** Measured on made-up logs, on a laptop with 18 cores; it differs with the log, mostly by how
+many different paths and agents it has.
+
+| | 3 million requests, 115 different texts | 1 million requests, 362,721 different texts |
+| --- | --- | --- |
+| The requests | 126 MB | 42 MB |
+| The texts | under 1 MB | 12 MB |
+| The table around them (the strings' headers, the index) | under 1 MB | 22 MB |
+| Kept after reading | 127 MB | 76 MB |
+| The most the process took for `tlog summary` | 215 to 230 MB | 138 to 148 MB |
+
+The difference between the last two is passing: the blocks that are being read, the list of what is in the filter
+(4 bytes for each request), the summary, and what the garbage collector hasn't cleaned up yet. With a filter less
+is kept: `tlog summary -f status:4xx` on the first log (458,499 of its requests) took 68 to 72 MB at most.
+
+**What tlog doesn't do.**
+
+- **No table of combinations.** A client with its agent and referrer could be one number instead of three. In a
+  real log of 2.8 million requests there were 0.7 million different pairs of client and agent (26 % of the
+  requests), and 1.2 million with the referrer (43 %): too many for a table of them to pay off.
+- **No counting without keeping.** `summary` and `top` could count while reading and keep no requests at all. They
+  don't yet.
+- **No cutting off of query strings.** It would save the most in a log full of them, and hide what a scanner sends.
 
 ## Log formats
 
@@ -726,14 +820,17 @@ cores:
 
 | Requests | Time | Most memory in use |
 | --- | --- | --- |
-| 1 million | 0.1 to 0.3 s (0.8 s on one core) | 110 to 160 MB |
-| 3 million | 0.3 s | 260 MB |
+| 1 million | 0.1 to 0.3 s (0.8 s on one core) | 100 to 150 MB |
+| 3 million | 0.3 s | 225 MB |
 
 How much depends on how many different paths and agents the log has. tlog asks before it takes more than a
-limit: see [Memory](#memory).
+limit: see [Memory](#memory), and [How tlog keeps memory low](#how-tlog-keeps-memory-low) for where it goes.
 
-- A request is kept as 56 bytes: its time, its duration, its status, and a number for each of its texts (the client,
+- A request is kept as 44 bytes: its time, its duration, its status, and a number for each of its texts (the client,
   the host, the path and so on). Each different text is kept once.
+- How long a request took is kept in whole microseconds, and above 18 minutes in whole milliseconds; what took longer
+  than 12 days counts as 12 days. The raw JSON in the details of a request has what the log says.
+- One file can be up to 256 GB (a gzipped one: unpacked), and 65,536 files can be read at once.
 - A path, agent or referrer is cut at 2 KiB, shown with `…`. The details of a request have them in full: they are
   read from the request's line in the file when you open it.
 - Standard input is kept in memory as well, for those details.

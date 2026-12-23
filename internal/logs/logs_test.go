@@ -24,7 +24,7 @@ func TestParse(t *testing.T) {
 	}
 	want := time.Date(2026, 12, 23, 11, 23, 35, 123456789, time.UTC).UnixNano()
 	if r.Time != want || r.Client != "203.0.113.7" || r.Status != 404 || r.Router != "site-1" ||
-		r.Duration != 1203456 || r.Agent != "curl/8.0" {
+		r.Duration != 1203001 || r.Duration.Microseconds() != 1203 || r.Agent != "curl/8.0" { // 1203456 ns: see Took
 		t.Errorf("got %+v", r)
 	}
 	noRoute := parse(strings.Replace(line, `"RouterName":"site-1@file",`, "", 1))

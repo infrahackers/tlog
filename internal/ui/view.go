@@ -180,7 +180,7 @@ type Fits struct{ Client, Method int }
 
 func (f *Fits) add(log *logs.Log, r *logs.Request) {
 	f.Client = max(f.Client, len(log.Text(r.Client)))
-	f.Method = max(f.Method, len(log.Text(r.Method)))
+	f.Method = max(f.Method, len(log.Text(log.Method(r))))
 }
 
 // fitter finds the Fits of many requests: it looks at each different client and method once.
@@ -191,7 +191,7 @@ type fitter struct {
 }
 
 func (f *fitter) add(r *logs.Request) {
-	for i, id := range [2]uint32{r.Client, r.Method} {
+	for i, id := range [2]uint32{r.Client, f.log.Method(r)} {
 		if f.seen[i] == nil {
 			f.seen[i] = make([]uint64, f.log.Strings.Len()/64+1)
 		}
@@ -329,6 +329,7 @@ func (m *Model) View() tea.View {
 
 func (m *Model) barView() string {
 	parts := []string{"tlog — " + m.cfg.Name}
+	with := "" // the words the log was read with: the first thing to go after the memory
 	if m.log != nil {
 		n := comma(m.log.Len()) + " requests"
 		inputs := len(m.log.Inputs)
@@ -351,6 +352,14 @@ func (m *Model) barView() string {
 			// Only these were read; a filter or a time range that starts before it reads the log again.
 			n += ", read from " + time.Unix(0, m.log.Since).Format("01-02 15:04")
 		}
+		if m.log.Kept != "" {
+			// Only what matched these words was read, and is counted; a filter without one of them reads again.
+			with = ", read with " + Clean(m.log.Kept)
+			if m.log.Since != 0 {
+				with = " with " + Clean(m.log.Kept)
+			}
+			n += with
+		}
 		parts = append(parts, n)
 	}
 	parts = append(parts, Ranges[m.rangeIndex].Name)
@@ -371,12 +380,12 @@ func (m *Model) barView() string {
 	}
 	line := " " + strings.Join(parts, " · ")
 	if memory == "" {
-		return barLine.Render(fit(line, m.width, false))
+		return m.narrowBar(parts, with)
 	}
 	if ansi.StringWidth(line) > m.width {
-		// Too much for the window: the memory is the first to go.
+		// Too much for the window: the memory is the first to go, then what the log was read with.
 		parts = slices.DeleteFunc(parts, func(part string) bool { return part == memory })
-		return barLine.Render(fit(" "+strings.Join(parts, " · "), m.width, false))
+		return m.narrowBar(parts, with)
 	}
 	// Near the limit it's yellow, as a warning before tlog asks.
 	before, after, _ := strings.Cut(fit(line, m.width, false), memory)
@@ -385,6 +394,15 @@ func (m *Model) barView() string {
 		style = barLine.Foreground(yellow.GetForeground())
 	}
 	return barLine.Render(before) + style.Render(memory) + barLine.Render(after)
+}
+
+// narrowBar is the top bar without the memory: when it doesn't fit, also without what the log was read with.
+func (m *Model) narrowBar(parts []string, with string) string {
+	line := " " + strings.Join(parts, " · ")
+	if with != "" && ansi.StringWidth(line) > m.width {
+		line = strings.Replace(line, with, "", 1)
+	}
+	return barLine.Render(fit(line, m.width, false))
 }
 
 func (m *Model) tabsView() string {

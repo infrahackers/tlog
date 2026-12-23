@@ -19,7 +19,7 @@ func Parse(line []byte) (Record, bool) {
 	return Record{
 		Time: f.time, Client: string(f.texts[Client]), Method: string(f.texts[Method]), Host: string(f.texts[Host]),
 		Path: string(f.texts[Path]), Router: string(f.texts[Router]), Agent: string(f.texts[Agent]),
-		Referrer: string(f.texts[Referrer]), Status: int(f.status), Duration: f.duration, Kind: f.kind,
+		Referrer: string(f.texts[Referrer]), Status: int(f.status), Duration: Took(f.duration), Kind: f.kind,
 	}, true
 }
 
@@ -59,7 +59,7 @@ func (l *Log) Raw(r *Request) map[string]any {
 	}
 	// The file may be another one by now (rotated): the line there has to be this request's.
 	var again found
-	if !new(parser).read(line, &again) || again.time != r.Time || string(again.texts[Client]) != l.Text(r.Client) {
+	if !new(parser).read(line, &again) || again.time != r.Time() || string(again.texts[Client]) != l.Text(r.Client) {
 		return nil
 	}
 	var data map[string]any
@@ -86,7 +86,10 @@ func (l *Log) Follow(changed func(from, before int)) error {
 	}
 	defer l.mu.Unlock()
 	if l.follower == nil {
-		l.follower = &parser{cache: &cache{table: l.Strings}, since: l.Since, until: l.Until}
+		l.follower = &parser{cache: &cache{table: l.Strings}, short: newShortCache(l.short), since: l.Since, until: l.Until}
+		if l.keep != nil {
+			l.follower.keep = l.keep()
+		}
 	}
 	before := l.n
 	l.fresh = l.fresh[:0]
@@ -114,6 +117,9 @@ func (l *Log) Follow(changed func(from, before int)) error {
 			var past int64
 			var skipped int
 			past, skipped, err = cut(io.LimitReader(f, info.Size()-t.offset), t.offset, func(base int64, data []byte) error {
+				if base+int64(len(data)) > maxSize {
+					return errTooLarge
+				}
 				result := l.follower.lines(data, t.source, base, true, nil)
 				recycle(data)
 				l.add(result.requests...)
@@ -142,7 +148,7 @@ func (l *Log) Follow(changed func(from, before int)) error {
 // Added reports whether a request was added by the last Follow.
 func (l *Log) Added(r *Request) bool {
 	for _, from := range l.fresh {
-		if r.place >= from && r.place>>offsetBits == from>>offsetBits {
+		if place := r.place(); place >= from && place>>offsetBits == from>>offsetBits {
 			return true
 		}
 	}

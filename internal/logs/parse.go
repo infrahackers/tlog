@@ -49,6 +49,25 @@ func (l *loose) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// Line is what a line says about its request, with the texts as they are in the line: what can be asked about a
+// request before it's kept, and its texts have a number. It's only good while it's asked about.
+type Line = found
+
+// Time is when the request started, in Unix nanoseconds.
+func (f *found) Time() int64 { return f.time }
+
+// Duration is how long the request took, as a request keeps it: see Took.
+func (f *found) Duration() time.Duration { return Took(f.duration) }
+
+// Status is the status that was sent.
+func (f *found) Status() uint16 { return f.status }
+
+// NoRoute reports whether Traefik found no route for the request; nginx has no routes.
+func (f *found) NoRoute() bool { return f.kind == Traefik && len(f.texts[Router]) == 0 }
+
+// Text is one of the request's texts, as a request keeps it; not to be changed or held on to.
+func (f *found) Text(field Field) []byte { return f.texts[field] }
+
 // found is what a line says about its request, with the texts as they are in the line.
 type found struct {
 	time     int64
@@ -61,11 +80,17 @@ type found struct {
 // parser turns lines into requests; each reader has its own.
 type parser struct {
 	cache  *cache // nil to read a line without keeping its texts
+	short  *shortCache
 	values [slots]value
 	buf    []byte
 	path   []byte
 	// Requests that started before since, or at or after until, aren't kept; 0 for no limit.
 	since, until int64
+	// keep, when not nil, says of a request in those times whether it's kept.
+	keep func(*Line) bool
+	// traefik is set when a line in those times is Traefik's, kept or not.
+	traefik bool
+	found   found
 }
 
 // read finds the request in a line; false when it isn't a JSON request of Traefik or nginx.
@@ -97,19 +122,22 @@ func (p *parser) read(line []byte, f *found) bool {
 // parse reads a line into a request. ok is false when the line isn't a request, kept when it is one but outside
 // the times that are read: its texts don't get a number then.
 func (p *parser) parse(line []byte, where uint64, r *Request) (ok, kept bool) {
-	var f found
-	if !p.read(line, &f) {
+	f := &p.found // not one for each line: keep is asked about it, so it would be made anew each time
+	if !p.read(line, f) {
 		return false, false
 	}
 	if p.since != 0 && f.time < p.since || p.until != 0 && f.time >= p.until {
 		return true, false
 	}
-	*r = Request{
-		Time: f.time, place: where, Duration: f.duration, Status: f.status, Kind: f.kind,
-		Client: p.cache.id(f.texts[Client]), Method: p.cache.id(f.texts[Method]), Host: p.cache.id(f.texts[Host]),
-		Path: p.cache.id(f.texts[Path]), Router: p.cache.id(f.texts[Router]), Agent: p.cache.id(f.texts[Agent]),
-		Referrer: p.cache.id(f.texts[Referrer]),
+	p.traefik = p.traefik || f.kind == Traefik
+	if p.keep != nil && !p.keep(f) {
+		return true, false
 	}
+	*r = request(f.time, where, f.kind)
+	r.took, r.Status = pack(f.duration), f.status
+	r.Client, r.Host, r.Path = p.cache.id(f.texts[Client]), p.cache.id(f.texts[Host]), p.cache.id(f.texts[Path])
+	r.Agent, r.Referrer = p.cache.id(f.texts[Agent]), p.cache.id(f.texts[Referrer])
+	p.short.set(r, p.cache.id(f.texts[Method]), p.cache.id(f.texts[Router]))
 	return true, true
 }
 

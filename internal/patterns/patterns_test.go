@@ -299,7 +299,7 @@ func TestDemo(t *testing.T) {
 	// A part of the log gives the findings of that part, and no requests none.
 	part := all(log)[:3000]
 	for _, f := range Find(log, part, nobody) {
-		if f.Requests > 3000 || f.Last > log.At(2999).Time {
+		if f.Requests > 3000 || f.Last > log.At(2999).Time() {
 			t.Errorf("%s %s has %d requests in a part of 300", f.Kind, f.Who, f.Requests)
 		}
 	}
