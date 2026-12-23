@@ -157,14 +157,15 @@ what's usual for a host.
 The filter word `kind:` chooses kinds of findings, in the tab and in `tlog patterns`. The name is the one in the Kind
 column, ignoring case; a name with a space goes in quotes or gets a `-` for the space (`kind:"login attempts"`,
 `kind:login-attempts`, `kind:ai-crawler`), and wildcards work (`kind:*crawler` for the three kinds of crawler).
-Several `kind:` words, or kinds with commas between them (`kind:scanner,scraper`), show the findings of any of them;
+Kinds with commas between them (`kind:scanner,scraper`) show the findings of any of them; several `kind:` words all
+have to match, as other words do, and since a finding has one kind, `kind:scanner kind:scraper` shows nothing;
 `-kind:script` leaves a kind out. A kind that there isn't is an error that lists the kinds. The tab then says how
 many it shows of how many ("5 of 23 findings, kind:scanner"). `kind:` doesn't choose requests: the findings are
 still looked for in all the requests of the rest of the filter, and Enter on a finding keeps the word, so `p` comes
 back to the same kinds.
 
 ```sh
-tlog patterns -f 'since:3d kind:scanner kind:login-attempts' --min-score 20
+tlog patterns -f 'since:3d kind:scanner,login-attempts' --min-score 20
 tlog patterns -f 'since:3d -kind:*crawler -kind:script'
 ```
 

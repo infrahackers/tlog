@@ -297,29 +297,30 @@ func TestKinds(t *testing.T) {
 	defer func(before []string) { Kinds = before }(Kinds)
 	Kinds = []string{"scanner", "login attempts", "AI crawler", "SEO crawler", "search crawler", "script", "long URLs"}
 	for text, want := range map[string][]string{
-		"":                                    Kinds,
-		"status:4xx host:shop.*":              Kinds,
-		"kind:scanner":                        {"scanner"},
-		"KIND:Scanner":                        {"scanner"},
-		`kind:"login attempts"`:               {"login attempts"},
-		"kind:'Login Attempts'":               {"login attempts"},
-		"kind:login-attempts":                 {"login attempts"},
-		"kind:ai-crawler":                     {"AI crawler"},
-		"kind:long-urls":                      {"long URLs"},
-		"kind:*crawler":                       {"AI crawler", "SEO crawler", "search crawler"},
-		"kind:s*":                             {"scanner", "SEO crawler", "search crawler", "script"},
-		"kind:s?anner":                        {"scanner"},
-		"kind:*-crawler -kind:seo-crawler":    {"AI crawler", "search crawler"},
-		"kind:scanner kind:login-attempts":    {"scanner", "login attempts"},
-		"kind:scanner,login-attempts":         {"scanner", "login attempts"},
-		`kind:script,"long urls" status:4xx`:  {"script", "long URLs"},
-		"-kind:script":                        {"scanner", "login attempts", "AI crawler", "SEO crawler", "search crawler", "long URLs"},
-		"-kind:script -kind:*crawler":         {"scanner", "login attempts", "long URLs"},
-		"-kind:script,*crawler,long-urls":     {"scanner", "login attempts"},
-		"kind:scanner -kind:scanner":          nil,
-		"kind:x*":                             nil,
-		"kind:scanner since:2h -client:home":  {"scanner"},
-		"kind:scanner kind:script -kind:s*pt": {"scanner"},
+		"":                                   Kinds,
+		"status:4xx host:shop.*":             Kinds,
+		"kind:scanner":                       {"scanner"},
+		"KIND:Scanner":                       {"scanner"},
+		`kind:"login attempts"`:              {"login attempts"},
+		"kind:'Login Attempts'":              {"login attempts"},
+		"kind:login-attempts":                {"login attempts"},
+		"kind:ai-crawler":                    {"AI crawler"},
+		"kind:long-urls":                     {"long URLs"},
+		"kind:*crawler":                      {"AI crawler", "SEO crawler", "search crawler"},
+		"kind:s*":                            {"scanner", "SEO crawler", "search crawler", "script"},
+		"kind:s?anner":                       {"scanner"},
+		"kind:*-crawler -kind:seo-crawler":   {"AI crawler", "search crawler"},
+		"kind:scanner kind:login-attempts":   nil, // both: a finding has one kind
+		"kind:*crawler kind:ai*":             {"AI crawler"},
+		"kind:scanner,login-attempts":        {"scanner", "login attempts"},
+		`kind:script,"long urls" status:4xx`: {"script", "long URLs"},
+		"-kind:script":                       {"scanner", "login attempts", "AI crawler", "SEO crawler", "search crawler", "long URLs"},
+		"-kind:script -kind:*crawler":        {"scanner", "login attempts", "long URLs"},
+		"-kind:script,*crawler,long-urls":    {"scanner", "login attempts"},
+		"kind:scanner -kind:scanner":         nil,
+		"kind:x*":                            nil,
+		"kind:scanner since:2h -client:home": {"scanner"},
+		"kind:scanner,script -kind:s*pt":     {"scanner"},
 	} {
 		f, err := Parse(text, now, home)
 		if err != nil {
@@ -361,5 +362,23 @@ func TestKinds(t *testing.T) {
 	Kinds = nil
 	if f, err := Parse("kind:anything", now, home); err != nil || !f.Kind("anything") || f.Kind("scanner") {
 		t.Errorf("%v", err)
+	}
+}
+
+func TestKindsTogether(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	for text, want := range map[string]bool{
+		"kind:scanner":                      false,
+		"kind:scanner,scraper":              false,
+		"kind:scanner -kind:scraper":        false,
+		"-kind:script -kind:*crawler":       false,
+		"kind:scanner kind:scraper":         true,
+		"kind:*crawler kind:ai* status:4xx": true,
+		"status:4xx":                        false,
+	} {
+		f, err := Parse(text, now, nil)
+		if err != nil || f.KindsTogether() != want {
+			t.Errorf("%q: %v %v", text, f.KindsTogether(), err)
+		}
 	}
 }

@@ -487,12 +487,12 @@ func TestPatternsOfAKind(t *testing.T) {
 		return kinds
 	}
 	for filter, want := range map[string]string{
-		"since:3d kind:scanner kind:login-attempts": "scanner,login attempts,scanner,login attempts",
-		`kind:"Login Attempts"`:                     "login attempts,login attempts",
-		"kind:*crawler":                             "AI crawler,AI crawler,SEO crawler,search crawler",
-		"kind:*crawler -kind:ai-crawler":            "SEO crawler,search crawler",
-		"kind:scraper,quiet":                        "scraper,quiet",
-		"kind:x*":                                   "",
+		"since:3d kind:scanner,login-attempts": "scanner,login attempts,scanner,login attempts",
+		`kind:"Login Attempts"`:                "login attempts,login attempts",
+		"kind:*crawler":                        "AI crawler,AI crawler,SEO crawler,search crawler",
+		"kind:*crawler -kind:ai-crawler":       "SEO crawler,search crawler",
+		"kind:scraper,quiet":                   "scraper,quiet",
+		"kind:x*":                              "",
 	} {
 		code, out, errOut := runMain("", "patterns", "-f", filter, dir)
 		if got := strings.Join(kindsOf(out), ","); code != 0 || got != want || errOut != "" {
@@ -500,12 +500,17 @@ func TestPatternsOfAKind(t *testing.T) {
 		}
 	}
 	// With --min-score.
-	code, out, _ := runMain("", "patterns", "-f", "since:3d kind:scanner kind:login-attempts", "--min-score", "28", dir)
+	code, out, _ := runMain("", "patterns", "-f", "since:3d kind:scanner,login-attempts", "--min-score", "28", dir)
 	if got := strings.Join(kindsOf(out), ","); code != 0 || got != "scanner,login attempts" {
 		t.Errorf("from 28: %d %q", code, got)
 	}
+	// Two kind: words both have to match, as other words do: nothing, and why.
+	code, out, errOut := runMain("", "patterns", "-f", "kind:scanner kind:login-attempts", dir)
+	if code != 0 || out != "" || !strings.Contains(errOut, "kind:a,b shows those of either") {
+		t.Errorf("two kinds: %d %q %q", code, out, errOut)
+	}
 	// A kind that there isn't.
-	code, _, errOut := runMain("", "patterns", "-f", "kind:scaner", dir)
+	code, _, errOut = runMain("", "patterns", "-f", "kind:scaner", dir)
 	if code != 2 || !strings.Contains(errOut, `no kind "scaner"; the kinds are scanner, login attempts, `) {
 		t.Errorf("%d %q", code, errOut)
 	}
@@ -520,7 +525,7 @@ func TestPatternsOfAKind(t *testing.T) {
 	if _, out, _ := runMain("", "help", "filter"); !strings.Contains(out, "kind:login-attempts") {
 		t.Error(out)
 	}
-	if _, out, _ := runMain("", "help"); !strings.Contains(out, "kind:scanner kind:login-attempts") {
+	if _, out, _ := runMain("", "help"); !strings.Contains(out, "kind:scanner,login-attempts") {
 		t.Error(out)
 	}
 }

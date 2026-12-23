@@ -504,7 +504,7 @@ func TestFindKinds(t *testing.T) {
 	log := logOf(t, Demo(noon, 1))
 	everything := Find(log, all(log), nobody)
 	for text, want := range map[string]int{
-		"": 23, "kind:scanner": 2, "kind:Login-Attempts": 2, `kind:"login attempts" kind:scanner`: 4, "kind:*crawler": 4,
+		"": 23, "kind:scanner": 2, "kind:Login-Attempts": 2, `kind:"login attempts",scanner`: 4, "kind:login-attempts kind:scanner": 0, "kind:*crawler": 4,
 		"-kind:*crawler -kind:script": 17, "kind:burst,quiet,overload": 4, "kind:scan*": 3, "kind:x*": 0,
 		"kind:scanner status:599": 2, // requests aren't chosen here: the view is
 	} {

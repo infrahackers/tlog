@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +35,8 @@ One word isn't about the requests but about the findings of Patterns (the tab, a
 
     kind:scanner  kind:login-attempts  kind:"AI crawler"     the kind of a finding, as its Kind column has it,
     kind:*crawler  kind:scanner,scraper  -kind:script        ignoring case, with - for a space if you like;
-                                                             wildcards; several (or commas): any of them
+                                                             wildcards; commas: any of them; several words:
+                                                             all of them, as for the other words
 
 It leaves the requests as they are: the list, the summary and the groups don't change with it.
 
@@ -73,58 +75,67 @@ type Filter struct {
 // has the kinds, sets them; while there are none, any name is taken.
 var Kinds []string
 
-// kindWord is one value of a kind: word. Such words don't look at requests: they choose among the findings.
+// kindWord is one kind: word, with the kinds of its value. Such words don't look at requests: they choose among
+// the findings.
 type kindWord struct {
 	negate bool
-	match  *regexp.Regexp
+	match  []*regexp.Regexp // any of them
 }
 
 // kindName writes the name of a kind as it's compared: with a - for each space.
 func kindName(name string) string { return strings.ReplaceAll(strings.TrimSpace(name), " ", "-") }
 
 // kindWords reads the value of a kind: word: one or more kinds with commas between them.
-func kindWords(value string, negate bool) ([]kindWord, error) {
-	var words []kindWord
+func kindWords(value string, negate bool) (kindWord, error) {
+	word := kindWord{negate: negate}
 	for _, part := range strings.Split(value, ",") {
 		pattern := kindName(part)
 		if pattern == "" {
-			return nil, errorf("kind: needs a value")
+			return word, errorf("kind: needs a value")
 		}
 		re, err := Wildcard(pattern, true)
 		if err != nil {
-			return nil, errorf("not a pattern: %q", part)
+			return word, errorf("not a pattern: %q", part)
 		}
 		known := len(Kinds) == 0 || strings.ContainsAny(pattern, "*?[")
 		for _, name := range Kinds {
 			known = known || re.MatchString(kindName(name))
 		}
 		if !known {
-			return nil, errorf("kind: no kind %q; the kinds are %s (a - may stand for a space)", strings.TrimSpace(part),
+			return word, errorf("kind: no kind %q; the kinds are %s (a - may stand for a space)", strings.TrimSpace(part),
 				strings.Join(Kinds, ", "))
 		}
-		words = append(words, kindWord{negate, re})
+		word.match = append(word.match, re)
 	}
-	return words, nil
+	return word, nil
 }
 
 // HasKinds reports whether the filter has kind: words, and so shows only some of the findings.
 func (f *Filter) HasKinds() bool { return len(f.kinds) > 0 }
 
-// Kind reports whether the filter's kind: words leave findings of this kind in: it has to be one of the kinds
-// asked for, when there are any, and none of those turned around with a -.
+// Kind reports whether the filter's kind: words leave findings of this kind in. As with the other words, each
+// has to match: one of the kinds of a word (with commas: any of them), and none of a word turned around with a -.
 func (f *Filter) Kind(name string) bool {
 	name = kindName(name)
-	asked, one := false, false
 	for _, w := range f.kinds {
-		is := w.match.MatchString(name)
-		switch {
-		case w.negate && is:
+		is := slices.ContainsFunc(w.match, func(re *regexp.Regexp) bool { return re.MatchString(name) })
+		if is == w.negate {
 			return false
-		case !w.negate:
-			asked, one = true, one || is
 		}
 	}
-	return one || !asked
+	return true
+}
+
+// KindsTogether reports whether the filter has more than one kind: word that isn't turned around. A finding has
+// one kind, so that shows findings only when their wildcards overlap: kind:a,b is what asks for either.
+func (f *Filter) KindsTogether() bool {
+	n := 0
+	for _, w := range f.kinds {
+		if !w.negate {
+			n++
+		}
+	}
+	return n > 1
 }
 
 // KindWords gives the filter's kind: words as they were written, for telling what's shown.
@@ -573,11 +584,11 @@ func Parse(text string, now time.Time, home []netip.Prefix) (*Filter, error) {
 		case value == "":
 			return nil, errorf("%s: needs a value", key)
 		case key == "kind":
-			kinds, err := kindWords(value, negate)
+			kind, err := kindWords(value, negate)
 			if err != nil {
 				return nil, err
 			}
-			result.kinds = append(result.kinds, kinds...)
+			result.kinds = append(result.kinds, kind)
 			continue
 		case key == "since" || key == "until":
 			if negate {

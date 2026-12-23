@@ -89,7 +89,11 @@ func (m *Model) patternsView() []string {
 		return append(lines, "", "  looking for patterns…")
 	}
 	if len(m.found) == 0 && kinds && m.foundAll > 0 {
-		return append(lines, "", "  No findings of this kind; without the kind: words there are "+comma(m.foundAll)+".")
+		text := "  No findings of this kind; without the kind: words there are " + comma(m.foundAll) + "."
+		if m.chosen.KindsTogether() {
+			text = "  No findings: a finding has one kind, so two kind: words match none; kind:a,b shows either."
+		}
+		return append(lines, "", text)
 	}
 	if len(m.found) == 0 {
 		return append(lines, "", "  Nothing stands out in these requests.")

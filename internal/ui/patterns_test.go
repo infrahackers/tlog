@@ -155,10 +155,10 @@ func TestPatternsOfAKind(t *testing.T) {
 	if len(m.found) != 23 {
 		t.Fatalf("%d findings", len(m.found))
 	}
-	run(m, m.setFilter("kind:scanner kind:login-attempts"))
+	run(m, m.setFilter("kind:scanner,login-attempts"))
 	s := screen(m)
 	if len(m.found) != 4 || m.foundAll != 23 || m.tab != tabPatterns ||
-		!strings.Contains(s, "Patterns · 4 of 23 findings, kind:scanner kind:login-attempts") || strings.Contains(s, "scraper") ||
+		!strings.Contains(s, "Patterns · 4 of 23 findings, kind:scanner,login-attempts") || strings.Contains(s, "scraper") ||
 		strings.Contains(s, "kind: is for Patterns") {
 		t.Fatalf("%d of %d\n%s", len(m.found), m.foundAll, s)
 	}
@@ -179,11 +179,11 @@ func TestPatternsOfAKind(t *testing.T) {
 	}
 	// Enter on a finding keeps the kinds, so that p comes back to them.
 	press(m, "p", "home", "down", "down", "enter")
-	if m.tab != tabRequests || m.filterText != "kind:scanner kind:login-attempts client:203.0.113.7" || len(m.view) != 38 {
+	if m.tab != tabRequests || m.filterText != "kind:scanner,login-attempts client:203.0.113.7" || len(m.view) != 38 {
 		t.Fatalf("%q shows %d requests on tab %d", m.filterText, len(m.view), m.tab)
 	}
 	press(m, "p")
-	if s := screen(m); len(m.found) != 1 || m.foundAll != 2 || !strings.Contains(s, "Patterns · 1 of 2 findings, kind:scanner kind:login-attempts") {
+	if s := screen(m); len(m.found) != 1 || m.foundAll != 2 || !strings.Contains(s, "Patterns · 1 of 2 findings, kind:scanner,login-attempts") {
 		t.Errorf("%d of %d\n%s", len(m.found), m.foundAll, s)
 	}
 	// Wildcards, a kind left out, quotes, and one that there's nothing of.
@@ -192,6 +192,7 @@ func TestPatternsOfAKind(t *testing.T) {
 		"-kind:*crawler -kind:script": "Patterns · 17 of 23 findings, '-kind:*crawler' -kind:script",
 		`kind:"AI crawler"`:           "Patterns · 2 of 23 findings, 'kind:AI crawler'",
 		"kind:x*":                     "No findings of this kind; without the kind: words there are 23.",
+		"kind:scanner kind:scraper":   "two kind: words match none; kind:a,b shows either.",
 		"kind:scanner status:599":     "Nothing stands out in these requests.",
 	} {
 		run(m, m.setFilter(text))

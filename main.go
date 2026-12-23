@@ -63,7 +63,7 @@ usual for a host is taken from the days in the filter, so give it a few. The fil
 findings (tlog help filter):
 
     tlog patterns -f since:3d --min-score 20
-    tlog patterns -f 'since:3d kind:scanner kind:login-attempts'
+    tlog patterns -f 'since:3d kind:scanner,login-attempts'
 `
 
 type options struct {
@@ -276,6 +276,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = printGroups(stdout, rows, count, o.field, countries, credit)
 	case "patterns":
 		found, _ := patterns.FindKinds(log, matching, isHome, chosen)
+		if len(found) == 0 && chosen.KindsTogether() {
+			fmt.Fprintln(stderr, "tlog: several kind: words all have to match, and a finding has one kind: kind:a,b shows those of either")
+		}
 		err = printPatterns(stdout, found, o.minScore, credit)
 	}
 	if err != nil && !errors.Is(err, syscall.EPIPE) {
