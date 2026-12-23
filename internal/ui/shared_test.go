@@ -11,6 +11,9 @@ import (
 	"github.com/infrahackers/tlog/internal/sample"
 )
 
+// The tests run side by side (t.Parallel), each with a browser of its own. Those that put something else in
+// place of what the package shares stay on their own: findKinds (slowFind), the memory (limited) and time.Local.
+
 // Made-up logs take a while to make, the more so with the race detector, and most tests ask for the same ones.
 // So each is made once, and every test gets its own copy of the files: to read, to add to or to take away.
 var (

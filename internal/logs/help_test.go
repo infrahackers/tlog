@@ -14,6 +14,9 @@ func parse(line string) *Record {
 	return &record
 }
 
+// The tests run side by side (t.Parallel), except those that change what the package shares (beforeDone, the
+// environment), those that wait for the memory to be asked about, and the one that follows while others read.
+
 // follow follows a log, and tells how many requests that added.
 func follow(log *Log) (added int, err error) {
 	err = log.Follow(func(from, before int) { added = log.Len() - before })

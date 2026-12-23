@@ -28,6 +28,7 @@ func browserWith(t *testing.T, lines ...string) (*Model, string) {
 // Nothing from the log reaches the screen as it is when it could steer the terminal or mislead the reader: not
 // in the list, not in the details and not in the raw JSON.
 func TestNoControlsOnScreen(t *testing.T) {
+	t.Parallel()
 	// U+009B is CSI as one character; with U+202E what follows is shown right to left.
 	m, _ := browserWith(t, `{"StartUTC":"2026-12-22T10:00:00Z","ClientHost":"192.0.2.1","DownstreamStatus":200,`+
 		"\"RequestPath\":\"/a\u009b2Jb\x7fc\u202egnp.exe\u200b\",\"request_User-Agent\":\"x\u009b31m\\u001b[2J\"}")
@@ -50,6 +51,7 @@ func TestNoControlsOnScreen(t *testing.T) {
 
 // The details show a path that was cut in the list as its line has it.
 func TestDetailsOfLongPath(t *testing.T) {
+	t.Parallel()
 	path := "/" + strings.Repeat("a", logs.MaxText) + "/the-end"
 	m, dir := browserWith(t, sample.Line(time.Now(), "192.0.2.1", "www.example.org", "site-1", "GET", path, 200, "x", "", nil))
 	if r := shown(m, 0); !strings.HasSuffix(r.Path, logs.Cut) || len(r.Path) > logs.MaxText+len(logs.Cut) {
@@ -77,6 +79,7 @@ func TestDetailsOfLongPath(t *testing.T) {
 }
 
 func TestClickBelowTheList(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 20} })
 	last := 4 + m.listHeight() - 1
@@ -99,6 +102,7 @@ func TestClickBelowTheList(t *testing.T) {
 
 // What was followed on the Requests tab is in the summary's lists when the summary is opened.
 func TestSummaryAfterFollowing(t *testing.T) {
+	t.Parallel()
 	m, dir := browser(t, "")
 	press(m, "F")
 	later := time.Unix(0, m.log.At(m.log.Len()-1).Time).Add(time.Second)
@@ -119,6 +123,7 @@ func TestSummaryAfterFollowing(t *testing.T) {
 
 // r while the log is being read doesn't start reading it once more.
 func TestOneLoadAtATime(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	first := m.load()
 	id := m.loadID
@@ -136,6 +141,7 @@ func TestOneLoadAtATime(t *testing.T) {
 
 // A file that couldn't be read whole is told about, and the rest is shown.
 func TestNotesAreShown(t *testing.T) {
+	t.Parallel()
 	m, dir := browser(t, "")
 	os.WriteFile(filepath.Join(dir, "access.log-20200101.gz"), []byte("not gzip"), 0o644)
 	press(m, "r")

@@ -53,6 +53,7 @@ func openField(t *testing.T, m *Model, name string) {
 }
 
 func TestMenuFields(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "status:4xx")
 	resize(m, 120, 32)
 	press(m, "f")
@@ -113,6 +114,7 @@ func TestMenuFields(t *testing.T) {
 }
 
 func TestMenuValues(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "status:4xx")
 	resize(m, 120, 32)
 	openField(t, m, "Host")
@@ -178,6 +180,7 @@ func TestMenuValues(t *testing.T) {
 }
 
 func TestMenuOwnValues(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	resize(m, 120, 32)
 	// A pattern is a value of its own, and goes first: it's what Enter adds.
@@ -280,6 +283,7 @@ func TestMenuOwnValues(t *testing.T) {
 }
 
 func TestCompletion(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	resize(m, 120, 32)
 	press(m, "f")
@@ -382,6 +386,7 @@ func TestCompletion(t *testing.T) {
 }
 
 func TestWrongWordsShow(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "status:4xx")
 	resize(m, 120, 32)
 	press(m, "f")
@@ -445,6 +450,7 @@ func TestWrongWordsShow(t *testing.T) {
 }
 
 func TestWords(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	press(m, "f")
 	text := `status:4xx ua:"Mozilla/5.0 (X11" 'path:/a b' -client:home`
@@ -498,6 +504,7 @@ func TestWords(t *testing.T) {
 }
 
 func TestEscGoesBack(t *testing.T) {
+	t.Parallel()
 	m, _ := browserOn(t, "", writeDemo)
 	for _, key := range []string{"s", "g", "p"} {
 		press(m, key)
@@ -522,6 +529,7 @@ func TestEscGoesBack(t *testing.T) {
 
 // In a small window everything stays inside it: the menu scrolls, and the keys line leaves out what's needed least.
 func TestSmallWindows(t *testing.T) {
+	t.Parallel()
 	for _, size := range [][2]int{{120, 32}, {80, 24}, {60, 20}, {40, 10}} {
 		m, _ := browserOn(t, "status:4xx", writeDemo)
 		resize(m, size[0], size[1])

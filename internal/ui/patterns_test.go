@@ -13,6 +13,7 @@ import (
 )
 
 func TestPatterns(t *testing.T) {
+	t.Parallel()
 	m, _ := browserOn(t, "", writeDemo, withCountries(t, nil))
 	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 30} })
 	if !strings.Contains(screen(m), "p Patterns") {
@@ -116,6 +117,7 @@ func TestPatterns(t *testing.T) {
 
 // The visitors and scanners of the sample log: the scanners are found, the visitors aren't.
 func TestPatternsOnSample(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	press(m, "p")
 	scanners := map[string]bool{}
@@ -141,6 +143,7 @@ func TestPatternsOnSample(t *testing.T) {
 }
 
 func TestPatternsOfAKind(t *testing.T) {
+	t.Parallel()
 	m, _ := browserOn(t, "", writeDemo)
 	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 30} })
 	everything := len(m.view)

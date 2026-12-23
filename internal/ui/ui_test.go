@@ -114,6 +114,7 @@ func typeText(m *Model, text string) {
 func screen(m *Model) string { return ansi.Strip(m.View().Content) }
 
 func TestRequestsNewestFirst(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	if len(m.view) != 900 || shown(m, 0).Time < shown(m, 899).Time {
 		t.Fatalf("%d requests", len(m.view))
@@ -138,6 +139,7 @@ func TestRequestsNewestFirst(t *testing.T) {
 }
 
 func TestQuickKeysAndFilter(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	press(m, "4")
 	for _, r := range inView(m) {
@@ -178,6 +180,7 @@ func TestQuickKeysAndFilter(t *testing.T) {
 }
 
 func TestTimeRange(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	press(m, "t")
 	if !strings.Contains(screen(m), "last 24 h") || len(m.view) >= 900 {
@@ -186,6 +189,7 @@ func TestTimeRange(t *testing.T) {
 }
 
 func TestSummaryAndDrillDown(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	press(m, "s")
 	s := screen(m)
@@ -207,6 +211,7 @@ func TestSummaryAndDrillDown(t *testing.T) {
 }
 
 func TestGroupBy(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	press(m, "g")
 	if m.tab != tabGroups || len(m.groups) < 10 || !strings.Contains(screen(m), "Grouped by client") {
@@ -231,6 +236,7 @@ func TestGroupBy(t *testing.T) {
 }
 
 func TestDetails(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	r := shown(m, 0)
 	press(m, "enter")
@@ -262,6 +268,7 @@ func TestDetails(t *testing.T) {
 }
 
 func TestFollow(t *testing.T) {
+	t.Parallel()
 	m, dir := browser(t, "status:5xx")
 	before, fives := len(m.view), m.summary.Statuses["5xx"]
 	press(m, "down", "down")
@@ -294,6 +301,7 @@ func TestFollow(t *testing.T) {
 }
 
 func TestClean(t *testing.T) {
+	t.Parallel()
 	if Clean("/a\x1b[31mb\u0085") != `/a\x1b[31mb\x85` || Clean("/fine/é") != "/fine/é" {
 		t.Error(Clean("/a\x1b[31mb\u0085"))
 	}
@@ -313,6 +321,7 @@ func TestClean(t *testing.T) {
 }
 
 func TestColumnsFit(t *testing.T) {
+	t.Parallel()
 	for _, width := range []int{60, 80, 120, 200} {
 		for _, long := range []bool{false, true} {
 			total := 0
@@ -338,6 +347,7 @@ func TestColumnsFit(t *testing.T) {
 }
 
 func TestNginx(t *testing.T) {
+	t.Parallel()
 	m, _ := browserOn(t, "", writeNginx)
 	s := screen(m)
 	if len(m.view) != 900 || strings.Contains(s, "Route") || strings.Contains(s, "no route") || strings.Contains(s, "No route") {
@@ -365,6 +375,7 @@ func TestNginx(t *testing.T) {
 }
 
 func TestClientWidth(t *testing.T) {
+	t.Parallel()
 	long := "2a02:a44b:5755:0:d8d:7fd:4a51:54c5"
 	width := func(width int, fits Fits, title string) int {
 		for _, c := range Columns(width, false, true, false, fits) {
@@ -427,6 +438,7 @@ func withCountries(t *testing.T, meta map[string]any) func(*Config) {
 }
 
 func TestCountries(t *testing.T) {
+	t.Parallel()
 	dbip := map[string]any{"database_type": "DBIP-Country-Lite", "build_epoch": uint64(time.Now().Add(-100 * 24 * time.Hour).Unix())}
 	m, _ := browserOn(t, "", writeSample, withCountries(t, dbip))
 	s := screen(m)
@@ -530,6 +542,7 @@ func TestCountries(t *testing.T) {
 
 // Without a country database nothing shows countries, and asking for them says how to give one.
 func TestNoCountries(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	if s := screen(m); strings.Contains(s, " CC ") || strings.Contains(s, "DB-IP") || strings.Contains(s, "countries") {
 		t.Errorf("countries without a database:\n%s", s)
@@ -562,6 +575,7 @@ func TestNoCountries(t *testing.T) {
 }
 
 func TestClearFilter(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "status:4xx host:shop.*")
 	press(m, "t")
 	if !strings.Contains(m.keysView(), "Clear") {
@@ -581,6 +595,7 @@ func TestClearFilter(t *testing.T) {
 }
 
 func TestReading(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		p    logs.Progress
 		want string

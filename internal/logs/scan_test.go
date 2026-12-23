@@ -104,6 +104,7 @@ var pieces = []string{`\u0026`, `\u00e9`, `\ud83d\ude00`, `\ud83d`, `\"`, `\\`, 
 // The quick way of reading a line and encoding/json give the same for every line: the made-up ones, the unusual
 // ones, and those with something changed, taken out, put in or doubled.
 func TestQuickIsAsEncodingJSON(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(5, 5))
 	all := lines()
 	quick, requests := 0, 0
@@ -161,6 +162,7 @@ func FuzzQuickIsAsEncodingJSON(f *testing.F) {
 }
 
 func TestWhen(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{"2026-12-23T11:23:35.123456789Z", "2026-12-23T11:23:35Z", "2026-12-23T12:23:35+01:00",
 		"2024-02-29T00:00:00.5-08:00", "1971-01-01T00:00:00Z", "2260-12-31T23:59:59.999999999Z", "2000-03-01T00:00:00+14:00"} {
 		want, err := time.Parse(time.RFC3339Nano, text)

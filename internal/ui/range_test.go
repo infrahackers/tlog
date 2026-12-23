@@ -17,6 +17,7 @@ import (
 // Only what's in the filter's times is read. When the filter or the time range then starts earlier, the log is
 // read again, and not when it starts later.
 func TestReadsTheTimesOfTheFilter(t *testing.T) {
+	t.Parallel()
 	m, dir := browser(t, "since:today")
 	today := m.log.Len()
 	if today == 0 || today >= 900 || m.log.Since == 0 || len(m.view) != today || !strings.Contains(screen(m), ", read from ") {
@@ -73,6 +74,7 @@ func typeFilter(m *Model, text string) {
 
 // Standard input can't be read again, so all of it is kept.
 func TestStandardInputIsReadWhole(t *testing.T) {
+	t.Parallel()
 	lines := sample.Day(time.Now().AddDate(0, 0, -3), 100, rand.New(rand.NewPCG(1, 1)))
 	m := New(Config{
 		Inputs: func() ([]logs.Input, error) { return logs.Inputs([]string{"-"}) }, Stdin: strings.NewReader(strings.Join(lines, "\n")),
@@ -91,6 +93,7 @@ func TestStandardInputIsReadWhole(t *testing.T) {
 // While the log is read again there's no log, so that two don't have to fit in memory; one that then can't be
 // read leaves tlog open.
 func TestReadingAgainLetsGo(t *testing.T) {
+	t.Parallel()
 	m, dir := browser(t, "")
 	press(m, "g", "enter")
 	cmd := m.load()
@@ -121,6 +124,7 @@ func TestReadingAgainLetsGo(t *testing.T) {
 // A request that's followed can have started before ones that are there already: it's put in its place, with the
 // cursor still on its request, also when that's one that moved.
 func TestFollowedInBetween(t *testing.T) {
+	t.Parallel()
 	m, dir := browser(t, "")
 	last := m.log.At(m.log.Len() - 1).Time
 	add := func(at time.Time, path string) {
@@ -167,6 +171,7 @@ func TestFollowedInBetween(t *testing.T) {
 // While something reads the log in the background, following waits; and what was filtered before the log grew is
 // filtered again.
 func TestFollowWaitsForReaders(t *testing.T) {
+	t.Parallel()
 	m, dir := browser(t, "")
 	press(m, "F")
 	f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
@@ -189,6 +194,7 @@ func TestFollowWaitsForReaders(t *testing.T) {
 
 // The sizes aren't kept with a request: the details have them from its line.
 func TestSizesFromTheLine(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	press(m, "enter")
 	size := ""
@@ -216,6 +222,7 @@ func TestSizesFromTheLine(t *testing.T) {
 // Filtering and grouping go on in the background while the log is followed, as in the real browser: neither sees
 // a log that's half changed, and in the end everything is shown.
 func TestFollowWhileFilteringAndGrouping(t *testing.T) {
+	t.Parallel()
 	m, dir := browser(t, "")
 	press(m, "F")
 	f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)

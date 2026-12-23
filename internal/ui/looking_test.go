@@ -12,6 +12,7 @@ import (
 )
 
 func TestLooking(t *testing.T) {
+	t.Parallel()
 	if got := Looking(patterns.Progress{}); got != "looking for patterns…" {
 		t.Errorf("%q", got)
 	}
