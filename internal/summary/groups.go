@@ -122,6 +122,10 @@ func GroupBy(log *logs.Log, view []uint32, by string, limit int) ([]Group, int) 
 			}
 		case "agent":
 			group = g.text(r.Agent, nil)
+		case "method": // this and the referrer aren't in Fields: the filter's menu counts them
+			group = g.text(r.Method, nil)
+		case "referrer":
+			group = g.text(r.Referrer, nil)
 		default:
 			if int(r.Status) < len(statuses) && statuses[r.Status] != 0 {
 				group = &g.groups[statuses[r.Status]-1]

@@ -82,8 +82,18 @@ func key(k string) tea.KeyPressMsg {
 	codes := map[string]rune{"enter": tea.KeyEnter, "esc": tea.KeyEscape, "up": tea.KeyUp, "down": tea.KeyDown,
 		"home": tea.KeyHome, "end": tea.KeyEnd, "pgdown": tea.KeyPgDown, "pgup": tea.KeyPgUp, "tab": tea.KeyTab,
 		"backspace": tea.KeyBackspace}
+	codes["left"], codes["right"], codes["space"] = tea.KeyLeft, tea.KeyRight, tea.KeySpace
+	var mod tea.KeyMod
+	for prefix, m := range map[string]tea.KeyMod{"ctrl+": tea.ModCtrl, "alt+": tea.ModAlt, "shift+": tea.ModShift} {
+		if rest, ok := strings.CutPrefix(k, prefix); ok && rest != "" {
+			k, mod = rest, m
+		}
+	}
 	if code, ok := codes[k]; ok {
-		return tea.KeyPressMsg{Code: code}
+		return tea.KeyPressMsg{Code: code, Mod: mod}
+	}
+	if mod != 0 {
+		return tea.KeyPressMsg{Code: []rune(k)[0], Mod: mod}
 	}
 	r := []rune(k)[0]
 	return tea.KeyPressMsg{Code: r, Text: k}
@@ -155,6 +165,11 @@ func TestQuickKeysAndFilter(t *testing.T) {
 	press(m, "enter")
 	if !m.editing || !strings.Contains(m.notice, "abc") || m.filterText != "ua:zgrab" {
 		t.Errorf("a wrong filter: editing %v, %q, %q", m.editing, m.notice, m.filterText)
+	}
+	// Esc closes the menu of fields first, and then leaves the filter as it was.
+	press(m, "esc")
+	if !m.editing || m.menu.open || m.input.Value() != "ua:zgrab status:abc" {
+		t.Errorf("the first esc: editing %v, %q", m.editing, m.input.Value())
 	}
 	press(m, "esc")
 	if m.editing || m.input.Value() != "ua:zgrab" {
@@ -525,7 +540,7 @@ func TestNoCountries(t *testing.T) {
 	if s := screen(m); !strings.Contains(s, "needs a country database") || !strings.Contains(s, "--geoip") || m.filterText != "" {
 		t.Errorf("%q\n%s", m.filterText, s)
 	}
-	press(m, "esc", "s")
+	press(m, "esc", "esc", "s")
 	if s := screen(m); strings.Contains(s, "Country") || len(m.sections()) != 5 {
 		t.Errorf("the summary:\n%s", s)
 	}

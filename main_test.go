@@ -470,6 +470,28 @@ func TestReadingBar(t *testing.T) {
 	if !strings.HasSuffix(out.String(), "\r\x1b[K") {
 		t.Errorf("not cleared: %q", out.String())
 	}
+	// Looking for patterns comes in its place, and is cleared before the findings are printed; once is enough.
+	out.Reset()
+	b.looking(patterns.Progress{Done: 42, Total: 100, Pass: "rates of hosts and clients"})
+	if got := out.String(); got != "\rlooking for patterns ██████████░░░░░░░░\x1b[K" {
+		t.Errorf("%q", got)
+	}
+	b.clear()
+	b.clear()
+	if got := out.String(); strings.Count(got, "\r\x1b[K") != 1 || !strings.HasSuffix(got, "\r\x1b[K") {
+		t.Errorf("not cleared once: %q", got)
+	}
+	// Before barDelay it stays away, and so does a bar that there isn't.
+	out.Reset()
+	quick := &readingBar{w: &out, width: 40, start: time.Now()}
+	quick.looking(patterns.Progress{Done: 1, Total: 2})
+	quick.clear()
+	var none *readingBar
+	none.looking(patterns.Progress{Done: 1, Total: 2})
+	none.clear()
+	if out.Len() != 0 {
+		t.Errorf("%q", out.String())
+	}
 }
 
 func TestPatternsOfAKind(t *testing.T) {

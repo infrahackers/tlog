@@ -74,7 +74,12 @@ func TestScreenshots(t *testing.T) {
 	found := shot(t, "-kind:*crawler", writeDemo)
 	press(found, "p")
 
-	for name, m := range map[string]*Model{"screenshot": requests, "screenshot-summary": summary, "screenshot-patterns": found} {
+	// The filter while it's edited: the fields, with the second one chosen.
+	fields := shot(t, "status:4xx", sample.Write)
+	press(fields, "f", "down", "down")
+
+	for name, m := range map[string]*Model{"screenshot": requests, "screenshot-summary": summary, "screenshot-patterns": found,
+		"screenshot-filter": fields} {
 		svg := svgOf(t, m.View().Content, "tlog")
 		lower := strings.ToLower(svg)
 		for _, crawler := range patterns.Crawlers {
@@ -101,6 +106,10 @@ func TestScreenshots(t *testing.T) {
 	}
 	if s := screen(found); !strings.Contains(s, "scraper") || !strings.Contains(s, "of 23 findings") {
 		t.Errorf("the patterns:\n%s", s)
+	}
+	if s := screen(fields); !strings.Contains(s, "Filter on") || !strings.Contains(s, "Host      shop.example.org") ||
+		!strings.Contains(s, "enter Open") {
+		t.Errorf("the filter's fields:\n%s", s)
 	}
 	if s := screen(summary); !strings.Contains(s, "scanner?") || !strings.Contains(s, "Requests per") {
 		t.Errorf("the summary:\n%s", s)

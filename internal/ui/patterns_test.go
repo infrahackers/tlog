@@ -210,7 +210,7 @@ func TestPatternsOfAKind(t *testing.T) {
 		t.Errorf("%q, %d findings\n%s", m.notice, len(m.found), s)
 	}
 	// x clears it with the rest.
-	press(m, "esc", "x")
+	press(m, "esc", "esc", "x")
 	if m.filterText != "" || len(m.found) != 23 || !strings.Contains(screen(m), "Patterns · 23 findings in the requests") {
 		t.Errorf("%q, %d findings\n%s", m.filterText, len(m.found), screen(m))
 	}

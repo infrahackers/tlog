@@ -110,8 +110,13 @@ type (
 		rows  []summary.Group
 		count int
 	}
+	lookingMsg struct { // how far looking for patterns is
+		gen, find int
+		text      string
+	}
 	patternsMsg struct {
 		gen   int
+		find  int
 		found []patterns.Finding
 		all   int
 	}
@@ -146,6 +151,8 @@ type Model struct {
 	filterText string
 	input      textinput.Model
 	editing    bool
+	menu       menu        // what can be filtered on, under the filter line while it's edited
+	completing *completing // what Tab is going through
 	rangeIndex int
 	chosen     *filter.Filter
 	gen        int
@@ -168,7 +175,10 @@ type Model struct {
 	groupsBy   string
 	groupList  list
 	found      []patterns.Finding
-	foundGen   int // the filter the findings are for; -1 when there are none
+	foundGen   int    // the filter the findings are for; -1 when there are none
+	foundOf    int    // the filter that the findings that show were found for, counted from 1
+	findID     int    // the round of looking for patterns that's the newest
+	looking    string // how far that round is, once it takes long enough to tell
 	foundList  list
 	foundAll   int  // how many findings there are of every kind, where kind: words show some
 	foundHelp  bool // the kinds are explained in place of the findings
@@ -313,6 +323,7 @@ func (m *Model) apply() tea.Cmd {
 		return m.load()
 	}
 	m.gen++
+	m.looking = ""
 	m.status = "filtering…"
 	gen, log, isHome := m.gen, m.log, m.isHome
 	return func() tea.Msg {
@@ -335,13 +346,26 @@ func (m *Model) apply() tea.Cmd {
 // findPatterns looks for patterns in what's in the filter, in the background.
 func (m *Model) findPatterns() tea.Cmd {
 	m.foundGen = m.gen
-	gen, log, view, isHome, chosen := m.gen, m.log, m.view, m.isHome, m.chosen
-	return func() tea.Msg {
+	m.findID++
+	m.looking = ""
+	gen, id, log, view, isHome, chosen := m.gen, m.findID, m.log, m.view, m.isHome, m.chosen
+	ch := make(chan tea.Msg, 16)
+	go func() {
+		defer close(ch)
 		defer log.Reading()()
-		found, all := patterns.FindKinds(log, view, isHome, chosen)
-		return patternsMsg{gen, found, all}
-	}
+		found, all := findKinds(log, view, isHome, chosen, func(p patterns.Progress) {
+			select { // how far it is can be missed, what's found can't
+			case ch <- lookingMsg{gen, id, Looking(p)}:
+			default:
+			}
+		})
+		ch <- patternsMsg{gen, id, found, all}
+	}()
+	return wait(ch)
 }
+
+// findKinds looks for the patterns; the tests have a slow one.
+var findKinds = patterns.FindReporting
 
 // makeGroups groups what's in the filter, in the background.
 func (m *Model) makeGroups() tea.Cmd {
@@ -408,15 +432,31 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case loadedMsg:
 		return m, m.loaded(msg)
 	case filteredMsg:
-		return m, m.filtered(msg)
+		cmd := m.filtered(msg)
+		if m.editing && m.menu.open {
+			cmd = tea.Batch(cmd, m.countValues()) // the menu's values are those of what's in view now
+		}
+		return m, cmd
+	case valuesMsg:
+		m.counted(msg)
+		return m, nil
 	case groupedMsg:
 		if msg.gen == m.gen && msg.by == summary.Fields[m.groupField] {
 			m.groups, m.groupCount, m.groupsBy = msg.rows, msg.count, msg.by
 			m.groupList.show(len(m.groups), m.contentHeight()-2)
 		}
 		return m, nil
+	case lookingMsg:
+		if msg.gen == m.gen && msg.find == m.findID {
+			m.looking = msg.text
+		}
+		return m, nil
 	case patternsMsg:
+		if msg.find == m.findID {
+			m.looking = "" // found, or for a filter that's gone: a newer round has a newer number
+		}
 		if msg.gen == m.gen {
+			m.foundOf = msg.gen + 1
 			m.found, m.foundAll = msg.found, msg.all
 			m.foundList.cursor = min(m.foundList.cursor, max(len(m.found)-1, 0))
 			m.foundList.show(len(m.found), m.contentHeight()-2)
@@ -590,25 +630,7 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return tea.Quit
 	}
 	if m.editing {
-		switch k {
-		case "enter":
-			m.editing = false
-			m.input.Blur()
-			cmd := m.setFilter(m.input.Value())
-			if m.notice != "" { // keep editing what can't be used
-				m.editing = true
-				return m.input.Focus()
-			}
-			return cmd
-		case "esc":
-			m.editing = false
-			m.input.Blur()
-			m.input.SetValue(m.filterText)
-			return nil
-		}
-		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(msg)
-		return cmd
+		return m.editKey(msg)
 	}
 	if m.details != nil {
 		return m.detailsKey(k)
@@ -619,7 +641,13 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "f", "/":
 		m.editing = true
 		m.input.CursorEnd()
-		return m.input.Focus()
+		return tea.Batch(m.input.Focus(), m.openMenu())
+	case "esc":
+		// Back to the requests, where nothing else is closed with it.
+		if m.tab != tabRequests && !(m.tab == tabPatterns && m.foundHelp) {
+			m.tab = tabRequests
+			return nil
+		}
 	case "4":
 		return m.setFilter(filter.Toggle(m.filterText, "status:4xx"))
 	case "5":
@@ -788,8 +816,23 @@ func (m *Model) click(mouse tea.Mouse) tea.Cmd {
 	m.notice = ""
 	switch {
 	case mouse.Y == 1:
+		if m.editing {
+			return nil
+		}
 		m.editing = true
-		return m.input.Focus()
+		return tea.Batch(m.input.Focus(), m.openMenu())
+	case m.editing && m.menu.open:
+		// A row of the menu: a click goes to it, a double click is Enter.
+		if row := m.menu.list.top + mouse.Y - 4; mouse.Y >= 4 && row < m.menuLen() {
+			double := row == m.lastRow && time.Since(m.lastClick) < 400*time.Millisecond
+			m.menu.list.cursor, m.lastRow, m.lastClick = row, row, time.Now()
+			if double {
+				return m.editKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+			}
+		}
+		return nil
+	case m.editing:
+		return nil // the lists under the filter line wait until it's applied or left
 	case mouse.Y == 2:
 		x := 1
 		for i, name := range tabNames {
@@ -834,6 +877,14 @@ func (m *Model) wheel(mouse tea.Mouse) {
 	if mouse.Button == tea.MouseWheelUp {
 		by = -3
 	} else if mouse.Button != tea.MouseWheelDown {
+		return
+	}
+	if m.editing {
+		for range 3 {
+			if key := map[bool]string{true: "up", false: "down"}[by < 0]; m.menu.open {
+				m.menuKey(key, tea.KeyPressMsg{})
+			}
+		}
 		return
 	}
 	switch m.tab {

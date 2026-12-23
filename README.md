@@ -24,7 +24,8 @@ Contents: [Installing](#installing) · [Quick start](#quick-start) · [The brows
 
 ## Installing
 
-Each release has `tlog` for Linux (amd64, arm64) and macOS (arm64), and a `SHA256SUMS` file.
+Each release has `tlog` for Linux (amd64, arm64) and macOS (arm64, Apple silicon), and a `SHA256SUMS` file. There is
+none for an Intel Mac: build it there with `go build`, see [Development](#development).
 
 ### With the script
 
@@ -151,7 +152,7 @@ Everywhere, except while you type a filter:
 
 | Key | What it does |
 | --- | --- |
-| `f` or `/` | Edit the filter. Enter applies it, Esc leaves it as it was. |
+| `f` or `/` | Edit the filter, with the list of what can be filtered on under it: see [Editing the filter](#editing-the-filter). |
 | `x` | Clear the filter and the time range: back to all the requests. |
 | `4`, `5` | Switch `status:4xx`, `status:5xx` on and off in the filter. |
 | `n` | Switch `route:none` on and off (not for a log without routes). |
@@ -161,7 +162,11 @@ Everywhere, except while you type a filter:
 | `p` | The Patterns tab; `p` again goes back to Requests. |
 | `F` | Follow the log, like `tail -f`; `F` again stops. |
 | `r` | Read the files again. |
+| Esc | In Summary, Group by and Patterns: back to Requests. |
 | `q`, Ctrl+C | Quit. |
+
+The keys line at the bottom shows what fits in the window: in a narrow one the keys that are needed least are left
+out, and they still work.
 
 In the lists:
 
@@ -172,7 +177,7 @@ In the lists:
 | Home, End | The first and the last row. In Requests: the newest and the oldest. |
 | Enter | Requests: open the details. Summary and Group by: add the row to the filter and show its requests. Patterns: show the requests behind the finding. |
 | Tab, → (or `l`) | Summary: the next list. Shift+Tab, ← (or `h`): the one before. |
-| `?` | Patterns: explain the kinds. ↑ ↓ scroll, Esc goes back. |
+| `?` | Patterns: explain the kinds. ↑ ↓ scroll, Esc closes it. |
 
 In the details of a request:
 
@@ -184,7 +189,8 @@ In the details of a request:
 | Esc, Enter or `q` | Back to the list. |
 
 The mouse works too: the wheel scrolls, a click on a row moves the cursor there, and a double click is Enter. A
-click on a tab's name opens that tab, and a click on the filter line edits the filter.
+click on a tab's name opens that tab, and a click on the filter line edits the filter. In the filter's list, a click
+chooses a line and a double click opens or adds it.
 
 ### Following and reading again
 
@@ -199,7 +205,8 @@ click on a tab's name opens that tab, and a click on the filter line edits the f
 that was shown is let go of first, so that the two don't have to fit in memory together. Standard input can't be read
 again.
 
-While a large log is read, the top bar shows a bar with how far it is.
+While a large log is read, the top bar shows a bar with how far it is. So does looking for patterns when that
+takes more than a moment, in the top bar and in the Patterns tab, with what it is looking at.
 
 ## The filter
 
@@ -241,6 +248,42 @@ tlog -f 'path:/wp-* status:4xx'               # probes for WordPress on a site t
 tlog -f 'slow:1s host:shop.*'                 # slow answers of one site
 tlog -f 'ua:~^(curl|python) -status:2xx'      # scripts that get errors
 ```
+
+### Editing the filter
+
+`f` or `/` puts the cursor in the filter line, and shows a list of what can be filtered on under it, each with a
+few of its values in the requests that are shown now. You can type the words, pick them, or both.
+
+![The filter while it is edited, with the list of fields](docs/screenshot-filter.svg)
+
+**Picking.** ↓ and ↑ choose a field, Enter opens it:
+
+- Status, Host, Path, Client, Country (with a country database), Method, Agent, Referrer and Route (when the log
+  has routes) list their most common values in what is shown, with how many requests each has. They are counted
+  in the background, at most the 200 most common.
+- Time has `since:` and `until:` with 1h, 24h, today and 7d; Slow has 1s and 5s; Kind has the kinds of Patterns
+  (it is about the findings, not the requests).
+- Typing narrows the list. What you typed is also in it as a value of your own, marked "as typed": a pattern
+  (`shop.*`, `/wp-*`), a network (`203.0.113.0/24`), a list (`4xx,5xx`), a time (`2h`). A value that can't be used
+  says why.
+- Enter adds the word to the filter and applies it; Ctrl+N adds it turned around (`-host:shop.example.org`). Values
+  with spaces are quoted for you. The list of fields comes back for a next word, with the values of what is left.
+- Esc goes back from the values to the fields; Backspace does too when nothing is typed.
+
+**Typing.** As before, with some help:
+
+| Key | What it does |
+| --- | --- |
+| Enter | Apply the filter. A filter that can't be used stays in the line, to put right. |
+| Esc | Close the list; once more leaves the filter as it was. ↓ opens the list again. |
+| Tab | Complete the word at the cursor: `ho` becomes `host:`, and then `host:sh` becomes `host:shop.example.org`, from the values in what is shown. Tab again gives the next one that fits, Shift+Tab the one before. |
+| Alt+← Alt+→ (Option on a Mac; also Ctrl+← Ctrl+→) | To the start of the word, or the end of the next. A word in quotes is one word. |
+| Ctrl+W (also Alt+Backspace) | Remove the whole word at the cursor. |
+| Ctrl+U, Ctrl+K | Remove what is before, or after, the cursor. |
+| Ctrl+A, Ctrl+E (Home, End) | To the start or the end of the line. |
+
+A word that can't be used turns red while you type, with the reason on the line under the filter: before Enter, so
+you don't have to try it first.
 
 ### `since:` decides what is read
 
@@ -575,8 +618,9 @@ Good to know for scripts:
   that couldn't be read.
 - The exit status is 0 when it worked, also when nothing matched; 2 for a wrong option, filter or log to read; 1
   when reading or writing failed.
-- While a large log is read, a bar on standard error shows how far it is. Only when that is a terminal and reading
-  takes longer than a moment. It is cleared before the output starts, and never goes into a file or a pipe.
+- While a large log is read, a bar on standard error shows how far it is, and after it how far `tlog patterns` is
+  with looking. Only when that is a terminal and it takes longer than a moment. It is cleared before the output
+  starts, and never goes into a file or a pipe.
 
 ## Log formats
 
@@ -636,6 +680,7 @@ How much depends on how many different paths and agents the log has.
 ## Development
 
 ```sh
+go build -o tlog .                                     # tlog for this machine; needs Go
 go test -race ./...                                    # the tests
 gofmt -l . && go vet ./...
 go test ./internal/logs -fuzz QuickIsAs -fuzztime 1m   # the quick line reader against encoding/json

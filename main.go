@@ -275,7 +275,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		rows, count := summary.GroupBy(log, matching, o.field, 100)
 		err = printGroups(stdout, rows, count, o.field, countries, credit)
 	case "patterns":
-		found, _ := patterns.FindKinds(log, matching, isHome, chosen)
+		var report func(patterns.Progress) // on a terminal: how far it is, in the place of how far reading was
+		if bar != nil {
+			report = bar.looking
+		}
+		found, _ := patterns.FindReporting(log, matching, isHome, chosen, report)
+		bar.clear()
 		if len(found) == 0 && chosen.KindsTogether() {
 			fmt.Fprintln(stderr, "tlog: several kind: words all have to match, and a finding has one kind: kind:a,b shows those of either")
 		}

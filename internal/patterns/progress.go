@@ -1,0 +1,85 @@
+package patterns
+
+import "time"
+
+// Progress tells how far looking for patterns is.
+type Progress struct {
+	Done, Total int    // steps of work; Done never goes back, and ends at Total
+	Pass        string // what is looked at now
+}
+
+// ProgressEvery is how often at most a round tells how far it is.
+const ProgressEvery = 100 * time.Millisecond
+
+var progressEvery = ProgressEvery // the tests have none
+
+// The rounds over the requests, with how much work a request is in each, so that the bar moves evenly: measured
+// on logs of 1 and 3 million requests, where the first round took 47 to 64 % of the time, the second 14 to 24 %
+// and the third 12 to 39 %. A round that isn't needed is skipped, which the bar jumps over.
+var passes = [...]struct {
+	name   string
+	weight int
+}{
+	{"clients and agents", 10},
+	{"paths of scanners", 3},
+	{"rates of hosts and clients", 5},
+	{"pages of scrapers", 2},
+}
+
+// progressStep is how many requests go by between two looks at the clock.
+const progressStep = 1 << 14
+
+// progress tells a callback how far a round of Find is. A nil one tells nothing.
+type progress struct {
+	report      func(Progress)
+	requests    int
+	base, total int
+	weight      int
+	pass        string
+	done        int
+	last        time.Time
+}
+
+func newProgress(report func(Progress), requests int) *progress {
+	if report == nil {
+		return nil
+	}
+	p := &progress{report: report, requests: requests, last: time.Now()}
+	for _, pass := range passes {
+		p.total += pass.weight * requests
+	}
+	return p
+}
+
+// start begins a round over the requests.
+func (p *progress) start(pass int) {
+	if p == nil {
+		return
+	}
+	p.base = 0
+	for _, before := range passes[:pass] {
+		p.base += before.weight * p.requests
+	}
+	p.weight, p.pass = passes[pass].weight, passes[pass].name
+	p.at(0)
+}
+
+// at is called every progressStep requests of a round, with how many it has done.
+func (p *progress) at(requests int) {
+	if p == nil {
+		return
+	}
+	p.done = max(p.done, p.base+p.weight*requests)
+	if now := time.Now(); now.Sub(p.last) >= progressEvery {
+		p.last = now
+		p.report(Progress{Done: p.done, Total: p.total, Pass: p.pass})
+	}
+}
+
+// end tells that all is done.
+func (p *progress) end() {
+	if p != nil {
+		p.done = p.total
+		p.report(Progress{Done: p.total, Total: p.total, Pass: p.pass})
+	}
+}

@@ -150,7 +150,7 @@ type inHour struct{ requests, failed, slow uint32 }
 // requests once more, in the order of their times, and keeps for each client only where it is: the minute it's
 // in, when its last page was. Nothing is kept for each request.
 func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, paths, methods []uint8,
-	country func([]*client) string) []Finding {
+	country func([]*client) string, p *progress) []Finding {
 	table := log.Strings
 	readers := make([]reader, len(clients))
 	var networks []rate
@@ -158,7 +158,11 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 	hostIndex := make([]uint32, table.Len())
 	var hosts []hours
 
-	for _, at := range view {
+	p.start(2)
+	for i, at := range view {
+		if i&(progressStep-1) == 0 {
+			p.at(i)
+		}
 		r := log.At(int(at))
 		ci := index[r.Client] - 1
 		c := &clients[ci]
@@ -240,7 +244,7 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 	}
 
 	var found []Finding
-	found = append(found, scrapers(log, view, index, clients, readers, paths, methods, networkOf, country)...)
+	found = append(found, scrapers(log, view, index, clients, readers, paths, methods, networkOf, country, p)...)
 	found = append(found, bursts(table, clients, readers, networks, networkOf, country)...)
 	first, last := log.At(int(view[0])).Time, log.At(int(view[len(view)-1])).Time
 	for i := range hosts {
@@ -251,7 +255,7 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 
 // scrapers gives the clients, and the networks of clients, that read many pages as no person does.
 func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, readers []reader, paths, methods []uint8,
-	networkOf map[string]uint32, country func([]*client) string) []Finding {
+	networkOf map[string]uint32, country func([]*client) string, p *progress) []Finding {
 	table := log.Strings
 	// Who may be one: a client by itself, or three of a network that each read a little this way.
 	byNetwork := map[uint32][]uint32{}
@@ -291,7 +295,11 @@ func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, re
 	}
 	// Their different pages: a second round, over their requests only.
 	var pairs []uint64
-	for _, at := range view {
+	p.start(3)
+	for i, at := range view {
+		if i&(progressStep-1) == 0 {
+			p.at(i)
+		}
 		r := log.At(int(at))
 		ci := index[r.Client] - 1
 		if a := readers[ci].actor; a != 0 && paths[r.Path]&(pathAsset|pathData|pathAttack|pathProbe) == 0 &&
