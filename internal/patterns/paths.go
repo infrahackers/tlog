@@ -1,0 +1,114 @@
+package patterns
+
+import "strings"
+
+// This file is the list of paths that tell something about a request. A path is looked at once for each different
+// path of a log, in lower case, with its query.
+
+// AttackPaths are parts of a URL that nobody asks for by accident, on any site: files that should never be served,
+// and tricks to read or run what isn't the site's to give. One of them in a path makes the request a probe,
+// whatever the answer was.
+var AttackPaths = []string{
+	// Files with secrets, and what version control and editors leave behind.
+	"/.env", "/.git/", "/.svn/", "/.hg/", "/.aws/", "/.ssh/", "/.kube/", "/.docker/", "/.npmrc", "/.htpasswd",
+	"/.htaccess", "/.ds_store", "/.vscode/", "/.idea/", "/wp-config.php", "/id_rsa", "/etc/passwd", "/etc/shadow",
+	"/proc/self/", "/backup.sql", "/dump.sql", "/database.sql", "/config.json.bak", "/web.config",
+	// Out of the folder, and bytes that cut a file name short.
+	"../", "..\\", "..%2f", "..%5c", "%2e%2e", "%252e", "%00",
+	// Code and queries in the URL.
+	"${jndi:", "%24%7bjndi", "union select", "union+select", "union%20select", "information_schema", "<script",
+	"%3cscript", "/bin/sh", "/bin/bash", "cmd.exe", "eval-stdin.php", "php://", "allow_url_include",
+	// Doors that were left open in well-known software, and shells that were put there by others.
+	"/vendor/phpunit", "/_ignition/", "/boaform/", "/hnap1", "/cgi-bin/luci", "/shell.php", "/wso.php", "/c99.php",
+	"/alfa.php", "/alfacgiapi", "/wp-content/uploads/shell", "/.well-known/pki-validation/xmrlpc.php",
+}
+
+// ProbePaths are parts of a URL that belong to software a site may or may not run: its login, its admin pages,
+// its status pages. On a site that has it they're ordinary (a WordPress site gets real requests for
+// wp-login.php), so one of these only makes a request a probe when the site answered that it isn't there or isn't
+// allowed: a 4xx, or no route.
+var ProbePaths = []string{
+	"/wp-login.php", "/wp-admin", "/xmlrpc.php", "/wp-includes/", "/wp-content/plugins/", "/wlwmanifest.xml",
+	"/phpmyadmin", "/pma/", "/myadmin", "/adminer", "/phpinfo", "/info.php", "/administrator/", "/cgi-bin/",
+	"/server-status", "/server-info", "/actuator/", "/manager/html", "/solr/", "/jenkins/", "/telescope/",
+	"/owa/", "/ecp/", "/autodiscover/", "/remote/login", "/console/", "/debug/", "/config.php", "/setup.php",
+	"/install.php", "/api/v1/pods", "/v2/_catalog",
+}
+
+// LoginPaths are where people log in: a path (without its query) that is one of these or ends with it. A POST to
+// one of them is a login attempt.
+var LoginPaths = []string{
+	"/wp-login.php", "/xmlrpc.php", "/login", "/login.php", "/signin", "/sign-in", "/sign_in", "/user/login",
+	"/users/login", "/users/sign_in", "/account/login", "/accounts/login", "/admin", "/admin/login",
+	"/administrator/index.php", "/auth/login", "/api/login", "/api/auth", "/api/auth/login", "/api/token",
+	"/oauth/token", "/session", "/sessions", "/j_security_check",
+}
+
+// LongPath is from how many characters a URL is very long. tlog keeps 2,048 of them.
+const LongPath = 1024
+
+// What a path is, as bits.
+const (
+	pathKnown  uint8 = 1 << iota // it was looked at
+	pathAttack                   // one of AttackPaths is in it
+	pathProbe                    // one of ProbePaths is in it
+	pathLogin                    // it's one of LoginPaths
+	pathLong
+)
+
+// parts has the attack and probe paths by the character they start with, so that a path is gone through once:
+// at each of its characters only the few parts that start with it are tried.
+var parts = func() (by [256][]part) {
+	for _, list := range []struct {
+		parts []string
+		class uint8
+	}{{AttackPaths, pathAttack}, {ProbePaths, pathProbe}} {
+		for _, text := range list.parts {
+			by[text[0]] = append(by[text[0]], part{text, list.class})
+		}
+	}
+	return by
+}()
+
+type part struct {
+	text  string
+	class uint8
+}
+
+// classify tells what a path is.
+func classify(path string) uint8 {
+	class := pathKnown
+	if len(path) >= LongPath {
+		class |= pathLong
+	}
+	lower := strings.ToLower(path)
+	bare, _, _ := strings.Cut(lower, "?")
+	for i := 0; i < len(lower) && class&pathAttack == 0; i++ {
+		for _, p := range parts[lower[i]] {
+			// A probe path is one in the path itself, not in its query.
+			if strings.HasPrefix(lower[i:], p.text) && (p.class == pathAttack || i+len(p.text) <= len(bare)) {
+				class |= p.class
+			}
+		}
+	}
+	if class&pathAttack != 0 {
+		class &^= pathProbe
+	}
+	bare = strings.TrimRight(bare, "/")
+	for _, login := range LoginPaths {
+		if strings.HasSuffix(bare, login) {
+			class |= pathLogin
+			break
+		}
+	}
+	return class
+}
+
+// Attack reports whether a path is one that nobody asks for by accident.
+func Attack(path string) bool { return classify(path)&pathAttack != 0 }
+
+// Probe reports whether a path belongs to software that a site may not run.
+func Probe(path string) bool { return classify(path)&pathProbe != 0 }
+
+// Login reports whether a path is where people log in.
+func Login(path string) bool { return classify(path)&pathLogin != 0 }
