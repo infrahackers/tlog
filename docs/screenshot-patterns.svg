@@ -1,0 +1,392 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1036 666" width="1036" height="666" role="img">
+<title>tlog in a terminal:  tlog — web1 · 34,410 requests today · all days                                                                         </title>
+<rect width="1036" height="666" rx="9" fill="#1d2129"/>
+<path d="M0 30V9a9 9 0 0 1 9-9H1027a9 9 0 0 1 9 9V30z" fill="#2a2f3a"/>
+<circle cx="18" cy="15" r="5.5" fill="#f47067"/>
+<circle cx="37" cy="15" r="5.5" fill="#e0b050"/>
+<circle cx="56" cy="15" r="5.5" fill="#57c38a"/>
+<text x="518" y="19.5" text-anchor="middle" fill="#8b93a1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5">tlog</text>
+<g font-family="Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" font-size="13.5">
+<rect x="14.0" y="44.0" width="1008.0" height="19.0" fill="#d5d9e0"/>
+<text x="22.4" y="58.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#1d2129">tlog</text>
+<text x="68.6" y="58.0" text-anchor="middle" fill="#1d2129">—</text>
+<text x="81.2" y="58.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#1d2129">web1</text>
+<text x="127.4" y="58.0" text-anchor="middle" fill="#1d2129">·</text>
+<text x="140.0" y="58.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#1d2129">34,410</text>
+<text x="198.8" y="58.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#1d2129">requests</text>
+<text x="274.4" y="58.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#1d2129">today</text>
+<text x="329.0" y="58.0" text-anchor="middle" fill="#1d2129">·</text>
+<text x="341.6" y="58.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#1d2129">all</text>
+<text x="375.2" y="58.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#1d2129">days</text>
+<text x="14.0" y="77.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">filter:</text>
+<text x="81.2" y="77.0" textLength="117.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">-kind:*crawler</text>
+<rect x="266.0" y="82.0" width="84.0" height="19.0" fill="#d5d9e0"/>
+<text x="30.8" y="96.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">Requests</text>
+<text x="114.8" y="96.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">Summary</text>
+<text x="190.4" y="96.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">Group</text>
+<text x="240.8" y="96.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">by</text>
+<text x="274.4" y="96.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#1d2129">Patterns</text>
+<text x="22.4" y="115.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">Patterns</text>
+<text x="102.2" y="115.0" text-anchor="middle" fill="#d5d9e0" font-weight="bold">·</text>
+<text x="114.8" y="115.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">19</text>
+<text x="140.0" y="115.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">of</text>
+<text x="165.2" y="115.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">23</text>
+<text x="190.4" y="115.0" textLength="75.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">findings,</text>
+<text x="274.4" y="115.0" textLength="134.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">&#39;-kind:*crawler&#39;</text>
+<text x="421.4" y="115.0" text-anchor="middle" fill="#d5d9e0" opacity="0.6">·</text>
+<text x="434.0" y="115.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">rules</text>
+<text x="484.4" y="115.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">of</text>
+<text x="509.6" y="115.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">thumb,</text>
+<text x="568.4" y="115.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">the</text>
+<text x="602.0" y="115.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">most</text>
+<text x="644.0" y="115.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">unusual</text>
+<text x="711.2" y="115.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">first</text>
+<text x="765.8" y="115.0" text-anchor="middle" fill="#d5d9e0" opacity="0.6">·</text>
+<text x="778.4" y="115.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">?</text>
+<text x="795.2" y="115.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">the</text>
+<text x="828.8" y="115.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">kinds</text>
+<text x="22.4" y="134.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">Score</text>
+<text x="72.8" y="134.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">Kind</text>
+<text x="198.8" y="134.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">Who</text>
+<text x="341.6" y="134.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">Last</text>
+<text x="442.4" y="134.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">Why</text>
+<rect x="14.0" y="139.0" width="1008.0" height="19.0" fill="#d5d9e0"/>
+<text x="30.8" y="153.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#1d2129">34.8</text>
+<text x="72.8" y="153.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">scanner</text>
+<text x="198.8" y="153.0" textLength="126.0" lengthAdjust="spacingAndGlyphs" fill="#1d2129">198.51.100.0/24</text>
+<text x="341.6" y="153.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#1d2129">12-23</text>
+<text x="392.0" y="153.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#1d2129">10:42</text>
+<text x="442.4" y="153.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#1d2129">5</text>
+<text x="459.2" y="153.0" textLength="84.0" lengthAdjust="spacingAndGlyphs" fill="#1d2129">addresses:</text>
+<text x="551.6" y="153.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#1d2129">4</text>
+<text x="568.4" y="153.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#1d2129">paths,</text>
+<text x="627.2" y="153.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">20</text>
+<text x="656.6" y="153.0" text-anchor="middle" fill="#1d2129">×</text>
+<text x="669.2" y="153.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#1d2129">4xx,</text>
+<text x="711.2" y="153.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#1d2129">4</text>
+<text x="728.0" y="153.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#1d2129">attack</text>
+<text x="786.8" y="153.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#1d2129">paths,</text>
+<text x="845.6" y="153.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">in</text>
+<text x="870.8" y="153.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#1d2129">12</text>
+<text x="896.0" y="153.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#1d2129">min</text>
+<text x="30.8" y="172.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">29.0</text>
+<text x="72.8" y="172.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#f47067" font-weight="bold">overload</text>
+<text x="198.8" y="172.0" textLength="126.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">api.example.net</text>
+<text x="341.6" y="172.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="172.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">11:59</text>
+<text x="442.4" y="172.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">14</text>
+<text x="463.4" y="172.0" text-anchor="middle" fill="#d5d9e0">×</text>
+<text x="476.0" y="172.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">its</text>
+<text x="509.6" y="172.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">usual</text>
+<text x="560.0" y="172.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">at</text>
+<text x="585.2" y="172.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">11:00</text>
+<text x="635.6" y="172.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">(419</text>
+<text x="677.6" y="172.0" textLength="75.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests,</text>
+<text x="761.6" y="172.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">usually</text>
+<text x="828.8" y="172.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">30),</text>
+<text x="870.8" y="172.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">5xx</text>
+<text x="904.4" y="172.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">14</text>
+<text x="929.6" y="172.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">%</text>
+<text x="946.4" y="172.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">(usuall</text>
+<text x="1009.4" y="172.0" text-anchor="middle" fill="#d5d9e0">…</text>
+<text x="30.8" y="191.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">28.7</text>
+<text x="72.8" y="191.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#f47067" font-weight="bold">login</text>
+<text x="123.2" y="191.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#f47067" font-weight="bold">attempts</text>
+<text x="198.8" y="191.0" textLength="126.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">2001:db8:5::/48</text>
+<text x="341.6" y="191.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="191.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12:03</text>
+<text x="442.4" y="191.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">9</text>
+<text x="459.2" y="191.0" textLength="84.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">addresses:</text>
+<text x="551.6" y="191.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">45</text>
+<text x="576.8" y="191.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">POSTs</text>
+<text x="627.2" y="191.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">to</text>
+<text x="652.4" y="191.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">a</text>
+<text x="669.2" y="191.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">login</text>
+<text x="719.6" y="191.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">page,</text>
+<text x="770.0" y="191.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">45</text>
+<text x="795.2" y="191.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">failed,</text>
+<text x="862.4" y="191.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">in</text>
+<text x="887.6" y="191.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">3</text>
+<text x="904.4" y="191.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">min</text>
+<text x="30.8" y="210.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">27.9</text>
+<text x="72.8" y="210.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#f47067" font-weight="bold">scanner</text>
+<text x="198.8" y="210.0" textLength="92.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">203.0.113.7</text>
+<text x="341.6" y="210.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="210.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">09:33</text>
+<text x="442.4" y="210.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">38</text>
+<text x="467.6" y="210.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">paths,</text>
+<text x="526.4" y="210.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">38</text>
+<text x="555.8" y="210.0" text-anchor="middle" fill="#d5d9e0">×</text>
+<text x="568.4" y="210.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">4xx,</text>
+<text x="610.4" y="210.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">8</text>
+<text x="627.2" y="210.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">attack</text>
+<text x="686.0" y="210.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">paths,</text>
+<text x="744.8" y="210.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">in</text>
+<text x="770.0" y="210.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">3</text>
+<text x="786.8" y="210.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">min</text>
+<text x="30.8" y="229.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">25.0</text>
+<text x="72.8" y="229.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#f47067" font-weight="bold">login</text>
+<text x="123.2" y="229.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#f47067" font-weight="bold">attempts</text>
+<text x="198.8" y="229.0" textLength="100.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">203.0.113.80</text>
+<text x="341.6" y="229.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="229.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">11:31</text>
+<text x="442.4" y="229.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">60</text>
+<text x="467.6" y="229.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">POSTs</text>
+<text x="518.0" y="229.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">to</text>
+<text x="543.2" y="229.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">a</text>
+<text x="560.0" y="229.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">login</text>
+<text x="610.4" y="229.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">page,</text>
+<text x="660.8" y="229.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">60</text>
+<text x="686.0" y="229.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">failed,</text>
+<text x="753.2" y="229.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">in</text>
+<text x="778.4" y="229.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">118</text>
+<text x="812.0" y="229.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">s</text>
+<text x="30.8" y="248.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">24.3</text>
+<text x="72.8" y="248.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#f47067" font-weight="bold">scraper</text>
+<text x="198.8" y="248.0" textLength="117.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">2001:db8:30::1</text>
+<text x="341.6" y="248.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="248.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">10:09</text>
+<text x="442.4" y="248.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">300</text>
+<text x="476.0" y="248.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">pages,</text>
+<text x="534.8" y="248.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">0</text>
+<text x="551.6" y="248.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">assets,</text>
+<text x="618.8" y="248.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">no</text>
+<text x="644.0" y="248.0" textLength="75.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">referrer,</text>
+<text x="728.0" y="248.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="744.8" y="248.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">per</text>
+<text x="778.4" y="248.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">2</text>
+<text x="795.2" y="248.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">s,</text>
+<text x="820.4" y="248.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">for</text>
+<text x="854.0" y="248.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">9</text>
+<text x="870.8" y="248.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">min</text>
+<text x="30.8" y="267.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">24.3</text>
+<text x="72.8" y="267.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#e0b050">burst</text>
+<text x="198.8" y="267.0" textLength="134.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">2001:db8:32::/48</text>
+<text x="341.6" y="267.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="267.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12:20</text>
+<text x="442.4" y="267.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">6</text>
+<text x="459.2" y="267.0" textLength="84.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">addresses:</text>
+<text x="551.6" y="267.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">240</text>
+<text x="585.2" y="267.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests</text>
+<text x="660.8" y="267.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">in</text>
+<text x="686.0" y="267.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="702.8" y="267.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">min,</text>
+<text x="744.8" y="267.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">each</text>
+<text x="786.8" y="267.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">6.7</text>
+<text x="816.2" y="267.0" text-anchor="middle" fill="#d5d9e0">×</text>
+<text x="828.8" y="267.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">the</text>
+<text x="862.4" y="267.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">busiest</text>
+<text x="929.6" y="267.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">minute</text>
+<text x="988.4" y="267.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">of</text>
+<text x="1009.4" y="267.0" text-anchor="middle" fill="#d5d9e0">…</text>
+<text x="30.8" y="286.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">20.6</text>
+<text x="72.8" y="286.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#f47067" font-weight="bold">scan</text>
+<text x="114.8" y="286.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#f47067" font-weight="bold">tool</text>
+<text x="198.8" y="286.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">zgrab</text>
+<text x="341.6" y="286.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="286.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">09:33</text>
+<text x="442.4" y="286.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">38</text>
+<text x="467.6" y="286.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests</text>
+<text x="543.2" y="286.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">from</text>
+<text x="585.2" y="286.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="602.0" y="286.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">address,</text>
+<text x="677.6" y="286.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">to</text>
+<text x="702.8" y="286.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="719.6" y="286.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">host</text>
+<text x="30.8" y="305.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">20.3</text>
+<text x="72.8" y="305.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#e0b050">burst</text>
+<text x="198.8" y="305.0" textLength="117.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">2001:db8:31::1</text>
+<text x="341.6" y="305.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="305.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">11:50</text>
+<text x="442.4" y="305.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">240</text>
+<text x="476.0" y="305.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests</text>
+<text x="551.6" y="305.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">in</text>
+<text x="576.8" y="305.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="593.6" y="305.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">min,</text>
+<text x="635.6" y="305.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">240</text>
+<text x="665.0" y="305.0" text-anchor="middle" fill="#d5d9e0">×</text>
+<text x="677.6" y="305.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">its</text>
+<text x="711.2" y="305.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">usual</text>
+<text x="761.6" y="305.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">(1</text>
+<text x="786.8" y="305.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">per</text>
+<text x="820.4" y="305.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">min)</text>
+<text x="30.8" y="324.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">18.8</text>
+<text x="72.8" y="324.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#f47067" font-weight="bold">quiet</text>
+<text x="198.8" y="324.0" textLength="134.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">blog.example.net</text>
+<text x="341.6" y="324.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="324.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12:59</text>
+<text x="442.4" y="324.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12</text>
+<text x="467.6" y="324.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests</text>
+<text x="543.2" y="324.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">at</text>
+<text x="568.4" y="324.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12:00,</text>
+<text x="627.2" y="324.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">usually</text>
+<text x="694.4" y="324.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">150</text>
+<text x="30.8" y="343.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">12.4</text>
+<text x="72.8" y="343.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#e0b050">many</text>
+<text x="114.8" y="343.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#e0b050">agents</text>
+<text x="198.8" y="343.0" textLength="117.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">2001:db8:18::1</text>
+<text x="341.6" y="343.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="343.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12:39</text>
+<text x="442.4" y="343.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">30</text>
+<text x="467.6" y="343.0" textLength="75.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">different</text>
+<text x="551.6" y="343.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">agents</text>
+<text x="610.4" y="343.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">in</text>
+<text x="635.6" y="343.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">30</text>
+<text x="660.8" y="343.0" textLength="75.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests,</text>
+<text x="744.8" y="343.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">in</text>
+<text x="770.0" y="343.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">9</text>
+<text x="786.8" y="343.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">min</text>
+<text x="39.2" y="362.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">9.9</text>
+<text x="72.8" y="362.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#e0b050">unknown</text>
+<text x="140.0" y="362.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#e0b050">host</text>
+<text x="198.8" y="362.0" textLength="84.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">192.0.2.10</text>
+<text x="341.6" y="362.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="362.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">13:44</text>
+<text x="442.4" y="362.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">30</text>
+<text x="467.6" y="362.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests</text>
+<text x="543.2" y="362.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">from</text>
+<text x="585.2" y="362.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">4</text>
+<text x="602.0" y="362.0" textLength="84.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">addresses,</text>
+<text x="694.4" y="362.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">for</text>
+<text x="728.0" y="362.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="744.8" y="362.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">name</text>
+<text x="39.2" y="381.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">8.9</text>
+<text x="72.8" y="381.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#e0b050">odd</text>
+<text x="106.4" y="381.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#e0b050">method</text>
+<text x="198.8" y="381.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">PROPFIND</text>
+<text x="341.6" y="381.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="381.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">13:35</text>
+<text x="442.4" y="381.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">6</text>
+<text x="459.2" y="381.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests</text>
+<text x="534.8" y="381.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">from</text>
+<text x="576.8" y="381.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="593.6" y="381.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">address</text>
+<text x="39.2" y="400.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">8.1</text>
+<text x="72.8" y="400.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#e0b050">script</text>
+<text x="198.8" y="400.0" textLength="126.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">python-requests</text>
+<text x="341.6" y="400.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="400.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">14:13</text>
+<text x="442.4" y="400.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">50</text>
+<text x="467.6" y="400.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests</text>
+<text x="543.2" y="400.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">from</text>
+<text x="585.2" y="400.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="602.0" y="400.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">address,</text>
+<text x="677.6" y="400.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">to</text>
+<text x="702.8" y="400.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="719.6" y="400.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">host</text>
+<text x="39.2" y="419.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">8.0</text>
+<text x="72.8" y="419.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#e0b050">long</text>
+<text x="114.8" y="419.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#e0b050">URLs</text>
+<text x="198.8" y="419.0" textLength="117.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">2001:db8:1a::1</text>
+<text x="341.6" y="419.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="419.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">13:33</text>
+<text x="442.4" y="419.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">4</text>
+<text x="459.2" y="419.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">URLs</text>
+<text x="501.2" y="419.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">of</text>
+<text x="526.4" y="419.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">more</text>
+<text x="568.4" y="419.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">than</text>
+<text x="610.4" y="419.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1,024</text>
+<text x="660.8" y="419.0" textLength="92.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">characters,</text>
+<text x="761.6" y="419.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">in</text>
+<text x="786.8" y="419.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">4</text>
+<text x="803.6" y="419.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests</text>
+<text x="39.2" y="438.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">6.9</text>
+<text x="72.8" y="438.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#e0b050">script</text>
+<text x="198.8" y="438.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">curl</text>
+<text x="341.6" y="438.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="438.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">10:42</text>
+<text x="442.4" y="438.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">20</text>
+<text x="467.6" y="438.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests</text>
+<text x="543.2" y="438.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">from</text>
+<text x="585.2" y="438.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">5</text>
+<text x="602.0" y="438.0" textLength="84.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">addresses,</text>
+<text x="694.4" y="438.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">to</text>
+<text x="719.6" y="438.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="736.4" y="438.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">host</text>
+<text x="39.2" y="457.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">6.2</text>
+<text x="72.8" y="457.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#e0b050">no</text>
+<text x="98.0" y="457.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#e0b050">agent</text>
+<text x="198.8" y="457.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">no</text>
+<text x="224.0" y="457.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">agent</text>
+<text x="341.6" y="457.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="457.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12:41</text>
+<text x="442.4" y="457.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12</text>
+<text x="467.6" y="457.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests</text>
+<text x="543.2" y="457.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">from</text>
+<text x="585.2" y="457.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="602.0" y="457.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">address,</text>
+<text x="677.6" y="457.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">to</text>
+<text x="702.8" y="457.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="719.6" y="457.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">host</text>
+<text x="39.2" y="476.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">4.8</text>
+<text x="72.8" y="476.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#6cb6ff">other</text>
+<text x="123.2" y="476.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#6cb6ff">bot</text>
+<text x="198.8" y="476.0" textLength="84.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">ExampleBot</text>
+<text x="341.6" y="476.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="476.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">13:42</text>
+<text x="442.4" y="476.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">25</text>
+<text x="467.6" y="476.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests</text>
+<text x="543.2" y="476.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">from</text>
+<text x="585.2" y="476.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="602.0" y="476.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">address,</text>
+<text x="677.6" y="476.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">to</text>
+<text x="702.8" y="476.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="719.6" y="476.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">host</text>
+<text x="39.2" y="495.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" opacity="0.6">3.9</text>
+<text x="72.8" y="495.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#e0b050">old</text>
+<text x="106.4" y="495.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#e0b050">browser</text>
+<text x="198.8" y="495.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">old</text>
+<text x="232.4" y="495.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">browsers</text>
+<text x="341.6" y="495.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12-23</text>
+<text x="392.0" y="495.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">12:38</text>
+<text x="442.4" y="495.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">9</text>
+<text x="459.2" y="495.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">requests</text>
+<text x="534.8" y="495.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">from</text>
+<text x="576.8" y="495.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="593.6" y="495.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">address,</text>
+<text x="669.2" y="495.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">to</text>
+<text x="694.4" y="495.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">1</text>
+<text x="711.2" y="495.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">host</text>
+<text x="22.4" y="628.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#57c38a" opacity="0.6">2xx</text>
+<text x="56.0" y="628.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">33,685</text>
+<text x="123.2" y="628.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#6cb6ff">3xx</text>
+<text x="156.8" y="628.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">0</text>
+<text x="182.0" y="628.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#e0b050">4xx</text>
+<text x="215.6" y="628.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">667</text>
+<text x="257.6" y="628.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#f47067" font-weight="bold">5xx</text>
+<text x="291.2" y="628.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">58</text>
+<text x="329.0" y="628.0" text-anchor="middle" fill="#d5d9e0">·</text>
+<text x="341.6" y="628.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">no</text>
+<text x="366.8" y="628.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">route</text>
+<text x="417.2" y="628.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">30</text>
+<text x="455.0" y="628.0" text-anchor="middle" fill="#d5d9e0">·</text>
+<text x="467.6" y="628.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">34,410</text>
+<text x="526.4" y="628.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">shown</text>
+<text x="22.4" y="647.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">enter</text>
+<text x="72.8" y="647.0" textLength="67.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">Requests</text>
+<text x="156.8" y="647.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">?</text>
+<text x="173.6" y="647.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">Kinds</text>
+<text x="232.4" y="647.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">f</text>
+<text x="249.2" y="647.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">Filter</text>
+<text x="316.4" y="647.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">x</text>
+<text x="333.2" y="647.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">Clear</text>
+<text x="392.0" y="647.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">4</text>
+<text x="408.8" y="647.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">4xx</text>
+<text x="450.8" y="647.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">5</text>
+<text x="467.6" y="647.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">5xx</text>
+<text x="509.6" y="647.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">n</text>
+<text x="526.4" y="647.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">No</text>
+<text x="551.6" y="647.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">route</text>
+<text x="610.4" y="647.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">t</text>
+<text x="627.2" y="647.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">Time</text>
+<text x="677.6" y="647.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">s</text>
+<text x="694.4" y="647.0" textLength="58.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">Summary</text>
+<text x="770.0" y="647.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">g</text>
+<text x="786.8" y="647.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">Group</text>
+<text x="837.2" y="647.0" textLength="16.8" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">by</text>
+<text x="870.8" y="647.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">F</text>
+<text x="887.6" y="647.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">Follow</text>
+<text x="954.8" y="647.0" textLength="8.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0" font-weight="bold">r</text>
+<text x="971.6" y="647.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#d5d9e0">Reload</text>
+</g>
+</svg>
