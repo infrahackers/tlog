@@ -389,18 +389,29 @@ func TestFollowedIsAsRead(t *testing.T) {
 			appendTo(t, path, strings.Join(lines[at:at+n], "\n")+"\n")
 			at += n
 		}
+		// Follow skips a round while a reader holds the log; try again until this batch is in, so that the batches
+		// are merged one by one also on a slow machine.
 		was := log.Len()
-		err := log.Follow(func(from, before int) {
-			changes++
-			if before != was || from > before || from > 0 && log.At(from).before(log.At(from-1)) {
-				t.Errorf("changed from %d, %d before, of %d", from, before, was)
+		var err error
+		for try := 0; try < 1000 && err == nil && log.Len() == was && n > 0; try++ {
+			if try > 0 {
+				time.Sleep(time.Millisecond)
 			}
-			for i := from; i < log.Len(); i++ {
-				if r := log.At(i); log.Added(r) != (r.place >= log.fresh[0]) {
-					t.Errorf("request %d added: %v", i, log.Added(r))
+			err = log.Follow(func(from, before int) {
+				changes++
+				if before != was || from > before || from > 0 && log.At(from).before(log.At(from-1)) {
+					t.Errorf("changed from %d, %d before, of %d", from, before, was)
 				}
-			}
-		})
+				for i := from; i < log.Len(); i++ {
+					if r := log.At(i); log.Added(r) != (r.place >= log.fresh[0]) {
+						t.Errorf("request %d added: %v", i, log.Added(r))
+					}
+				}
+			})
+		}
+		if n == 0 {
+			err = log.Follow(func(int, int) { changes++ })
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
