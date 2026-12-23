@@ -30,21 +30,31 @@ func TestPatterns(t *testing.T) {
 	if os.Getenv("TLOG_SHOW") != "" {
 		t.Log("\n" + s)
 	}
-	for _, want := range []string{"Patterns · 18 findings", "scanner", "203.0.113.7", "DE", "38 paths, 38 × 4xx, 8 attack paths, in 3 min",
+	for _, want := range []string{"Patterns · 23 findings", "overload", "scraper", "300 pages, 0 assets, no referrer, 1 per 2 s, for 9 min",
+		"burst", "240 requests in 1 min, 240× its usual (1 per min)", "quiet", "usually 150", "scanner", "203.0.113.7", "DE", "38 paths, 38 × 4xx, 8 attack paths, in 3 min",
 		"login attempts", "AI crawler", "240 requests from 12 addresses, to 4 hosts", "enter Requests", "? Kinds", "q Quit"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in\n%s", want, s)
 		}
 	}
-	if m.tab != tabPatterns || len(m.found) != 18 || strings.Contains(s, "p Patterns") {
+	if m.tab != tabPatterns || len(m.found) != 23 || strings.Contains(s, "p Patterns") {
 		t.Fatalf("tab %d, %d findings", m.tab, len(m.found))
 	}
 	// The kinds, and back.
 	press(m, "?")
-	if s := screen(m); !strings.Contains(s, "the kinds of findings") || !strings.Contains(s, "Rules of thumb") ||
-		!strings.Contains(s, "old browser") || strings.Contains(s, "203.0.113.7") {
+	if s := screen(m); !strings.Contains(s, "the kinds of findings") || !strings.Contains(s, "↑ ↓ for the rest") ||
+		!strings.Contains(s, "scraper") || strings.Contains(s, "203.0.113.7") || strings.Contains(s, "Rules of thumb") {
 		t.Errorf("the kinds:\n%s", s)
 	}
+	press(m, "up", "down", "end")
+	if s := screen(m); !strings.Contains(s, "Rules of thumb") || !strings.Contains(s, "old browser") || strings.Contains(s, "login attempts") {
+		t.Errorf("the end of the kinds:\n%s", s)
+	}
+	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 50} })
+	if s := screen(m); !strings.Contains(s, "Rules of thumb") || !strings.Contains(s, "login attempts") || strings.Contains(s, "for the rest") {
+		t.Errorf("the kinds in a high window:\n%s", s)
+	}
+	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 30} })
 	if os.Getenv("TLOG_SHOW") != "" {
 		t.Log("\n" + screen(m))
 	}
@@ -52,8 +62,8 @@ func TestPatterns(t *testing.T) {
 	if m.tab != tabPatterns || m.filterText != "" || m.foundHelp {
 		t.Fatalf("tab %d, %q", m.tab, m.filterText)
 	}
-	// Enter shows the requests behind a finding: the third is the scanner.
-	press(m, "down", "down")
+	// Enter shows the requests behind a finding: the fourth is the scanner.
+	press(m, "down", "down", "down")
 	f := m.found[m.foundList.cursor]
 	if f.Kind != patterns.Scanner || f.Who != "203.0.113.7" {
 		t.Fatalf("%+v", f)
@@ -67,22 +77,26 @@ func TestPatterns(t *testing.T) {
 	if len(m.found) != 2 || m.found[0].Kind != patterns.Scanner || m.found[1].Kind != patterns.ScanTool || m.foundList.cursor != 1 {
 		t.Fatalf("%+v", m.found)
 	}
-	press(m, "enter")
+	press(m, "home", "down", "enter")
 	if m.filterText != "client:203.0.113.7 ua:zgrab" || len(m.view) != f.Requests {
 		t.Errorf("%q, %d requests", m.filterText, len(m.view))
 	}
 	// Each finding's filter can be used, and shows its requests.
-	for i := range 18 {
-		m, _ := browserOn(t, "", writeDemo)
-		press(m, "p")
+	m, _ = browserOn(t, "", writeDemo)
+	for i := range 23 {
+		press(m, "p", "home")
 		for range i {
 			press(m, "down")
+		}
+		if len(m.found) != 23 || m.tab != tabPatterns {
+			t.Fatalf("%d findings on tab %d", len(m.found), m.tab)
 		}
 		f := m.found[i]
 		press(m, "enter")
 		if m.notice != "" || m.tab != tabRequests || len(m.view) != f.Requests {
 			t.Errorf("%s %s: %q shows %d requests, not %d (%s)", f.Kind, f.Who, m.filterText, len(m.view), f.Requests, m.notice)
 		}
+		run(m, m.setFilter(""))
 	}
 	// p again goes back to the requests; a filter with nothing in it has no findings.
 	m, _ = browserOn(t, "status:599", writeDemo)
@@ -102,7 +116,7 @@ func TestPatterns(t *testing.T) {
 		t.Errorf("a narrow window:\n%s", s)
 	}
 	press(m, "end")
-	if m.foundList.cursor != 17 || !strings.Contains(screen(m), "old browser") {
+	if m.foundList.cursor != 22 || !strings.Contains(screen(m), "old browser") {
 		t.Errorf("the last finding:\n%s", screen(m))
 	}
 }

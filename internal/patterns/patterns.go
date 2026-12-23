@@ -28,6 +28,10 @@ const (
 	_ Kind = iota
 	Scanner
 	Logins
+	Overload
+	Scraper
+	Burst
+	Quiet
 	ScanTool
 	ManyAgents
 	OddMethod
@@ -57,6 +61,16 @@ var Kinds = [kinds]About{
 		" have (wp-login.php and such that got a 4xx), or for many different paths that nearly all aren't there"},
 	Logins: {"login attempts", 9, "many POSTs to a login page that failed: a 401, 403 or 429, or a 200 that the" +
 		" client didn't follow up with any other request"},
+	Overload: {"overload", 8, "a host with far more requests in an hour than it usually has in that hour, or far more" +
+		" 5xx or slow answers; usual is the same hour on the other days, or its median hour when fewer than two" +
+		" such days are loaded"},
+	Scraper: {"scraper", 7, "reads many different pages at a steady pace, without the style sheets, scripts and" +
+		" pictures a browser loads with them and mostly without a referrer; crawlers that name themselves are left" +
+		" to their own kind"},
+	Burst: {"burst", 6, "a client, or the addresses of a network together, with far more requests in one minute" +
+		" than in its other minutes, or than other clients ever have"},
+	Quiet: {"quiet", 6, "a host that's usually busy in an hour and got next to nothing: it may be down, or" +
+		" unreachable"},
 	ScanTool: {"scan tool", 8, "the agent is that of a program made to look for weak spots"},
 	ManyAgents: {"many agents", 5, "one address with many different agents and few requests with each: an agent" +
 		" that's made up anew each time; a large office or a proxy can look the same"},
@@ -144,6 +158,7 @@ type client struct {
 	agentBits   uint64 // a bit for each agent it had, of 64: at least as many agents as bits
 	lastAgent   uint32
 	group       uint32 // the agent group of its last request
+	crawler     bool   // it named itself as a crawler or a bot
 	actor       uint32 // who its paths are counted for, counted from 1
 	first, last int64
 	pending     bool // its last request was a login that got a 200: failed, unless something else follows
@@ -291,6 +306,10 @@ func Find(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
 			if c.group != g {
 				c.group = g
 				group.clients[r.Client] = struct{}{}
+				switch group.kind {
+				case AICrawler, SEOCrawler, SearchCrawler, OtherBot:
+					c.crawler = true
+				}
 			}
 			if group.lastHost != r.Host || group.requests == 1 {
 				group.lastHost = r.Host
@@ -587,6 +606,9 @@ func Find(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
 			Last: f.last, Filter: summary.Term("host", host),
 		})
 	}
+
+	// What takes knowing what's usual: scrapers, bursts, and hosts that are overloaded or quiet.
+	found = append(found, baselines(log, view, index, clients, paths, methods, country)...)
 
 	slices.SortFunc(found, func(a, b Finding) int {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(b.Requests, a.Requests), cmp.Compare(a.Kind, b.Kind),

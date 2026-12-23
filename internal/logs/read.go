@@ -230,6 +230,9 @@ func (p *parser) lines(data []byte, source int, base int64, growing bool, out []
 type source struct {
 	index   int
 	growing bool // a file that isn't gzipped: its last line may not be whole yet
+	// counted, when there's progress to tell, adds the bytes read of the file; bytes is how many of this one.
+	counted *atomic.Int64
+	bytes   int64
 
 	mu      sync.Mutex
 	next    int
@@ -271,8 +274,18 @@ func (s *source) done(seq int, result read) {
 	}
 }
 
-// Progress is told how many inputs are read and how many requests were found so far.
-type Progress func(done, inputs, requests int)
+// Progress is how far reading is: Read tells it a few times a second, and when an input is done.
+type Progress struct {
+	Done, Inputs int // inputs read, of all
+	Requests     int // found so far
+	// Read is how many bytes of the files were read (of a gzipped file: before unpacking), of Size, all their
+	// sizes together. Size is 0 when that isn't known: from standard input. A file that grows while it's read
+	// can take Read past Size.
+	Read, Size int64
+}
+
+// progressEvery is how often Read tells how far it is.
+const progressEvery = 100 * time.Millisecond
 
 // Options are what Read can be asked.
 type Options struct {
@@ -280,7 +293,7 @@ type Options struct {
 	// 0 for no limit), while reading, so that they take no memory. A file that was last written before Since
 	// isn't read at all: a line is written when its request ends, so none of its requests started later.
 	Since, Until int64
-	Progress     Progress
+	Progress     func(Progress)
 	// Country gives the code of the country of a client, "" for none; nil when there's no country database. It's
 	// called once for each different client.
 	Country func(client string) string
@@ -333,9 +346,20 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 	var readers sync.WaitGroup
 	var mu sync.Mutex
 	done := 0
+	var bytesRead atomic.Int64
+	sizes, size := make([]int64, len(inputs)), int64(0)
+	if options.Progress != nil {
+		size = inputSizes(inputs, sizes)
+	}
+	report := func() { // with mu held
+		options.Progress(Progress{Done: done, Inputs: len(inputs), Requests: int(total.Load()), Read: bytesRead.Load(), Size: size})
+	}
 	limit := make(chan struct{}, procs)
 	for i, in := range inputs {
 		sources[i] = &source{index: i, growing: !in.Stdin() && !in.gzipped()}
+		if options.Progress != nil {
+			sources[i].counted = &bytesRead
+		}
 		readers.Add(1)
 		go func() {
 			defer readers.Done()
@@ -343,12 +367,33 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 			defer func() { <-limit }()
 			sources[i].read(ctx, in, stdin, options.Since, work)
 			if options.Progress != nil {
+				// What wasn't read of it (left out for since:, gone, cut short) counts as done.
+				bytesRead.Add(max(sizes[i]-sources[i].bytes, 0))
 				mu.Lock()
 				done++
-				options.Progress(done, len(inputs), int(total.Load()))
+				report()
 				mu.Unlock()
 			}
 		}()
+	}
+	if options.Progress != nil {
+		stop, stopped := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(stopped)
+			tick := time.NewTicker(progressEvery)
+			defer tick.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-tick.C:
+					mu.Lock()
+					report()
+					mu.Unlock()
+				}
+			}
+		}()
+		defer func() { close(stop); <-stopped }()
 	}
 	readers.Wait()
 	close(work)
@@ -425,8 +470,11 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 		}
 		defer f.Close()
 		file, reader = f, f
+		if s.counted != nil {
+			reader = &counter{r: f, source: s}
+		}
 		if in.gzipped() {
-			z, err := gzip.NewReader(bufio.NewReaderSize(f, fileRead))
+			z, err := gzip.NewReader(bufio.NewReaderSize(reader, fileRead))
 			if err != nil {
 				s.note = fmt.Sprintf("%s: %v", name, err)
 				return
@@ -463,4 +511,37 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 			s.file = info
 		}
 	}
+}
+
+// counter counts the bytes read of a source's file, for Progress.
+type counter struct {
+	r      io.Reader
+	source *source
+}
+
+func (c *counter) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.source.bytes += int64(n)
+	c.source.counted.Add(int64(n))
+	return n, err
+}
+
+// inputSizes puts the size of each input's file in sizes and gives them together; 0 when one is standard input,
+// whose size isn't known. A file that can't be looked at counts as 0: reading it says why.
+func inputSizes(inputs []Input, sizes []int64) int64 {
+	var total int64
+	for i, in := range inputs {
+		if in.Stdin() {
+			return 0
+		}
+		stat := os.Stat
+		if in.listed {
+			stat = os.Lstat
+		}
+		if info, err := stat(in.Path); err == nil && info.Mode().IsRegular() {
+			sizes[i] = info.Size()
+			total += sizes[i]
+		}
+	}
+	return total
 }

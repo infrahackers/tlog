@@ -13,12 +13,22 @@ import (
 
 func (m *Model) patternsKey(k string) tea.Cmd {
 	if k == "?" {
-		m.foundHelp = !m.foundHelp
+		m.foundHelp, m.helpTop = !m.foundHelp, 0
 		return nil
 	}
 	if m.foundHelp {
-		if k == "esc" || k == "enter" {
+		last := max(len(m.helpLines())-(m.contentHeight()-2), 0)
+		switch k {
+		case "esc", "enter":
 			m.foundHelp = false
+		case "up", "k":
+			m.helpTop = max(m.helpTop-1, 0)
+		case "down", "j":
+			m.helpTop = min(m.helpTop+1, last)
+		case "pgup", "home":
+			m.helpTop = 0
+		case "pgdown", "space", "end":
+			m.helpTop = last
 		}
 		return nil
 	}
@@ -44,10 +54,10 @@ func (m *Model) patternsKey(k string) tea.Cmd {
 	return nil
 }
 
-// kindStyle colours a kind by what it is: what attacks in red, what's odd in yellow, crawlers in blue.
+// kindStyle colours a kind by what it is: what attacks or breaks in red, what's odd in yellow, crawlers in blue.
 func kindStyle(kind patterns.Kind) lipgloss.Style {
 	switch kind {
-	case patterns.Scanner, patterns.Logins, patterns.ScanTool:
+	case patterns.Scanner, patterns.Logins, patterns.ScanTool, patterns.Overload, patterns.Scraper, patterns.Quiet:
 		return red
 	case patterns.AICrawler, patterns.SEOCrawler, patterns.SearchCrawler, patterns.OtherBot:
 		return blue
@@ -117,9 +127,19 @@ func (m *Model) patternsView() []string {
 	return lines
 }
 
-// patternsHelp explains the kinds of findings, and how they're ranked.
+// patternsHelp explains the kinds of findings, and how they're ranked: as much of it as fits, from helpTop on.
 func (m *Model) patternsHelp() []string {
-	lines := []string{bold.Render(" Patterns · the kinds of findings") + muted.Render(" · ? or esc goes back"), ""}
+	title := bold.Render(" Patterns · the kinds of findings") + muted.Render(" · ? or esc goes back")
+	lines, room := m.helpLines(), m.contentHeight()-2
+	if len(lines) > room {
+		title += muted.Render(" · ↑ ↓ for the rest")
+	}
+	top := min(m.helpTop, max(len(lines)-room, 0))
+	return append([]string{title, ""}, lines[top:]...)
+}
+
+func (m *Model) helpLines() []string {
+	var lines []string
 	width := max(m.width-22, 30)
 	for kind := patterns.Kind(1); int(kind) < len(patterns.Kinds); kind++ {
 		about := patterns.Kinds[kind]

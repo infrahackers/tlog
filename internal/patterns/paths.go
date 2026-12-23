@@ -1,6 +1,9 @@
 package patterns
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // This file is the list of paths that tell something about a request. A path is looked at once for each different
 // path of a log, in lower case, with its query.
@@ -54,7 +57,62 @@ const (
 	pathProbe                    // one of ProbePaths is in it
 	pathLogin                    // it's one of LoginPaths
 	pathLong
+	pathAsset // what a page loads: a style sheet, a script, a picture, a font
+	pathData  // what a program asks for: an API, a feed
 )
+
+// A page is what a person reads: any path that isn't an asset and isn't data. What a path is, is told from its
+// extension and from its shape; the path's query isn't looked at.
+
+// AssetExtensions are the extensions of what a page loads by itself. A browser that shows a page asks for these
+// too; something that only wants the text doesn't.
+var AssetExtensions = []string{
+	".css", ".js", ".mjs", ".map", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico", ".bmp",
+	".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp4", ".webm", ".mp3", ".ogg", ".wav", ".webmanifest",
+}
+
+// AssetFolders are the folders that sites keep those in, at the start of the path or further on.
+var AssetFolders = []string{
+	"/static/", "/assets/", "/_next/", "/_nuxt/", "/dist/", "/build/", "/fonts/", "/images/", "/img/", "/css/",
+	"/js/", "/media/", "/wp-content/themes/", "/wp-includes/",
+}
+
+// DataExtensions and DataFolders are what programs ask for: APIs and feeds. A client that only asks for these is
+// an API client, not a reader, and a site that only has these has no pages to scrape.
+var (
+	DataExtensions = []string{".json", ".xml", ".rss", ".atom", ".txt", ".csv", ".ics"}
+	DataFolders    = []string{"/api/", "/graphql", "/rest/", "/rpc/", "/wp-json/", "/feed", "/v1/", "/v2/", "/v3/",
+		"/.well-known/", "/health", "/metrics", "/ping"}
+)
+
+// shape tells whether a path (in lower case, without its query) is an asset or data.
+func shape(bare string) uint8 {
+	name := bare[strings.LastIndexByte(bare, '/')+1:]
+	if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
+		extension := name[dot:]
+		if slices.Contains(AssetExtensions, extension) {
+			return pathAsset
+		}
+		if slices.Contains(DataExtensions, extension) {
+			return pathData
+		}
+	}
+	for _, folder := range DataFolders {
+		if strings.Contains(bare, folder) {
+			return pathData
+		}
+	}
+	for _, folder := range AssetFolders {
+		if strings.Contains(bare, folder) {
+			return pathAsset
+		}
+	}
+	return 0
+}
+
+// Asset reports whether a path is something a page loads; Data, whether it's what a program asks for.
+func Asset(path string) bool { return classify(path)&pathAsset != 0 }
+func Data(path string) bool  { return classify(path)&pathData != 0 }
 
 // parts has the attack and probe paths by the character they start with, so that a path is gone through once:
 // at each of its characters only the few parts that start with it are tried.
@@ -94,6 +152,7 @@ func classify(path string) uint8 {
 	if class&pathAttack != 0 {
 		class &^= pathProbe
 	}
+	class |= shape(bare)
 	bare = strings.TrimRight(bare, "/")
 	for _, login := range LoginPaths {
 		if strings.HasSuffix(bare, login) {

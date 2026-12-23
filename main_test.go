@@ -13,6 +13,7 @@ import (
 	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/mmdb/mmdbtest"
+	"github.com/infrahackers/tlog/internal/patterns"
 	"github.com/infrahackers/tlog/internal/sample"
 )
 
@@ -360,5 +361,113 @@ func TestCountries(t *testing.T) {
 		if code, _, errOut := runMain("", args...); code != 2 || !strings.Contains(errOut, want) {
 			t.Errorf("%v: %d %q", args, code, errOut)
 		}
+	}
+}
+
+func TestPatterns(t *testing.T) {
+	dir := t.TempDir()
+	lines := patterns.Demo(time.Date(2026, 12, 23, 12, 17, 0, 0, time.UTC), 1)
+	if err := os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runMain("", "patterns", dir)
+	found := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if code != 0 || len(found) != 23 || errOut != "" {
+		t.Fatalf("%d, %d findings, %q\n%s", code, len(found), errOut, out)
+	}
+	for _, want := range []string{
+		" 27.9  scanner         203.0.113.7       ", "  38 paths, 38 × 4xx, 8 attack paths, in 3 min\n",
+		" 24.3  scraper         2001:db8:30::1    ", "  300 pages, 0 assets, no referrer, 1 per 2 s, for 9 min\n",
+		"  overload        api.example.net   ", " (420 requests, usually 30), 5xx 14 % (usually 0 %)\n",
+		"  quiet           blog.example.net  ", "  240 requests in 1 min, 240× its usual (1 per min)\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	if !strings.HasPrefix(found[0], " 34.8  scanner         198.51.100.0/24   20") || !strings.Contains(found[22], "old browser") {
+		t.Errorf("the first and the last:\n%s\n%s", found[0], found[22])
+	}
+	// From a score on, with a filter, and with nothing to find: 0 each time.
+	code, out, _ = runMain("", "patterns", "--min-score", "25", dir)
+	if n := strings.Count(out, "\n"); code != 0 || n != 5 || strings.Contains(out, "scraper") {
+		t.Errorf("from 25: %d, %d findings\n%s", code, n, out)
+	}
+	code, out, _ = runMain("", "patterns", "-f", "client:203.0.113.7", "--min-score=20.6", dir)
+	if code != 0 || strings.Count(out, "\n") != 2 || !strings.Contains(out, "scan tool") {
+		t.Errorf("one client: %d\n%s", code, out)
+	}
+	for _, args := range [][]string{{"patterns", "-f", "status:599", dir}, {"patterns", "--min-score", "1000", dir}} {
+		if code, out, errOut := runMain("", args...); code != 0 || out != "" || errOut != "" {
+			t.Errorf("%v: %d %q %q", args, code, out, errOut)
+		}
+	}
+	// With a country database: a column for the country, and whose data it is.
+	code, out, _ = runMain("", "patterns", "--geoip", database(t, map[string]any{"database_type": "DBIP-Country-Lite"}), dir)
+	if code != 0 || !strings.Contains(out, "  scanner         203.0.113.7       DE  20") ||
+		!strings.Contains(out, "  quiet           blog.example.net      20") || !strings.HasSuffix(out, "\nIP Geolocation by DB-IP\n") {
+		t.Errorf("with countries: %d\n%s", code, out)
+	}
+	for want, args := range map[string][]string{
+		"--min-score needs a number": {"patterns", "--min-score", "high", dir},
+		"is for tlog patterns":       {"list", "--min-score", "3", dir},
+		"needs a value":              {"patterns", "--min-score"},
+	} {
+		if code, _, errOut := runMain("", args...); code != 2 || !strings.Contains(errOut, want) {
+			t.Errorf("%v: %d %q", args, code, errOut)
+		}
+	}
+	if _, out, _ := runMain("", "help"); !strings.Contains(out, "tlog patterns [OPTIONS]") || !strings.Contains(out, "--min-score N") {
+		t.Error(out)
+	}
+}
+
+// A path that many clients asked for keeps the paths of "Paths with most 4xx" in one column.
+func TestSummaryWideClients(t *testing.T) {
+	var lines strings.Builder
+	when := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	for i := range 12000 {
+		client := fmt.Sprintf("2001:db8::%x", i+1)
+		lines.WriteString(sample.Line(when, client, "www.example.org", "site-1", "GET", "/missing", 404, "x", "", nil) + "\n")
+	}
+	for i := range 3 {
+		lines.WriteString(sample.Line(when, "192.0.2.1", "www.example.org", "site-1", "GET", fmt.Sprintf("/gone-%d", i), 404, "x", "", nil) + "\n")
+	}
+	code, out, errOut := runMain(lines.String(), "summary", "-")
+	if code != 0 {
+		t.Fatalf("%d %s", code, errOut)
+	}
+	_, part, _ := strings.Cut(out, "Paths with most 4xx\n")
+	part, _, _ = strings.Cut(part, "\n\n")
+	starts := map[int]bool{}
+	for _, line := range strings.Split(part, "\n") {
+		starts[strings.Index(line, "/")] = true
+	}
+	if len(starts) != 1 || !strings.Contains(part, "12000 clients  /missing") {
+		t.Errorf("the paths don't start in one column:\n%s", part)
+	}
+}
+
+// The bar writes over its own line and clears it; before barDelay it shows nothing, and off a terminal there's none.
+func TestReadingBar(t *testing.T) {
+	if newReadingBar(&bytes.Buffer{}) != nil {
+		t.Error("a bar on a buffer")
+	}
+	var out bytes.Buffer
+	b := &readingBar{w: &out, width: 40, start: time.Now()}
+	b.show(logs.Progress{Done: 1, Inputs: 2, Read: 50, Size: 100})
+	b.clear()
+	if out.Len() != 0 {
+		t.Errorf("shown too soon: %q", out.String())
+	}
+	b.start = time.Now().Add(-time.Second)
+	b.show(logs.Progress{Done: 1, Inputs: 2, Requests: 1234, Read: 50, Size: 100})
+	line := out.String()
+	if !strings.HasPrefix(line, "\r") || !strings.HasSuffix(line, "\x1b[K") || len([]rune(strings.Trim(line, "\r\x1b[K"))) > 39 {
+		t.Errorf("%q", line)
+	}
+	b.clear()
+	if !strings.HasSuffix(out.String(), "\r\x1b[K") {
+		t.Errorf("not cleared: %q", out.String())
 	}
 }

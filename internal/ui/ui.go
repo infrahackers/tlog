@@ -5,7 +5,6 @@ package ui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/netip"
 	"slices"
@@ -171,6 +170,7 @@ type Model struct {
 	foundGen   int // the filter the findings are for; -1 when there are none
 	foundList  list
 	foundHelp  bool // the kinds are explained in place of the findings
+	helpTop    int  // the first line of that which is shown
 
 	details *details
 
@@ -280,9 +280,9 @@ func (m *Model) load() tea.Cmd {
 		if countries != nil {
 			country = countries.Of
 		}
-		log, err := logs.Read(inputs, stdin, logs.Options{Since: since, Context: ctx, Country: country, Progress: func(done, total, requests int) {
+		log, err := logs.Read(inputs, stdin, logs.Options{Since: since, Context: ctx, Country: country, Progress: func(p logs.Progress) {
 			select {
-			case ch <- progressMsg{id, fmt.Sprintf("reading: %d of %d files, %s requests", done, total, comma(requests))}:
+			case ch <- progressMsg{id, Reading(p)}:
 			default:
 			}
 		}})
@@ -630,6 +630,13 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "t":
 		m.rangeIndex = (m.rangeIndex + 1) % len(Ranges)
 		return m.apply()
+	case "x":
+		if m.filterText == "" && m.rangeIndex == 0 {
+			return nil
+		}
+		// The whole filter and the time range: back to all the requests.
+		m.rangeIndex = 0
+		return m.setFilter("")
 	case "s":
 		if m.tab == tabSummary {
 			m.tab = tabRequests

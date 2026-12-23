@@ -10,8 +10,8 @@ import (
 	"github.com/infrahackers/tlog/internal/sample"
 )
 
-// Demo makes up requests that have each of the patterns, as Traefik lines in the order they started, in the hours
-// before a moment: to try the Patterns tab on, and for the tests. The clients are from the ranges that are for
+// Demo makes up requests that have each of the patterns, as Traefik lines in the order they started, in the three
+// days before a moment, most of them in its last six hours: to try the Patterns tab on, and for the tests. The clients are from the ranges that are for
 // documentation; the crawlers' agents are made from the list here.
 func Demo(until time.Time, seed uint64) []string {
 	rng := rand.New(rand.NewPCG(seed, seed))
@@ -38,14 +38,53 @@ func Demo(until time.Time, seed uint64) []string {
 		}
 		panic("no such crawler")
 	}
-	// Visitors.
-	for i := range 600 {
-		status := 200
-		if i%25 == 0 {
-			status = 404
+	// Visitors, for three days: someone asks for a page, mostly from another one, and the browser
+	// for what the page needs. The shop is the busiest. One hour today the blog gets nothing, and one hour the API
+	// gets ten times its share, with errors.
+	thisHour := until.Truncate(time.Hour)
+	quiet, busy := thisHour.Add(-2*time.Hour), thisHour.Add(-3*time.Hour)
+	visit := func(when time.Time, host [2]string, status int) {
+		client := sample.Visitors[rng.IntN(len(sample.Visitors))]
+		agent := sample.Agents[rng.IntN(2)]
+		referrer := ""
+		if rng.IntN(4) > 0 {
+			referrer = "https://" + host[0] + "/"
 		}
-		add(time.Duration(i)*36*time.Second, sample.Visitors[rng.IntN(len(sample.Visitors))], sample.Hosts[rng.IntN(4)], "GET",
-			sample.Pages[rng.IntN(len(sample.Pages))], status, sample.Agents[rng.IntN(2)])
+		page := sample.Pages[rng.IntN(6)]
+		if host == sample.Hosts[3] {
+			out = append(out, timed{when, sample.Line(when, client, host[0], host[1], "GET", "/v1/items", status, agent, "", rng)})
+			return
+		}
+		out = append(out, timed{when, sample.Line(when, client, host[0], host[1], "GET", page, status, agent, referrer, rng)})
+		for _, asset := range sample.Pages[6:] {
+			out = append(out, timed{when.Add(200 * time.Millisecond),
+				sample.Line(when.Add(200*time.Millisecond), client, host[0], host[1], "GET", asset, 200, agent, "https://"+host[0]+page, rng)})
+		}
+	}
+	for at := thisHour.Add(-3 * 24 * time.Hour); at.Before(until); at = at.Add(time.Hour) {
+		for i, host := range sample.Hosts {
+			visits := []int{40, 50, 50, 30}[i]
+			if host == sample.Hosts[2] && at.Equal(quiet) {
+				continue
+			}
+			if host == sample.Hosts[3] && at.Equal(busy) {
+				visits = 400
+			}
+			for v := range visits {
+				when := at.Add(time.Duration(rng.Float64() * float64(time.Hour)))
+				if !when.Before(until) {
+					continue
+				}
+				status := 200
+				if rng.IntN(25) == 0 {
+					status = 404
+				}
+				if visits == 400 && v%7 == 0 {
+					status = 503
+				}
+				visit(when, host, status)
+			}
+		}
 	}
 	// A scanner that goes through a list of paths in four minutes.
 	probes := []string{"/.env", "/.git/config", "/wp-login.php", "/phpmyadmin/", "/.aws/credentials", "/backup.zip", "/old/",
@@ -120,6 +159,24 @@ func Demo(until time.Time, seed uint64) []string {
 	for i := range 30 {
 		add(5*time.Hour+time.Duration(i)*30*time.Second, fmt.Sprintf("2001:db8:1b::%x", 1+i%4), [2]string{sample.NoRouteHost, ""},
 			"GET", "/", 404, browser)
+	}
+	// A scraper: a page every two seconds for ten minutes, and nothing that a browser would load with them.
+	for i := range 300 {
+		add(90*time.Minute+time.Duration(i)*2*time.Second+time.Duration(rng.IntN(300))*time.Millisecond, "2001:db8:30::1", shop,
+			"GET", fmt.Sprintf("/product/%d", 1000+i), 200, browser)
+	}
+	// Bursts: a client that asks now and then, and then 240 times in a minute; and six addresses of a network
+	// that each ask 40 times in the same minute.
+	for i := range 20 {
+		add(time.Duration(i)*9*time.Minute, "2001:db8:31::1", site, "GET", "/static/app.css", 200, browser)
+	}
+	spike := start.Add(200 * time.Minute).Truncate(time.Minute).Sub(start)
+	for i := range 240 {
+		add(spike+time.Duration(i)*200*time.Millisecond, "2001:db8:31::1", site, "GET", "/static/app.css", 200, browser)
+	}
+	for i := range 240 {
+		add(spike+30*time.Minute+time.Duration(i)*200*time.Millisecond, fmt.Sprintf("2001:db8:32:%x::1", i%6), site, "GET",
+			"/static/logo.png", 200, browser)
 	}
 	slices.SortStableFunc(out, func(a, b timed) int { return a.when.Compare(b.when) })
 	lines := make([]string, len(out))

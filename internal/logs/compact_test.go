@@ -3,6 +3,7 @@ package logs
 import (
 	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -320,10 +321,57 @@ func TestProgress(t *testing.T) {
 	dir := t.TempDir()
 	sample.Write(dir, 50, 3, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), 1)
 	inputs, _ := Inputs([]string{dir})
+	var size int64
+	for _, in := range inputs {
+		info, _ := os.Stat(in.Path)
+		size += info.Size()
+	}
 	var seen []int
-	log, _ := Read(inputs, nil, Options{Progress: func(done, inputs, requests int) { seen = append(seen, done, inputs) }})
-	if !slices.Equal(seen, []int{1, 3, 2, 3, 3, 3}) || log.Len() != 150 {
-		t.Errorf("progress %v", seen)
+	var last Progress
+	log, _ := Read(inputs, nil, Options{Progress: func(p Progress) {
+		if len(seen) == 0 || seen[len(seen)-1] != p.Done {
+			seen = append(seen, p.Done)
+		}
+		if p.Inputs != 3 || p.Size != size || p.Read < last.Read || p.Read > size || p.Requests < last.Requests {
+			t.Errorf("progress %+v after %+v", p, last)
+		}
+		last = p
+	}})
+	if !slices.Equal(seen, []int{1, 2, 3}) && !slices.Equal(seen, []int{0, 1, 2, 3}) || last.Read != size || log.Len() != 150 {
+		t.Errorf("progress %v, last %+v", seen, last)
+	}
+}
+
+// Bytes of a gzipped file are counted before unpacking, and a file left out for since: counts as read.
+func TestProgressBytes(t *testing.T) {
+	dir := t.TempDir()
+	start := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	sample.Write(dir, 200, 3, start, 1)
+	names, _ := filepath.Glob(filepath.Join(dir, "*"))
+	slices.Sort(names)
+	var buf bytes.Buffer
+	z := gzip.NewWriter(&buf)
+	data, _ := os.ReadFile(names[0])
+	z.Write(data)
+	z.Close()
+	os.WriteFile(names[0]+".gz", buf.Bytes(), 0o644)
+	os.Remove(names[0])
+	old := start.Add(-48 * time.Hour)
+	os.Chtimes(names[1], old, old)
+	inputs, _ := Inputs([]string{dir})
+	var size int64
+	for _, in := range inputs {
+		info, _ := os.Stat(in.Path)
+		size += info.Size()
+	}
+	var last Progress
+	Read(inputs, nil, Options{Since: start.Add(-time.Hour).UnixNano(), Progress: func(p Progress) { last = p }})
+	if last.Done != 3 || last.Size != size || last.Read != size {
+		t.Errorf("%+v, size %d", last, size)
+	}
+	Read([]Input{{Path: "-"}}, strings.NewReader(""), Options{Progress: func(p Progress) { last = p }})
+	if last.Size != 0 || last.Done != 1 {
+		t.Errorf("standard input: %+v", last)
 	}
 }
 

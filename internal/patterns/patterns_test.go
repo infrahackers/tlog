@@ -232,12 +232,20 @@ func TestScore(t *testing.T) {
 func TestDemo(t *testing.T) {
 	log := logOf(t, Demo(noon, 1))
 	found := Find(log, all(log), nobody)
+	clock := func(hoursBefore int) string {
+		return noon.Add(-time.Duration(hoursBefore) * time.Hour).Local().Format("15:04")
+	}
 	want := []string{
 		"scanner 198.51.100.0/24: 5 addresses: 4 paths, 20 × 4xx, 4 attack paths, in 12 min",
+		"overload api.example.net: 14× its usual at " + clock(3) + " (421 requests, usually 30), 5xx 14 % (usually 0 %)",
 		"login attempts 2001:db8:5::/48: 9 addresses: 45 POSTs to a login page, 45 failed, in 3 min",
 		"scanner 203.0.113.7: 38 paths, 38 × 4xx, 8 attack paths, in 3 min",
 		"login attempts 203.0.113.80: 60 POSTs to a login page, 60 failed, in 118 s",
+		"scraper 2001:db8:30::1: 300 pages, 0 assets, no referrer, 1 per 2 s, for 9 min",
+		"burst 2001:db8:32::/48: 6 addresses: 240 requests in 1 min, each 6.7× the busiest minute of a usual client here (6)",
 		"scan tool zgrab: 38 requests from 1 address, to 1 host",
+		"burst 2001:db8:31::1: 240 requests in 1 min, 240× its usual (1 per min)",
+		"quiet blog.example.net: 11 requests at " + clock(2) + ", usually 150",
 		"AI crawler GPTBot: 240 requests from 12 addresses, to 4 hosts",
 		"many agents 2001:db8:18::1: 30 different agents in 30 requests, in 9 min",
 		"AI crawler ClaudeBot: 40 requests from 1 address, to 2 hosts",
@@ -267,7 +275,7 @@ func TestDemo(t *testing.T) {
 		if n := len(chosen.On(log).All()); n != f.Requests {
 			t.Errorf("%s: %q shows %d requests, not %d", got, f.Filter, n, f.Requests)
 		}
-		if f.First > f.Last || f.First == 0 || f.Addresses == 0 {
+		if f.First > f.Last || f.First == 0 || f.Addresses == 0 && f.Kind != Overload && f.Kind != Quiet {
 			t.Errorf("%s: from %d to %d, %d addresses", got, f.First, f.Last, f.Addresses)
 		}
 	}
@@ -275,9 +283,9 @@ func TestDemo(t *testing.T) {
 		t.Errorf("%d findings, not %d", len(found), len(want))
 	}
 	// A part of the log gives the findings of that part, and no requests none.
-	part := all(log)[:300]
+	part := all(log)[:3000]
 	for _, f := range Find(log, part, nobody) {
-		if f.Requests > 300 || f.Last > log.At(299).Time {
+		if f.Requests > 3000 || f.Last > log.At(2999).Time {
 			t.Errorf("%s %s has %d requests in a part of 300", f.Kind, f.Who, f.Requests)
 		}
 	}
