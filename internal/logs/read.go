@@ -281,7 +281,10 @@ type Options struct {
 	// isn't read at all: a line is written when its request ends, so none of its requests started later.
 	Since, Until int64
 	Progress     Progress
-	Context      context.Context // to stop reading; nil for none
+	// Country gives the code of the country of a client, "" for none; nil when there's no country database. It's
+	// called once for each different client.
+	Country func(client string) string
+	Context context.Context // to stop reading; nil for none
 }
 
 // margin is how much older than Since a file's last write has to be for the file to be left out: file systems
@@ -381,6 +384,8 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 		log.take(&s.list)
 	}
 	log.order(0)
+	log.countryOf = options.Country
+	log.locate(0)
 	return log, nil
 }
 

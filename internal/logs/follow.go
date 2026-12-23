@@ -132,6 +132,7 @@ func (l *Log) Follow(changed func(from, before int)) error {
 		}
 	}
 	if l.n > before {
+		l.locate(before)
 		l.version++
 		changed(min(l.order(before), before), before)
 	}

@@ -80,6 +80,7 @@ type Summary struct {
 	Clients     []Client
 	ErrorPaths  []ErrorPath
 	Agents      []Count
+	Countries   []Count // by code, "" for requests of clients without a country; nil without a country database
 }
 
 // classes are the names of the status classes as they're counted: Classes, and 1xx, which isn't shown.
@@ -204,6 +205,20 @@ func Make(log *logs.Log, view []uint32, isHome func(string) bool, top int) Summa
 	requests := make([]uint32, size)
 	for id := range clients {
 		requests[id] = clients[id].requests
+	}
+	if log.Countries() {
+		// A client has one country, so the countries are counted from the clients.
+		countries := hosts // from here on
+		clear(countries)
+		for id, n := range requests {
+			if n > 0 {
+				countries[log.CountryOf(uint32(id))] += n
+			}
+		}
+		s.Countries = []Count{}
+		for _, c := range most(countries, table, top) {
+			s.Countries = append(s.Countries, Count{table.Text(c.id), int(c.n)})
+		}
 	}
 	for _, c := range most(requests, table, top) {
 		n, client := clients[c.id], table.Text(c.id)

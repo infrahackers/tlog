@@ -40,6 +40,9 @@ const (
 	Agent
 	Referrer
 	fields
+	// Country isn't one of the line's texts: it's the code of the client's country, when the log was read with a
+	// country database. A request doesn't hold it; the log has it for each different client (see Log.ID).
+	Country Field = fields
 )
 
 // ID is the number of one of the request's texts.
@@ -98,6 +101,7 @@ type Record struct {
 	Status   int
 	Duration time.Duration
 	Kind     Kind
+	Country  string // the code of the client's country; "" for none, and without a country database
 }
 
 // NoRoute reports whether Traefik found no route for the request.
@@ -125,11 +129,16 @@ type Log struct {
 	Older        int
 
 	list
-	tails    []tail
-	follower *parser
-	version  int
-	fresh    []uint64 // where what the last Follow added starts, for each input it read
-	mu       sync.RWMutex
+	// countryOf gives the country of a client, when there's a country database. It's asked once for each
+	// different client: country has, by a client's number, the number of its country's code and one more, and 0
+	// for a client that wasn't asked about yet.
+	countryOf func(client string) string
+	country   []uint32
+	tails     []tail
+	follower  *parser
+	version   int
+	fresh     []uint64 // where what the last Follow added starts, for each input it read
+	mu        sync.RWMutex
 }
 
 // tail is how far a file that can grow has been read.
@@ -153,7 +162,45 @@ func (l *Log) Record(r *Request) Record {
 	return Record{
 		Time: r.Time, Client: l.Text(r.Client), Method: l.Text(r.Method), Host: l.Text(r.Host), Path: l.Text(r.Path),
 		Router: l.Text(r.Router), Agent: l.Text(r.Agent), Referrer: l.Text(r.Referrer), Status: int(r.Status),
-		Duration: r.Duration, Kind: r.Kind,
+		Duration: r.Duration, Kind: r.Kind, Country: l.Text(l.Country(r)),
+	}
+}
+
+// Countries reports whether the log was read with a country database.
+func (l *Log) Countries() bool { return l.countryOf != nil }
+
+// Country is the number of the code of the country of a request's client; 0 for none.
+func (l *Log) Country(r *Request) uint32 { return l.CountryOf(r.Client) }
+
+// CountryOf is the number of the code of the country of a client, by the client's number; 0 for none.
+func (l *Log) CountryOf(client uint32) uint32 {
+	if int(client) >= len(l.country) || l.country[client] == 0 {
+		return 0
+	}
+	return l.country[client] - 1
+}
+
+// ID is the number of one of a request's texts, the country of its client included.
+func (l *Log) ID(r *Request, f Field) uint32 {
+	if f == Country {
+		return l.Country(r)
+	}
+	return r.ID(f)
+}
+
+// locate finds the countries of the clients of the requests from a place on, for those that are new.
+func (l *Log) locate(from int) {
+	if l.countryOf == nil {
+		return
+	}
+	for i := from; i < l.n; i++ {
+		client := l.At(i).Client
+		if int(client) >= len(l.country) {
+			l.country = append(l.country, make([]uint32, l.Strings.Len()-len(l.country))...)
+		}
+		if l.country[client] == 0 {
+			l.country[client] = l.Strings.ID(l.countryOf(l.Text(client))) + 1
+		}
 	}
 }
 
@@ -173,7 +220,12 @@ func (l *Log) Reading() (done func()) {
 // of their times.
 func Of(records ...Record) *Log {
 	l := &Log{Strings: newTable(), Inputs: []Input{{Path: "-"}}}
+	countries := map[string]string{}
 	for i, record := range records {
+		if record.Country != "" {
+			countries[record.Client] = record.Country
+			l.countryOf = func(client string) string { return countries[client] }
+		}
 		l.add(Request{
 			Time: record.Time, place: place(0, int64(i)), Duration: record.Duration, Client: l.Strings.ID(record.Client),
 			Method: l.Strings.ID(record.Method), Host: l.Strings.ID(record.Host), Path: l.Strings.ID(record.Path),
@@ -183,6 +235,7 @@ func Of(records ...Record) *Log {
 		l.Routes = l.Routes || record.Kind == Traefik
 	}
 	l.order(0)
+	l.locate(0)
 	return l
 }
 

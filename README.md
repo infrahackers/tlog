@@ -43,6 +43,7 @@ tlog -f 'status:5xx since:2h'                # with a filter to start with
 tlog list -f route:none                      # print the requests, oldest first
 tlog summary -f -client:home                 # print the summary
 tlog top network -f status:4xx               # print the requests grouped by a field
+tlog top country -f status:4xx               # with a country database: see Countries
 tlog help filter                             # the filter words
 ```
 
@@ -51,8 +52,9 @@ Without files, tlog reads `TLOG_LOGS` (a folder or a file), or else the first of
 in JSON, with its rotated copies (`combined.json.1`, `combined.json.2.gz` and so on).
 
 Options: `-f`/`--filter` the filter, `--home` your own addresses and networks, comma-separated (or `TLOG_HOME`), for
-`client:home`, and `--name` the name in the top bar (or `TLOG_NAME`; the host name). The log is usually root's, so on
-a server: `sudo tlog`.
+`client:home`, `--name` the name in the top bar (or `TLOG_NAME`; the host name), and `--geoip` a country database (or
+`TLOG_GEOIP`; see [Countries](#countries)). The log is usually root's, so on a server: `sudo tlog`. sudo doesn't pass
+the environment on, so there the options are what works.
 
 **Requests** are newest first, a line each: the status in colour (4xx yellow, 5xx red), requests that matched no route
 in grey, a duration of a second or more in red, and your own addresses greyed out. ↑ ↓, Page up/down, Home (newest)
@@ -62,11 +64,11 @@ fields: the protocol, how long the app took and how long Traefik, whether the st
 filter on its client, host or path, `r` shows the raw JSON and Esc goes back.
 
 **The filter** has words that all have to match: `status:4xx`, `host:shop.*`, `path:/wp-*`, `method:POST`,
-`route:none`, `client:203.0.113.0/24`, `client:home`, `ua:bot` (`ua:~regex`), `ref:search`, `slow:1s`, `since:2h`,
-`until:2026-12-22T14:00`, and plain words, which are looked for in the host, path, client and agent. A leading `-` turns
-a word around; values with spaces go in quotes. `f` or `/` edits it, Enter applies it, Esc leaves it as it was. `4`, `5`
-and `n` switch 4xx, 5xx and no route on and off; `t` goes through the time ranges (all days, last 24 h, last hour,
-today, last 7 days).
+`route:none`, `client:203.0.113.0/24`, `client:home`, `country:NL`, `ua:bot` (`ua:~regex`), `ref:search`, `slow:1s`,
+`since:2h`, `until:2026-12-22T14:00`, and plain words, which are looked for in the host, path, client and agent. A
+leading `-` turns a word around; values with spaces go in quotes. `f` or `/` edits it, Enter applies it, Esc leaves it
+as it was. `4`, `5` and `n` switch 4xx, 5xx and no route on and off; `t` goes through the time ranges (all days, last
+24 h, last hour, today, last 7 days).
 
 Only the requests from `since:` on are read and kept: with `since:24h`, the files that were last written more than a
 day ago aren't opened, and older lines in the others are passed over. That goes for `tlog -f since:24h` as for
@@ -76,12 +78,13 @@ from there; the top bar says from when the requests were read (`read from 12-22 
 input is always read whole.
 
 **Summary** (`s`) shows the requests in the filter over time, by status, and the top hosts, clients, paths with 4xx
-and agents. A client that sent at least 20 requests, nearly all of them 4xx or to a host without a route, is marked as
-a possible scanner. Tab goes to the next list; Enter on a row adds it to the filter and goes back to the requests.
+and agents, and with a country database the top countries. A client that sent at least 20 requests, nearly all of them
+4xx or to a host without a route, is marked as a possible scanner. Tab goes to the next list; Enter on a row adds it
+to the filter and goes back to the requests.
 
-**Group by** (`g`) counts the requests in the filter per client, client network (a /24, or a /48 for IPv6), host, path,
-route, agent or status, with their statuses, how many hosts and the first and last time; `g` again goes to the next
-field. Enter on a row filters on it.
+**Group by** (`g`) counts the requests in the filter per client, client network (a /24, or a /48 for IPv6), country
+(with a country database), host, path, route, agent or status, with their statuses, how many hosts and the first and
+last time; `g` again goes to the next field. Enter on a row filters on it.
 
 **Follow** (`F`) reads the new lines of the files that aren't gzipped every second and puts those in the filter on top,
 like `tail -f`. At the top the newest come into view; further down, the cursor stays on the request it was on. While
@@ -107,6 +110,41 @@ million take about 260 MB. A request is kept as 56 bytes: its times, its status,
 file when it's opened. Standard input is kept in memory as well, for those details. The filter, the summary and
 the groups ask their questions once for each different text, not for each request, so a regex on the agent is as
 quick as a status.
+
+## Countries
+
+With a country database tlog knows the country of each client: a `CC` column in the requests when the window is wide
+enough, the country in the details, the top countries in the summary, **Group by** country and `tlog top country`,
+and the filter word `country:`.
+
+```sh
+tlog --geoip /var/lib/tlog/country.mmdb          # or TLOG_GEOIP; without either, that same file when it's there
+tlog top country -f 'status:4xx since:24h'
+tlog -f 'country:NL,DE'                          # from one of these countries
+tlog -f '-country:NL path:/wp-*'                 # not from this one
+tlog -f country:none                             # addresses without a country: private ones, and unknown ones
+```
+
+The codes are ISO 3166's two letters, in capitals or not. An empty `TLOG_GEOIP` is as none. Without a database
+everything else works as it does, and `country:` and `top country` say how to give one.
+
+The database is a file in MMDB format with `country.iso_code` for an address, such as the free
+[IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite) database of [DB-IP](https://db-ip.com), which
+has a new one each month. **tlog never downloads it**: it only reads the file, and getting it there, and a newer one
+each month, is yours to arrange. By hand: download the MMDB file of this month from that page, `gunzip` it, and put
+it at `/var/lib/tlog/country.mmdb` (or anywhere, with `--geoip`), readable by who runs tlog. A database that was
+built more than 60 days ago is used, with a line that says how old it is.
+
+IP Geolocation by [DB-IP](https://db-ip.com): their Lite databases are licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which asks for that credit where their data is shown. tlog
+shows it at the bottom of the browser and under what `summary` and `top country` print when the database says it's
+theirs; another database is named there as it names itself.
+
+The file comes from elsewhere and tlog is often run as root, so it's read with care: only a regular file of at most
+256 MiB, never through a link (the file itself; the folders above it are yours to keep safe) and never a pipe or a
+device, and every place and size in it is checked against the file. A damaged or made-up database gives an error, or
+wrong or no countries, and nothing else. Each different client is looked up once, when the log is read: with the
+database's 8 MB in memory, that costs about 10 MB and no time that shows.
 
 ## Installing
 
@@ -142,6 +180,7 @@ Simpler, but it trusts the release each time it downloads: let `get_url` look th
 ```sh
 go test -race ./...                               # the tests
 go test ./internal/logs -fuzz QuickIsAs -fuzztime 1m   # the quick line reader against encoding/json
+go test ./internal/mmdb -fuzz Database -fuzztime 1m    # the reader of country databases
 gofmt -l . && go vet ./...
 go run ./internal/sample/cmd /tmp/logs 2000 4     # made-up logs to try it on (-nginx for nginx's)
 go run . --home 198.51.100.200 /tmp/logs
@@ -158,3 +197,7 @@ Renovate there proposes a newer one.
 ## License
 
 MIT, see [LICENSE](LICENSE). Report a vulnerability privately, see [SECURITY.md](SECURITY.md).
+
+tlog comes without a country database. The one you give it has its own licence: for DB-IP's Lite databases that's
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with the credit "IP Geolocation by
+[DB-IP](https://db-ip.com)".

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/summary"
 	"github.com/infrahackers/tlog/internal/ui"
@@ -30,7 +31,7 @@ func printList(out io.Writer, log *logs.Log, view []uint32) error {
 	return w.Flush()
 }
 
-func printSummary(out io.Writer, s summary.Summary, routes bool) error {
+func printSummary(out io.Writer, s summary.Summary, routes bool, countries *geo.Countries, credit string) error {
 	w := bufio.NewWriter(out)
 	if s.Total == 0 {
 		fmt.Fprintln(w, "No requests.")
@@ -77,10 +78,17 @@ func printSummary(out io.Writer, s summary.Summary, routes bool) error {
 	for _, a := range s.Agents {
 		fmt.Fprintf(w, "  %8d  %s\n", a.N, orDash(a.Value))
 	}
+	if countries != nil {
+		fmt.Fprintln(w, "\nCountries")
+		for _, c := range s.Countries {
+			fmt.Fprintf(w, "  %8d  %s\n", c.N, countryName(countries, c.Value))
+		}
+		fmt.Fprintf(w, "\n%s\n", credit)
+	}
 	return w.Flush()
 }
 
-func printGroups(out io.Writer, rows []summary.Group, count int, by string) error {
+func printGroups(out io.Writer, rows []summary.Group, count int, by string, countries *geo.Countries, credit string) error {
 	w := bufio.NewWriter(out)
 	fmt.Fprintf(w, "%8s  %6s %6s %6s %6s  %5s  %-11s  %s\n", "requests", "2xx", "3xx", "4xx", "5xx", "hosts", "last", by)
 	for _, g := range rows {
@@ -89,6 +97,8 @@ func printGroups(out io.Writer, rows []summary.Group, count int, by string) erro
 			value = "(no route)"
 		} else if g.Value == summary.NoRouter {
 			value = "- (nginx)"
+		} else if by == "country" {
+			value = countryName(countries, g.Value)
 		}
 		statuses := make([]string, 4)
 		for i, n := range g.Statuses {
@@ -100,5 +110,16 @@ func printGroups(out io.Writer, rows []summary.Group, count int, by string) erro
 	if count > len(rows) {
 		fmt.Fprintf(w, "(the %d of %d with the most requests)\n", len(rows), count)
 	}
+	if by == "country" {
+		fmt.Fprintln(w, credit)
+	}
 	return w.Flush()
+}
+
+// countryName is a country as it's printed: its code, and its name when the database has it.
+func countryName(countries *geo.Countries, code string) string {
+	if code == "" {
+		return geo.None
+	}
+	return strings.TrimSpace(code + "  " + ui.Clean(countries.Name(code)))
 }

@@ -11,7 +11,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/infrahackers/tlog/internal/filter"
+	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/mmdb/mmdbtest"
 	"github.com/infrahackers/tlog/internal/sample"
 	"github.com/infrahackers/tlog/internal/summary"
 )
@@ -22,17 +24,22 @@ func browser(t *testing.T, filterText string) (*Model, string) {
 	return browserOn(t, filterText, sample.Write)
 }
 
-func browserOn(t *testing.T, filterText string, write func(string, int, int, time.Time, uint64) error) (*Model, string) {
+func browserOn(t *testing.T, filterText string, write func(string, int, int, time.Time, uint64) error,
+	change ...func(*Config)) (*Model, string) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := write(dir, 300, 3, time.Now(), 1); err != nil {
 		t.Fatal(err)
 	}
 	home, _ := filter.ParseNetworks(sample.Home)
-	m := New(Config{
+	cfg := Config{
 		Inputs: func() ([]logs.Input, error) { return logs.Inputs([]string{dir}) },
 		Folder: true, Home: home, Name: "web1", Filter: filterText,
-	})
+	}
+	for _, c := range change {
+		c(&cfg)
+	}
+	m := New(cfg)
 	m.every = 0
 	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 130, Height: 40} })
 	run(m, m.Init())
@@ -294,7 +301,7 @@ func TestColumnsFit(t *testing.T) {
 	for _, width := range []int{60, 80, 120, 200} {
 		for _, long := range []bool{false, true} {
 			total := 0
-			for _, c := range Columns(width, long, true, Fits{}) {
+			for _, c := range Columns(width, long, true, false, Fits{}) {
 				total += c.width + 1
 			}
 			if total-1 > max(width, 90) {
@@ -303,7 +310,7 @@ func TestColumnsFit(t *testing.T) {
 		}
 	}
 	has := func(width int) bool {
-		for _, c := range Columns(width, false, true, Fits{}) {
+		for _, c := range Columns(width, false, true, false, Fits{}) {
 			if c.title == "Agent" {
 				return true
 			}
@@ -345,7 +352,7 @@ func TestNginx(t *testing.T) {
 func TestClientWidth(t *testing.T) {
 	long := "2a02:a44b:5755:0:d8d:7fd:4a51:54c5"
 	width := func(width int, fits Fits, title string) int {
-		for _, c := range Columns(width, false, true, fits) {
+		for _, c := range Columns(width, false, true, false, fits) {
 			if c.title == title {
 				return c.width
 			}
@@ -385,5 +392,156 @@ func TestClientWidth(t *testing.T) {
 	press(m, "r")
 	if s := screen(m); !strings.Contains(s, long+" ") || !strings.Contains(s, "PROPFIND ") {
 		t.Errorf("the whole address or method isn't shown\n%s", s)
+	}
+}
+
+// withCountries gives the browser a country database for the made-up clients: most in NL, the scanners in DE (with
+// a name) and the IPv6 ones in FR; the home address has none.
+func withCountries(t *testing.T, meta map[string]any) func(*Config) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "country.mmdb")
+	os.WriteFile(path, mmdbtest.File{Metadata: meta, Records: map[string]any{
+		"192.0.2.0/24": mmdbtest.Country("NL", ""), "203.0.113.0/24": mmdbtest.Country("DE", "Germany"),
+		"2001:db8::/32": mmdbtest.Country("FR", "France"),
+	}}.Bytes(), 0o644)
+	countries, note, err := geo.Find(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(cfg *Config) { cfg.Countries, cfg.Notice = countries, note }
+}
+
+func TestCountries(t *testing.T) {
+	dbip := map[string]any{"database_type": "DBIP-Country-Lite", "build_epoch": uint64(time.Now().Add(-100 * 24 * time.Hour).Unix())}
+	m, _ := browserOn(t, "", sample.Write, withCountries(t, dbip))
+	s := screen(m)
+	for _, want := range []string{" CC ", "IP Geolocation by DB-IP", "100 days old"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in\n%s", want, s)
+		}
+	}
+	for row := range 30 {
+		r := shown(m, row)
+		want := map[bool]string{true: "NL", false: ""}[strings.HasPrefix(r.Client, "192.0.2.")]
+		if strings.HasPrefix(r.Client, "203.0.113.") {
+			want = "DE"
+		} else if strings.HasPrefix(r.Client, "2001:db8:") {
+			want = "FR"
+		}
+		if r.Country != want {
+			t.Fatalf("%s is in %q, not %q", r.Client, r.Country, want)
+		}
+	}
+	// The filter word, and the details.
+	press(m, "f")
+	typeText(m, "country:de")
+	press(m, "enter")
+	if len(m.view) == 0 || strings.Contains(screen(m), "days old") {
+		t.Fatalf("%d requests\n%s", len(m.view), screen(m))
+	}
+	for _, r := range inView(m) {
+		if r.Country != "DE" {
+			t.Fatalf("%s in %q", r.Client, r.Country)
+		}
+	}
+	press(m, "enter")
+	if s := screen(m); !strings.Contains(s, "country") || !strings.Contains(s, "DE  Germany") {
+		t.Errorf("the details:\n%s", s)
+	}
+	press(m, "esc", "f")
+	for range len("country:de") {
+		press(m, "backspace")
+	}
+	typeText(m, "country:none")
+	press(m, "enter")
+	if len(m.view) == 0 {
+		t.Fatal("no requests without a country")
+	}
+	for _, r := range inView(m) {
+		if r.Country != "" {
+			t.Fatalf("%s in %q", r.Client, r.Country)
+		}
+	}
+	press(m, "f")
+	for range len("country:none") {
+		press(m, "backspace")
+	}
+	press(m, "enter")
+	// The summary has the countries, and Enter on one filters on it.
+	total := len(m.view)
+	press(m, "s")
+	if s := screen(m); !strings.Contains(s, "Country") || !strings.Contains(s, "DE  Germany") || !strings.Contains(s, "none") ||
+		!strings.Contains(s, "IP Geolocation by DB-IP") {
+		t.Fatalf("the summary:\n%s", s)
+	}
+	if len(m.summary.Countries) != 4 || m.summary.Countries[0].Value != "NL" {
+		t.Fatalf("%v", m.summary.Countries)
+	}
+	press(m, "tab", "tab", "tab", "tab", "tab", "enter")
+	if m.tab != tabRequests || m.filterText != "country:NL" || len(m.view) != m.summary.Countries[0].N || len(m.view) >= total {
+		t.Fatalf("%q, %d of %d requests", m.filterText, len(m.view), total)
+	}
+	// Group by country, after the network; Enter on "none" filters on it.
+	press(m, "f")
+	for range len("country:NL") {
+		press(m, "backspace")
+	}
+	press(m, "enter", "g", "g", "g")
+	if s := screen(m); !strings.Contains(s, "Grouped by country") || len(m.groups) != 4 || !strings.Contains(s, "DE  Germany") {
+		t.Fatalf("%d groups\n%s", len(m.groups), s)
+	}
+	for i, g := range m.groups {
+		if g.Value == "" {
+			for range i {
+				press(m, "down")
+			}
+			press(m, "enter")
+			if m.filterText != "country:none" || len(m.view) != g.Requests {
+				t.Errorf("%q, %d requests, not %d", m.filterText, len(m.view), g.Requests)
+			}
+		}
+	}
+
+	// Another database is named as it names itself, and a narrow window has no country column.
+	m, _ = browserOn(t, "", sample.Write, withCountries(t, nil))
+	if s := screen(m); !strings.Contains(s, "countries: A database for the tests") || strings.Contains(s, "DB-IP") {
+		t.Errorf("another database:\n%s", s)
+	}
+	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 70, Height: 30} })
+	if s := screen(m); strings.Contains(s, " CC ") || !strings.Contains(s, "Host / path") {
+		t.Errorf("a narrow window:\n%s", s)
+	}
+}
+
+// Without a country database nothing shows countries, and asking for them says how to give one.
+func TestNoCountries(t *testing.T) {
+	m, _ := browser(t, "")
+	if s := screen(m); strings.Contains(s, " CC ") || strings.Contains(s, "DB-IP") || strings.Contains(s, "countries") {
+		t.Errorf("countries without a database:\n%s", s)
+	}
+	press(m, "f")
+	typeText(m, "country:NL")
+	press(m, "enter")
+	if s := screen(m); !strings.Contains(s, "needs a country database") || !strings.Contains(s, "--geoip") || m.filterText != "" {
+		t.Errorf("%q\n%s", m.filterText, s)
+	}
+	press(m, "esc", "s")
+	if s := screen(m); strings.Contains(s, "Country") || len(m.sections()) != 5 {
+		t.Errorf("the summary:\n%s", s)
+	}
+	press(m, "g")
+	for range len(summary.Fields) + 1 {
+		if strings.Contains(screen(m), "by country") {
+			t.Fatal("grouped by country without a database")
+		}
+		press(m, "g")
+	}
+	press(m, "enter", "enter") // a group, then a request
+	if s := screen(m); m.details == nil || strings.Contains(s, "country") {
+		t.Errorf("the details:\n%s", s)
+	}
+	m, _ = browser(t, "country:NL")
+	if !strings.Contains(screen(m), "needs a country database") {
+		t.Error(screen(m))
 	}
 }

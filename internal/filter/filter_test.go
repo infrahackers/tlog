@@ -263,3 +263,32 @@ func BenchmarkMatch(b *testing.B) {
 		})
 	}
 }
+
+func TestCountry(t *testing.T) {
+	in := func(code string) func(*logs.Record) { return func(r *logs.Record) { r.Country = code } }
+	check(t, "country:NL", true, in("NL"))
+	check(t, "country:nl", true, in("NL"))
+	check(t, "country:DE", false, in("NL"))
+	check(t, "country:DE,nl", true, in("NL"))
+	check(t, "country:DE country:NL", false, in("NL")) // words all have to match
+	check(t, "-country:NL", false, in("NL"))
+	check(t, "-country:NL", true, in("DE"))
+	check(t, "-country:NL", true, nil)
+	check(t, "country:none", true, nil)
+	check(t, "country:None,DE", true, nil)
+	check(t, "country:none", false, in("NL"))
+	check(t, "-country:none", true, in("NL"))
+	check(t, "country:NL status:200", true, in("NL"))
+	check(t, "country:NL status:404", false, in("NL"))
+	for _, text := range []string{"country:", "country:NLD", "country:N1", "country:NL,", "country:é"} {
+		if _, err := Parse(text, now, home); err == nil {
+			t.Errorf("%q was read", text)
+		}
+	}
+	if f := must(Parse("status:200 -country:nl", now, home)); !f.Countries {
+		t.Error("a filter with country: doesn't say that it asks for countries")
+	}
+	if f := must(Parse("status:200 countryside", now, home)); f.Countries {
+		t.Error("a filter without country: says that it asks for countries")
+	}
+}

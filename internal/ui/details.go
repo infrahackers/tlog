@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -204,7 +205,11 @@ func (m *Model) detailsView() []string {
 			lines[i] = Clean(line)
 		}
 	} else {
-		for _, row := range detailRows(&d.record, d.data, d.data == nil && !d.reading) {
+		rows := detailRows(&d.record, d.data, d.data == nil && !d.reading)
+		if m.cfg.Countries != nil {
+			rows = slices.Insert(rows, 2, [2]string{"country", m.country(d.record.Country)}) // after the client
+		}
+		for _, row := range rows {
 			label := fit(row[0], 12, false)
 			value := []rune(Clean(row[1]))
 			first := true

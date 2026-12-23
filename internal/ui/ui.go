@@ -16,6 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/infrahackers/tlog/internal/filter"
+	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/summary"
 )
@@ -48,6 +49,9 @@ type Config struct {
 	Home   []netip.Prefix
 	Name   string
 	Filter string
+	// Countries is the country database, nil for none; Notice is something to say about it at the start.
+	Countries *geo.Countries
+	Notice    string
 }
 
 type tab int
@@ -149,7 +153,7 @@ type Model struct {
 	requests      list
 
 	section    int    // the summary's list with the cursor
-	sumRows    [5]int // the cursor in each of the summary's lists
+	sumRows    [6]int // the cursor in each of the summary's lists
 	sumScroll  int
 	groupField int
 	groups     []summary.Group
@@ -212,10 +216,19 @@ func (m *Model) row(i int) *logs.Request { return m.log.At(int(m.view[len(m.view
 // parse reads the filter text, with the time range of t in it.
 func (m *Model) parse() (*filter.Filter, error) {
 	now := m.now()
-	chosen, err := filter.Parse(m.filterText, now, m.cfg.Home)
+	chosen, err := m.filterOf(m.filterText)
 	if err == nil && Ranges[m.rangeIndex].Since != "" {
 		since, _ := filter.Moment(Ranges[m.rangeIndex].Since, now)
 		chosen.Since = max(chosen.Since, since.UnixNano())
+	}
+	return chosen, err
+}
+
+// filterOf reads a filter text; one that asks for countries can't be used without a country database.
+func (m *Model) filterOf(text string) (*filter.Filter, error) {
+	chosen, err := filter.Parse(text, m.now(), m.cfg.Home)
+	if err == nil && chosen.Countries && m.cfg.Countries == nil {
+		return nil, &filter.Error{Message: "country: " + filter.NoCountries}
 	}
 	return chosen, err
 }
@@ -241,7 +254,7 @@ func (m *Model) load() tea.Cmd {
 	}
 	since := m.loadSince
 	ch := make(chan tea.Msg, 64)
-	resolve, stdin := m.cfg.Inputs, m.cfg.Stdin
+	resolve, stdin, countries := m.cfg.Inputs, m.cfg.Stdin, m.cfg.Countries
 	go func() {
 		defer close(ch)
 		inputs, err := resolve()
@@ -252,7 +265,11 @@ func (m *Model) load() tea.Cmd {
 		if slices.ContainsFunc(inputs, logs.Input.Stdin) {
 			since = 0 // it can't be read again for what's older
 		}
-		log, err := logs.Read(inputs, stdin, logs.Options{Since: since, Context: ctx, Progress: func(done, total, requests int) {
+		var country func(string) string
+		if countries != nil {
+			country = countries.Of
+		}
+		log, err := logs.Read(inputs, stdin, logs.Options{Since: since, Context: ctx, Country: country, Progress: func(done, total, requests int) {
 			select {
 			case ch <- progressMsg{id, fmt.Sprintf("reading: %d of %d files, %s requests", done, total, comma(requests))}:
 			default:
@@ -323,7 +340,7 @@ func (m *Model) tick() tea.Cmd {
 
 // setFilter takes a new filter text when it can be used.
 func (m *Model) setFilter(text string) tea.Cmd {
-	if _, err := filter.Parse(text, m.now(), m.cfg.Home); err != nil {
+	if _, err := m.filterOf(text); err != nil {
 		m.notice = err.Error()
 		return nil
 	}
@@ -412,7 +429,12 @@ func (m *Model) loaded(msg loadedMsg) tea.Cmd {
 		return nil
 	}
 	m.log, m.read = msg.log, true
-	m.notice = strings.Join(msg.log.Notes, "; ")
+	notes := msg.log.Notes
+	if m.cfg.Notice != "" {
+		notes = append(slices.Clone(notes), m.cfg.Notice)
+		m.cfg.Notice = "" // said once
+	}
+	m.notice = strings.Join(notes, "; ")
 	return m.apply()
 }
 
@@ -586,7 +608,8 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "g":
 		if m.tab == tabGroups {
 			m.groupField = (m.groupField + 1) % len(summary.Fields)
-			if summary.Fields[m.groupField] == "route" && !m.routes() {
+			for summary.Fields[m.groupField] == "route" && !m.routes() ||
+				summary.Fields[m.groupField] == "country" && m.cfg.Countries == nil {
 				m.groupField = (m.groupField + 1) % len(summary.Fields)
 			}
 			m.groupList = list{}
