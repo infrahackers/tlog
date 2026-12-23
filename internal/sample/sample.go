@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -92,8 +93,43 @@ func Line(when time.Time, client, host, router, method, path string, status int,
 
 func pick[T any](rng *rand.Rand, items []T) T { return items[rng.IntN(len(items))] }
 
-// Day makes count requests on a day (UTC), in the order they started.
-func Day(day time.Time, count int, rng *rand.Rand) []string {
+// LineFunc writes one request as a log line: Line for Traefik, NginxLine for nginx.
+type LineFunc func(when time.Time, client, host, router, method, path string, status int, agent, referrer string, rng *rand.Rand) string
+
+// NginxLine is one request in the JSON shape of an nginx access log; the router is left out, as
+// nginx has none, and time is in the local zone.
+func NginxLine(when time.Time, client, host, _, method, path string, status int, agent, referrer string, rng *rand.Rand) string {
+	if rng == nil {
+		rng = rand.New(rand.NewPCG(1, 1))
+	}
+	seconds := rng.ExpFloat64() * 0.015
+	if status == 502 {
+		seconds = 30
+	}
+	size := 19
+	if status < 300 {
+		size = rng.IntN(20001)
+	}
+	uri, args, _ := strings.Cut(path, "?")
+	limit := "PASSED"
+	if strings.HasPrefix(uri, "/static/") {
+		limit = ""
+	}
+	data := map[string]string{
+		"time": when.Local().Format(time.RFC3339), "srcip": client, "proxy_srcip": "::ffff:10.0.0.8",
+		"xff": client + ", 192.0.2.250", "host": host, "method": method, "uri": uri, "args": args,
+		"status": strconv.Itoa(status), "limit_req_status": limit, "bytes": strconv.Itoa(size),
+		"request_time": strconv.FormatFloat(seconds, 'f', 3, 64), "referer": referrer, "user_agent": agent,
+	}
+	line, _ := json.Marshal(data)
+	return string(line)
+}
+
+// Day makes count requests on a day (UTC) as Traefik lines, in the order they started.
+func Day(day time.Time, count int, rng *rand.Rand) []string { return DayOf(day, count, rng, Line) }
+
+// DayOf makes count requests on a day (UTC) as lines of one kind, in the order they started.
+func DayOf(day time.Time, count int, rng *rand.Rand, Line LineFunc) []string {
 	start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
 	type timed struct {
 		when time.Time
@@ -150,17 +186,34 @@ func Day(day time.Time, count int, rng *rand.Rand) []string {
 // Write writes today's access.log, yesterday's access.log-YYYYMMDD and older days gzipped, as logrotate leaves them.
 // The oldest day starts with three lines in Traefik's old format, as on the day the log was switched to JSON.
 func Write(folder string, perDay, days int, today time.Time, seed uint64) error {
+	return write(folder, perDay, days, today, seed, false)
+}
+
+// WriteNginx writes nginx's logs in JSON, rotated with numbers as Debian does: access.log today, access.log.1
+// yesterday and older days gzipped (access.log.2.gz and on).
+func WriteNginx(folder string, perDay, days int, today time.Time, seed uint64) error {
+	return write(folder, perDay, days, today, seed, true)
+}
+
+func write(folder string, perDay, days int, today time.Time, seed uint64, nginx bool) error {
+	line := Line
+	if nginx {
+		line = NginxLine
+	}
 	rng := rand.New(rand.NewPCG(seed, seed))
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return err
 	}
 	for back := days - 1; back >= 0; back-- {
 		day := today.AddDate(0, 0, -back)
-		text := strings.Join(Day(day, perDay, rng), "\n") + "\n"
-		if back == days-1 {
+		text := strings.Join(DayOf(day, perDay, rng, line), "\n") + "\n"
+		if back == days-1 && !nginx {
 			text = strings.Repeat(OldLine+"\n", 3) + text
 		}
 		name := "access.log-" + day.AddDate(0, 0, 1).Format("20060102")
+		if nginx {
+			name = fmt.Sprintf("access.log.%d", back)
+		}
 		var err error
 		switch back {
 		case 0:

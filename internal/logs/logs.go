@@ -1,6 +1,7 @@
-// Package logs reads Traefik's JSON access log (accessLog.format json): files given on the command line, a folder
-// with today's access.log and the rotated days (access.log-YYYYMMDD, gzipped or not), or standard input, into one
-// list of requests, oldest first. It also follows the files that aren't gzipped as they grow.
+// Package logs reads access logs in JSON, Traefik's (accessLog.format json) and nginx's (a log_format with escape=json
+// and fields such as srcip, uri and request_time): files given on the command line, a folder with today's access.log
+// and the rotated ones (access.log-YYYYMMDD or access.log.1, gzipped or not), or standard input, into one list of
+// requests, oldest first. It also follows the files that aren't gzipped as they grow.
 //
 // Lines that aren't a JSON request, such as those from before the log was switched to JSON, are skipped and
 // counted. A request keeps only what tlog shows in its lists; its line, found by file and offset, gives the rest.
@@ -14,20 +15,31 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unique"
 )
 
-// logName matches logrotate's names with dateext: access.log, access.log-20261222 and access.log-20261221.gz.
-var logName = regexp.MustCompile(`^access\.log(?:-(\d{8}))?(?:\.gz)?$`)
+// logName matches logrotate's names: access.log, with dateext access.log-20261222 and access.log-20261221.gz, and
+// without it access.log.1 and access.log.2.gz.
+var logName = regexp.MustCompile(`^access\.log(?:-(\d{8})|\.(\d+))?(?:\.gz)?$`)
+
+// Kind is the log a request came from.
+type Kind uint8
+
+const (
+	Traefik Kind = iota
+	Nginx
+)
 
 // Request is one line of the log, with what the lists, the filter and the summary need.
 type Request struct {
@@ -36,7 +48,7 @@ type Request struct {
 	Method   string
 	Host     string
 	Path     string
-	Router   string // without "@file"; "" when no route matched
+	Router   string // Traefik's router, without "@file"; "" when no route matched, and for nginx
 	Agent    string
 	Referrer string
 	Status   int
@@ -44,7 +56,11 @@ type Request struct {
 	Size     int64
 	Source   int32 // the index of its input in Log.Inputs
 	Offset   int64 // where its line starts in that input
+	Kind     Kind
 }
+
+// NoRoute reports whether Traefik found no route for the request; nginx has no routes.
+func (r *Request) NoRoute() bool { return r.Kind == Traefik && r.Router == "" }
 
 // When is the request's start time.
 func (r *Request) When() time.Time { return time.Unix(0, r.Time) }
@@ -97,16 +113,22 @@ func Folder(dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	type found struct{ key, name string }
+	type found struct {
+		key  int64 // oldest first: the numbered ones (a higher number is older), then by date, then access.log
+		name string
+	}
 	var files []found
 	for _, entry := range entries {
 		match := logName.FindStringSubmatch(entry.Name())
 		if match == nil || !entry.Type().IsRegular() {
 			continue
 		}
-		key := match[1]
-		if key == "" {
-			key = "99999999"
+		key := int64(math.MaxInt64)
+		if match[1] != "" {
+			key, _ = strconv.ParseInt(match[1], 10, 64)
+		} else if match[2] != "" {
+			n, _ := strconv.ParseInt(match[2], 10, 64)
+			key = -n
 		}
 		files = append(files, found{key, entry.Name()})
 	}
@@ -127,7 +149,8 @@ func Folder(dir string) ([]string, error) {
 type Log struct {
 	Requests []*Request
 	Inputs   []Input
-	Skipped  int // lines that aren't a JSON request
+	Skipped  int  // lines that aren't a JSON request
+	Routes   bool // there are Traefik requests, which have routes
 	tails    []tail
 }
 
@@ -138,7 +161,7 @@ type tail struct {
 	file   os.FileInfo
 }
 
-// entry is the part of a line that's kept.
+// entry is the part of a line that's kept: Traefik's fields, and nginx's.
 type entry struct {
 	StartUTC              string
 	ClientHost            string
@@ -151,20 +174,56 @@ type entry struct {
 	DownstreamContentSize int64
 	Agent                 string `json:"request_User-Agent"`
 	Referrer              string `json:"request_Referer"`
+
+	Time        string `json:"time"`
+	SourceIP    string `json:"srcip"`
+	Host        string `json:"host"`
+	Method      string `json:"method"`
+	URI         string `json:"uri"`
+	Args        string `json:"args"`
+	Status      loose  `json:"status"`
+	Bytes       loose  `json:"bytes"`
+	RequestTime loose  `json:"request_time"`
+	Referer     string `json:"referer"`
+	UserAgent   string `json:"user_agent"`
+}
+
+// loose is a value that may be written as a string or as a number, as nginx's log_format leaves to its writer.
+type loose string
+
+func (l *loose) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		var s string
+		err := json.Unmarshal(data, &s)
+		*l = loose(s)
+		return err
+	}
+	*l = loose(data)
+	return nil
 }
 
 func share(s string) string { return unique.Make(s).Value() }
 
-// Parse turns a line into a request, or nil when it isn't a JSON request.
+// Parse turns a line into a request, or nil when it isn't a JSON request of Traefik or nginx.
 func Parse(line []byte, source int32, offset int64) *Request {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 || line[0] != '{' {
 		return nil
 	}
 	var e entry
-	if json.Unmarshal(line, &e) != nil || e.StartUTC == "" {
+	if json.Unmarshal(line, &e) != nil {
 		return nil
 	}
+	switch {
+	case e.StartUTC != "":
+		return e.traefik(source, offset)
+	case e.Time != "" && e.SourceIP != "" && e.URI != "":
+		return e.nginx(source, offset)
+	}
+	return nil
+}
+
+func (e *entry) traefik(source int32, offset int64) *Request {
 	start, err := time.Parse(time.RFC3339Nano, e.StartUTC)
 	if err != nil {
 		return nil
@@ -184,6 +243,40 @@ func Parse(line []byte, source int32, offset int64) *Request {
 		Size:     e.DownstreamContentSize,
 		Source:   source,
 		Offset:   offset,
+	}
+}
+
+// nginx: time is when the request ended ($time_iso8601), in whole seconds; it's taken as its start, which it is
+// for all but slow requests.
+func (e *entry) nginx(source int32, offset int64) *Request {
+	when, err := time.Parse(time.RFC3339, e.Time)
+	if err != nil {
+		return nil
+	}
+	status, err := strconv.Atoi(string(e.Status))
+	if err != nil {
+		return nil
+	}
+	size, _ := strconv.ParseInt(string(e.Bytes), 10, 64)
+	seconds, _ := strconv.ParseFloat(string(e.RequestTime), 64)
+	path := e.URI
+	if e.Args != "" {
+		path += "?" + e.Args
+	}
+	return &Request{
+		Time:     when.UnixNano(),
+		Client:   share(e.SourceIP),
+		Method:   share(e.Method),
+		Host:     share(e.Host),
+		Path:     share(path),
+		Agent:    share(e.UserAgent),
+		Referrer: share(e.Referer),
+		Status:   status,
+		Duration: time.Duration(seconds * float64(time.Second)),
+		Size:     size,
+		Source:   source,
+		Offset:   offset,
+		Kind:     Nginx,
 	}
 }
 
@@ -234,6 +327,7 @@ func Read(inputs []Input, stdin io.Reader, progress Progress) (*Log, error) {
 	}
 	log.Requests = make([]*Request, 0, count)
 	for i, p := range parts {
+		log.Routes = log.Routes || slices.ContainsFunc(p.requests, func(r *Request) bool { return r.Kind == Traefik })
 		log.Requests = append(log.Requests, p.requests...)
 		log.Skipped += p.skipped
 		if p.tail != nil {
@@ -408,6 +502,7 @@ func (l *Log) Follow() ([]*Request, error) {
 		added = append(added, p.requests...)
 	}
 	if len(added) > 0 {
+		l.Routes = l.Routes || slices.ContainsFunc(added, func(r *Request) bool { return r.Kind == Traefik })
 		slices.SortStableFunc(added, func(a, b *Request) int { return compare(a.Time, b.Time) })
 		l.Requests = Merge(l.Requests, added)
 	}

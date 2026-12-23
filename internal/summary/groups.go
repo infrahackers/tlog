@@ -26,6 +26,9 @@ var FieldNames = map[string]string{
 	"status":  "status",
 }
 
+// NoRouter is the route of requests from a log without routes, such as nginx's.
+const NoRouter = "\x00nginx"
+
 // GroupLimit is how many groups are kept, the busiest.
 const GroupLimit = 1000
 
@@ -63,7 +66,12 @@ func key(by string) func(*logs.Request) string {
 	case "path":
 		return func(r *logs.Request) string { return r.Path }
 	case "route":
-		return func(r *logs.Request) string { return r.Router }
+		return func(r *logs.Request) string {
+			if r.Kind != logs.Traefik {
+				return NoRouter
+			}
+			return r.Router
+		}
 	case "agent":
 		return func(r *logs.Request) string { return r.Agent }
 	}
@@ -145,6 +153,9 @@ func Term(by, value string) string {
 		}
 		word = "path:" + Literal(value)
 	case "route":
+		if value == NoRouter {
+			return ""
+		}
 		word = "route:" + Literal(value)
 		if value == "" {
 			word = "route:none"

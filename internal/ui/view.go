@@ -105,25 +105,32 @@ type column struct {
 	right bool
 }
 
-// Columns are the columns of the request list for a width. Host and path, and the agent, share what's left.
-func Columns(width int, longTimes bool) []column {
+// Columns are the columns of the request list for a width: the Route column only for a log with routes (Traefik's).
+// Host and path, and the agent, share what's left.
+func Columns(width int, longTimes, routes bool) []column {
 	timeWidth := 8
 	if longTimes {
 		timeWidth = 14
 	}
 	fixed := []column{{"Time", timeWidth, false}, {"Client", 15, false}, {"St", 3, true}, {"Method", 6, false}}
-	route, ms := column{"Route", 14, false}, column{"ms", 6, true}
-	left := width - route.width - ms.width - 8 // a space between the columns
-	for _, c := range fixed {
+	var after []column
+	if routes {
+		after = append(after, column{"Route", 14, false})
+	}
+	after = append(after, column{"ms", 6, true})
+	left := width - len(fixed) - len(after) - 1 // a space between the columns
+	for _, c := range append(fixed, after...) {
 		left -= c.width
 	}
 	target := max(left*3/5, 12)
 	agent := max(left-target, 0)
 	if agent < 12 {
-		return append(fixed, column{"Host / path", max(left, 12), false}, route, ms)
+		return append(append(fixed, column{"Host / path", max(left, 12), false}), after...)
 	}
-	return append(fixed, column{"Host / path", target, false}, route, ms, column{"Agent", agent, false})
+	return append(append(append(fixed, column{"Host / path", target, false}), after...), column{"Agent", agent, false})
 }
+
+func (m *Model) routes() bool { return m.log != nil && m.log.Routes }
 
 func (m *Model) longTimes() bool {
 	if len(m.view) == 0 {
@@ -139,25 +146,21 @@ func (m *Model) requestLine(r *logs.Request, columns []column, longTimes, select
 	if longTimes {
 		layout = "01-02 15:04:05"
 	}
-	host := r.Host
-	if host == "" {
-		host = "-"
-	}
 	router := r.Router
-	if router == "" {
+	switch {
+	case r.NoRoute():
 		router = "· no route ·"
+	case router == "":
+		router = "-"
 	}
-	agent := r.Agent
-	if agent == "" {
-		agent = "-"
-	}
-	values := []string{
-		r.When().Format(layout), Clean(r.Client), strconv.Itoa(r.Status), Clean(r.Method), Clean(host + r.Path),
-		Clean(router), strconv.FormatInt(r.Duration.Milliseconds(), 10), Clean(agent),
+	values := map[string]string{
+		"Time": r.When().Format(layout), "Client": Clean(r.Client), "St": strconv.Itoa(r.Status),
+		"Method": Clean(r.Method), "Host / path": Clean(orDash(r.Host) + r.Path), "Route": Clean(router),
+		"ms": strconv.FormatInt(r.Duration.Milliseconds(), 10), "Agent": Clean(orDash(r.Agent)),
 	}
 	cells := make([]string, len(columns))
 	for i, c := range columns {
-		cells[i] = fit(values[i], c.width, c.right)
+		cells[i] = fit(values[c.title], c.width, c.right)
 	}
 	line := strings.Join(cells, " ")
 	switch {
@@ -165,12 +168,16 @@ func (m *Model) requestLine(r *logs.Request, columns []column, longTimes, select
 		return cursor.Render(fit(line, m.width, false))
 	case m.isHome(r.Client):
 		return muted.Render(line)
-	case r.Router == "":
+	case r.NoRoute():
 		return noRoute.Render(line)
 	}
-	cells[2] = statusStyle(r.Status).Render(cells[2])
-	if r.Duration >= Slow {
-		cells[6] = red.Render(cells[6])
+	for i, c := range columns {
+		switch {
+		case c.title == "St":
+			cells[i] = statusStyle(r.Status).Render(cells[i])
+		case c.title == "ms" && r.Duration >= Slow:
+			cells[i] = red.Render(cells[i])
+		}
 	}
 	return strings.Join(cells, " ")
 }
@@ -259,7 +266,10 @@ func (m *Model) countsView() string {
 	}{{"2xx", green}, {"3xx", blue}, {"4xx", yellow}, {"5xx", red}} {
 		b.WriteString(c.style.Render(c.name) + " " + comma(m.summary.Statuses[c.name]) + "  ")
 	}
-	b.WriteString(fmt.Sprintf("· no route %s  · %s shown", comma(m.summary.NoRoute), comma(len(m.view))))
+	if m.routes() {
+		b.WriteString(fmt.Sprintf("· no route %s  ", comma(m.summary.NoRoute)))
+	}
+	b.WriteString(fmt.Sprintf("· %s shown", comma(len(m.view))))
 	if m.log != nil && m.log.Skipped > 0 {
 		b.WriteString(fmt.Sprintf("  · skipped %s lines that aren't JSON", comma(m.log.Skipped)))
 	}
@@ -284,9 +294,9 @@ func (m *Model) keysView() string {
 		}
 		keys = append(keys, [][2]string{{"f", "Filter"}, {"4", "4xx"}, {"5", "5xx"}, {"n", "No route"}, {"t", "Time"},
 			{"s", "Summary"}, {"g", "Group by"}, {"F", "Follow"}, {"r", "Reload"}, {"q", "Quit"}}...)
-		if m.tab == tabGroups { // g is already there
-			keys = slices.DeleteFunc(keys, func(k [2]string) bool { return k[1] == "Group by" })
-		}
+		keys = slices.DeleteFunc(keys, func(k [2]string) bool {
+			return k[1] == "Group by" && m.tab == tabGroups || k[1] == "No route" && m.log != nil && !m.routes()
+		})
 	}
 	parts := make([]string, len(keys))
 	for i, k := range keys {
@@ -303,7 +313,7 @@ func (m *Model) requestsView() []string {
 		return []string{"", "  No requests in this filter."}
 	}
 	longTimes := m.longTimes()
-	columns := Columns(m.width, longTimes)
+	columns := Columns(m.width, longTimes, m.routes())
 	titles := make([]string, len(columns))
 	for i, c := range columns {
 		titles[i] = fit(c.title, c.width, c.right)
@@ -351,6 +361,9 @@ func (m *Model) groupsView() []string {
 			if by == "route" {
 				value = "· no route ·"
 			}
+		}
+		if by == "route" && g.Value == summary.NoRouter {
+			value = "- (nginx)"
 		}
 		values := []string{value, comma(g.Requests)}
 		for _, n := range g.Statuses {
@@ -414,9 +427,11 @@ func (m *Model) sections() []section {
 		}
 		statuses.rows = append(statuses.rows, sectionRow{values: []string{class, comma(n), percent(n, s.Total)}, term: term})
 	}
-	statuses.rows = append(statuses.rows, sectionRow{
-		values: []string{"no route", comma(s.NoRoute), percent(s.NoRoute, s.Total)}, term: "route:none",
-	})
+	if m.routes() {
+		statuses.rows = append(statuses.rows, sectionRow{
+			values: []string{"no route", comma(s.NoRoute), percent(s.NoRoute, s.Total)}, term: "route:none",
+		})
+	}
 
 	hosts := section{title: "Host", columns: []column{{"Host", 20, false}, {"Requests", 9, true}}}
 	for _, h := range s.Hosts {

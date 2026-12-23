@@ -83,7 +83,7 @@ type Summary struct {
 func (s *Summary) Add(r *logs.Request) {
 	s.Total++
 	s.Statuses[Class(r.Status)]++
-	if r.Router == "" {
+	if r.NoRoute() {
 		s.NoRoute++
 	}
 }
@@ -139,7 +139,7 @@ func Make(requests []*logs.Request, isHome func(string) bool, top int) Summary {
 			}
 			seen[r.Client] = struct{}{}
 		}
-		if r.Router == "" {
+		if r.NoRoute() {
 			c.noRoute++
 			s.NoRoute++
 		}

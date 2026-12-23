@@ -192,3 +192,64 @@ func TestMerge(t *testing.T) {
 		t.Errorf("got %v", times)
 	}
 }
+
+// An nginx line in JSON, with made-up addresses and hosts.
+const nginxLine = `{"time":"2026-12-23T00:29:55+01:00","srcip":"2001:db8::c01","proxy_srcip":"::ffff:10.0.0.8",` +
+	`"xff":"2001:db8::c01, 192.0.2.250","host":"www.example.org","method":"POST","uri":"/index.php","args":"a=1",` +
+	`"status":"200","limit_req_status":"PASSED","bytes":"1003","request_time":"0.219",` +
+	`"referer":"https://www.example.org/my/signin","user_agent":"Mozilla/5.0 (X11; Linux x86_64)"}`
+
+func TestParseNginx(t *testing.T) {
+	r := Parse([]byte(nginxLine), 1, 7)
+	if r == nil {
+		t.Fatal("not parsed")
+	}
+	want := time.Date(2026, 12, 22, 23, 29, 55, 0, time.UTC).UnixNano()
+	if r.Time != want || r.Client != "2001:db8::c01" || r.Status != 200 || r.Method != "POST" ||
+		r.Host != "www.example.org" || r.Path != "/index.php?a=1" || r.Size != 1003 ||
+		r.Duration != 219*time.Millisecond || r.Referrer != "https://www.example.org/my/signin" ||
+		r.Agent != "Mozilla/5.0 (X11; Linux x86_64)" || r.Kind != Nginx || r.Router != "" || r.NoRoute() {
+		t.Errorf("got %+v", r)
+	}
+	numbers := strings.NewReplacer(`"status":"200"`, `"status":404`, `"bytes":"1003"`, `"bytes":0`,
+		`"request_time":"0.219"`, `"request_time":1.5`).Replace(nginxLine)
+	if r := Parse([]byte(numbers), 0, 0); r == nil || r.Status != 404 || r.Duration != 1500*time.Millisecond {
+		t.Errorf("numbers: %+v", r)
+	}
+	for _, bad := range []string{
+		strings.Replace(nginxLine, `"status":"200"`, `"status":"-"`, 1),
+		strings.Replace(nginxLine, `"time":"2026-12-23T00:29:55+01:00"`, `"time":"23/Dec/2026:00:29:55 +0100"`, 1),
+		`{"time":"2026-12-23T00:29:55+01:00","msg":"not a request"}`,
+	} {
+		if Parse([]byte(bad), 0, 0) != nil {
+			t.Errorf("parsed %q", bad)
+		}
+	}
+	traefik := Parse([]byte(strings.Replace(line, `"RouterName":"site-1@file",`, "", 1)), 0, 0)
+	if !traefik.NoRoute() {
+		t.Error("a Traefik request without a router has no route")
+	}
+}
+
+func TestNginxFolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := sample.WriteNginx(dir, 40, 4, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), 1); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "error.log"), []byte("not this\n"), 0o644)
+	files, _ := Folder(dir)
+	var names []string
+	for _, f := range files {
+		names = append(names, filepath.Base(f))
+	}
+	if want := []string{"access.log.3.gz", "access.log.2.gz", "access.log.1", "access.log"}; !slices.Equal(names, want) {
+		t.Errorf("order: %v", names)
+	}
+	log := readFolder(t, dir)
+	if len(log.Requests) != 160 || log.Skipped != 0 || log.Routes || !sorted(log) {
+		t.Fatalf("%d requests, %d skipped, routes %v", len(log.Requests), log.Skipped, log.Routes)
+	}
+	if data := log.Raw(log.Requests[0]); data == nil || data["limit_req_status"] == nil {
+		t.Errorf("raw: %v", data)
+	}
+}

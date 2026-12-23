@@ -501,6 +501,10 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "5":
 		return m.setFilter(filter.Toggle(m.filterText, "status:5xx"))
 	case "n":
+		if !m.routes() {
+			m.notice = "this log has no routes: nginx doesn't log them"
+			return nil
+		}
 		return m.setFilter(filter.Toggle(m.filterText, "route:none"))
 	case "t":
 		m.rangeIndex = (m.rangeIndex + 1) % len(Ranges)
@@ -515,6 +519,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "g":
 		if m.tab == tabGroups {
 			m.groupField = (m.groupField + 1) % len(summary.Fields)
+			if summary.Fields[m.groupField] == "route" && !m.routes() {
+				m.groupField = (m.groupField + 1) % len(summary.Fields)
+			}
 			m.groupList = list{}
 			return m.makeGroups()
 		}

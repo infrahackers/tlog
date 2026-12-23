@@ -44,6 +44,9 @@ func DetailRows(r *logs.Request, data map[string]any) [][2]string {
 	if d == nil {
 		d = map[string]any{}
 	}
+	if r.Kind == logs.Nginx {
+		return nginxRows(r, d, data == nil)
+	}
 	when := r.When()
 	rows := [][2]string{{"time", when.Local().Format("2006-01-02 15:04:05.000") + "  (" + when.UTC().Format("15:04:05") + " UTC)"}}
 	client := r.Client
@@ -98,6 +101,33 @@ func DetailRows(r *logs.Request, data map[string]any) [][2]string {
 	}
 	rows = append(rows, [2]string{"agent", orDash(r.Agent)}, [2]string{"referrer", orDash(r.Referrer)})
 	if data == nil {
+		rows = append(rows, [2]string{"", "Its line is no longer in the log files, so only these fields are known."})
+	}
+	return rows
+}
+
+// nginxRows are the details of a request from nginx's log.
+func nginxRows(r *logs.Request, d map[string]any, gone bool) [][2]string {
+	when := r.When()
+	rows := [][2]string{{"time", when.Local().Format("2006-01-02 15:04:05") + "  (" + when.UTC().Format("15:04:05") +
+		" UTC, when it ended)"}}
+	rows = append(rows, [2]string{"client", r.Client})
+	if xff := text(d["xff"]); xff != "" && xff != r.Client {
+		rows = append(rows, [2]string{"forwarded", xff})
+	}
+	if proxy := text(d["proxy_srcip"]); proxy != "" {
+		rows = append(rows, [2]string{"proxy", proxy})
+	}
+	rows = append(rows, [2]string{"request", fmt.Sprintf("%s %s%s", r.Method, r.Host, r.Path)},
+		[2]string{"status", fmt.Sprint(r.Status)})
+	if limit := text(d["limit_req_status"]); limit != "" {
+		rows = append(rows, [2]string{"rate limit", limit})
+	}
+	rows = append(rows,
+		[2]string{"duration", fmt.Sprintf("%.0f ms", float64(r.Duration)/float64(time.Millisecond))},
+		[2]string{"size", fmt.Sprintf("response %s B", comma(int(r.Size)))},
+		[2]string{"agent", orDash(r.Agent)}, [2]string{"referrer", orDash(r.Referrer)})
+	if gone {
 		rows = append(rows, [2]string{"", "Its line is no longer in the log files, so only these fields are known."})
 	}
 	return rows

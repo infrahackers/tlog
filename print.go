@@ -29,7 +29,7 @@ func printList(out io.Writer, requests []*logs.Request) error {
 	return w.Flush()
 }
 
-func printSummary(out io.Writer, s summary.Summary) error {
+func printSummary(out io.Writer, s summary.Summary, routes bool) error {
 	w := bufio.NewWriter(out)
 	if s.Total == 0 {
 		fmt.Fprintln(w, "No requests.")
@@ -47,7 +47,10 @@ func printSummary(out io.Writer, s summary.Summary) error {
 			fmt.Fprintf(w, " %s %d ", class, n)
 		}
 	}
-	fmt.Fprintf(w, " no route %d\n\n", s.NoRoute)
+	if routes {
+		fmt.Fprintf(w, " no route %d", s.NoRoute)
+	}
+	fmt.Fprint(w, "\n\n")
 	fmt.Fprintln(w, "Hosts")
 	for _, h := range s.Hosts {
 		fmt.Fprintf(w, "  %8d  %s\n", h.N, orDash(h.Value))
@@ -81,6 +84,8 @@ func printGroups(out io.Writer, rows []summary.Group, count int, by string) erro
 		value := orDash(g.Value)
 		if g.Value == "" && by == "route" {
 			value = "(no route)"
+		} else if g.Value == summary.NoRouter {
+			value = "- (nginx)"
 		}
 		statuses := make([]string, 4)
 		for i, n := range g.Statuses {

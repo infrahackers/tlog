@@ -341,7 +341,7 @@ func test(key, value string, home []netip.Prefix) (Test, error) {
 		return wildcardTest(field(key), value, false)
 	case "route":
 		if strings.EqualFold(value, "none") {
-			return func(r *logs.Request) bool { return r.Router == "" }, nil
+			return func(r *logs.Request) bool { return r.NoRoute() }, nil
 		}
 		return wildcardTest(field(key), value, true)
 	case "client":

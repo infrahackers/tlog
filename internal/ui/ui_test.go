@@ -13,13 +13,19 @@ import (
 	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/sample"
+	"github.com/infrahackers/tlog/internal/summary"
 )
 
 // browser opens the browser on three days of made-up requests, 300 a day, and waits until they're read.
 func browser(t *testing.T, filterText string) (*Model, string) {
 	t.Helper()
+	return browserOn(t, filterText, sample.Write)
+}
+
+func browserOn(t *testing.T, filterText string, write func(string, int, int, time.Time, uint64) error) (*Model, string) {
+	t.Helper()
 	dir := t.TempDir()
-	if err := sample.Write(dir, 300, 3, time.Now(), 1); err != nil {
+	if err := write(dir, 300, 3, time.Now(), 1); err != nil {
 		t.Fatal(err)
 	}
 	home, _ := filter.ParseNetworks(sample.Home)
@@ -263,7 +269,7 @@ func TestColumnsFit(t *testing.T) {
 	for _, width := range []int{60, 80, 120, 200} {
 		for _, long := range []bool{false, true} {
 			total := 0
-			for _, c := range Columns(width, long) {
+			for _, c := range Columns(width, long, true) {
 				total += c.width + 1
 			}
 			if total-1 > max(width, 90) {
@@ -272,7 +278,7 @@ func TestColumnsFit(t *testing.T) {
 		}
 	}
 	has := func(width int) bool {
-		for _, c := range Columns(width, false) {
+		for _, c := range Columns(width, false, true) {
 			if c.title == "Agent" {
 				return true
 			}
@@ -281,5 +287,32 @@ func TestColumnsFit(t *testing.T) {
 	}
 	if !has(160) || has(80) {
 		t.Error("agent column")
+	}
+}
+
+func TestNginx(t *testing.T) {
+	m, _ := browserOn(t, "", sample.WriteNginx)
+	s := screen(m)
+	if len(m.view) != 900 || strings.Contains(s, "Route") || strings.Contains(s, "no route") || strings.Contains(s, "No route") {
+		t.Fatalf("%d requests\n%s", len(m.view), s)
+	}
+	press(m, "n")
+	if m.filterText != "" || !strings.Contains(m.notice, "no routes") {
+		t.Errorf("n: %q %q", m.filterText, m.notice)
+	}
+	press(m, "enter")
+	s = screen(m)
+	for _, want := range []string{"forwarded", "proxy", "::ffff:10.0.0.8", "when it ended"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in\n%s", want, s)
+		}
+	}
+	press(m, "esc", "g", "g", "g", "g", "g") // client, network, host, path, then past route
+	if summary.Fields[m.groupField] != "agent" {
+		t.Errorf("g goes past route: %s", summary.Fields[m.groupField])
+	}
+	press(m, "s")
+	if strings.Contains(screen(m), "no route") {
+		t.Error(screen(m))
 	}
 }

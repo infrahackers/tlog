@@ -135,3 +135,21 @@ func TestHelpAndVersion(t *testing.T) {
 		t.Error(out)
 	}
 }
+
+func TestNginx(t *testing.T) {
+	dir := t.TempDir()
+	if err := sample.WriteNginx(dir, 400, 2, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), 1); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runMain("", "summary", "--home", sample.Home, dir)
+	if code != 0 || !strings.Contains(out, "800 requests") || strings.Contains(out, "no route") ||
+		!strings.Contains(out, "scanner?") || errOut != "" {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+	if _, out, _ := runMain("", "top", "route", dir); !strings.Contains(out, "- (nginx)") {
+		t.Error(out)
+	}
+	if _, out, _ := runMain("", "list", "-f", "route:none", dir); out != "" {
+		t.Errorf("nginx requests have no route to miss: %q", out)
+	}
+}

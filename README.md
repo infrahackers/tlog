@@ -1,7 +1,7 @@
 # tlog
 
-A terminal browser for Traefik's access log in JSON (`accessLog.format: json`), in the spirit of goaccess: give it
-log files, a log folder or a pipe, and it answers what you ask that log. Who is hammering a site, which scanners probe
+A terminal browser for access logs in JSON, Traefik's and nginx's, in the spirit of goaccess: give it log files, a log
+folder or a pipe, and it answers what you ask that log. Who is hammering a site, which scanners probe
 for which paths, which hosts get requests without a route, what fails or is slow. One static binary, written in Go
 with [Bubble Tea](https://github.com/charmbracelet/bubbletea), with nothing to install next to it.
 
@@ -16,12 +16,27 @@ with [Bubble Tea](https://github.com/charmbracelet/bubbletea), with nothing to i
  enter Details  f Filter  4 4xx  5 5xx  n No route  t Time  s Summary  g Group by  F Follow  r Reload  q Quit
 ```
 
+## Formats
+
+- **Traefik**, with `accessLog.format: json`: the request's start (`StartUTC`), `ClientHost`, `RequestHost`,
+  `RequestMethod`, `RequestPath`, `DownstreamStatus`, `RouterName` (missing when no route matched), `Duration`,
+  `DownstreamContentSize`, and the headers `User-Agent` and `Referer` (`request_User-Agent`, `request_Referer`).
+- **nginx**, with a `log_format ... escape=json` with these fields: `time` (`$time_iso8601`), `srcip`,
+  `host`, `method`, `uri` and `args`, `status`, `bytes`, `request_time`, `referer` and `user_agent`; the details also
+  show `xff`, `proxy_srcip` and `limit_req_status`. Numbers may be strings or numbers. nginx has no routes, so a log
+  with only nginx lines has no Route column and nothing about "no route"; its time is when the request ended.
+
+Each line is read on its own, so one run can mix both. In a folder, tlog reads `access.log` and its rotated files,
+named with a date (`access.log-20261222`, logrotate's `dateext`) or a number (`access.log.1`, Debian's default),
+gzipped or not.
+
 ## Using it
 
 ```sh
 tlog                                         # today and the rotated days in /var/log/traefik (or TLOG_LOGS)
 tlog /var/log/traefik/access.log             # one file
 tlog /var/log/traefik/access.log*            # files, gzipped or not
+tlog /var/log/nginx                          # nginx's access.log and access.log.1, .2.gz and so on
 zcat access.log-*.gz | tlog -                # standard input
 tlog -f 'status:5xx since:2h'                # with a filter to start with
 
@@ -96,7 +111,7 @@ With Ansible, `ansible.builtin.get_url` checks it against `SHA256SUMS` itself:
 ```sh
 go test -race ./...                               # the tests
 gofmt -l . && go vet ./...
-go run ./internal/sample/cmd /tmp/logs 2000 4     # made-up logs to try it on
+go run ./internal/sample/cmd /tmp/logs 2000 4     # made-up logs to try it on (-nginx for nginx's)
 go run . --home 198.51.100.200 /tmp/logs
 ```
 

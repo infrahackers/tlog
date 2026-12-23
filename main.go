@@ -199,7 +199,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "list":
 		err = printList(stdout, matching)
 	case "summary":
-		err = printSummary(stdout, summary.Make(matching, isHome, 10))
+		err = printSummary(stdout, summary.Make(matching, isHome, 10), log.Routes)
 	case "top":
 		rows, count := summary.GroupBy(matching, o.field, 100)
 		err = printGroups(stdout, rows, count, o.field)
