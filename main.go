@@ -1,4 +1,4 @@
-// Command tlog browses Traefik's JSON access log in the terminal.
+// Command tlog browses access logs in JSON, Traefik's and nginx's, in the terminal.
 package main
 
 import (
@@ -21,7 +21,8 @@ import (
 // version is set when a release is built.
 var version = "dev"
 
-const usage = `tlog: browse Traefik's JSON access log (accessLog.format: json).
+const usage = `tlog: browse an access log in JSON, Traefik's (accessLog.format: json) or nginx's (a log_format
+with escape=json).
 
     tlog [OPTIONS] [FILE...]              the browser
     tlog list [OPTIONS] [FILE...]         print the requests, oldest first
@@ -30,7 +31,8 @@ const usage = `tlog: browse Traefik's JSON access log (accessLog.format: json).
                                           agent or status
     tlog help [filter]                    this, or the filter words
 
-FILE is an access log, gzipped or not, a folder with access.log and its rotated days, or - for standard input:
+FILE is an access log, gzipped or not, a folder with access.log and its rotated days (its regular files, never a
+link), or - for standard input:
 
     tlog /var/log/traefik/access.log
     tlog /var/log/traefik/access.log*
@@ -75,7 +77,7 @@ func parseArgs(args []string) (options, error) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		value := func() (string, error) {
-			if name, v, ok := strings.Cut(arg, "="); ok && strings.HasPrefix(name, "--") {
+			if _, v, ok := strings.Cut(arg, "="); ok {
 				return v, nil
 			}
 			if i+1 >= len(args) {
@@ -164,10 +166,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		info, err := os.Stat(files[0])
 		folder = err == nil && info.IsDir()
 	}
-	if inputs, err := resolve(); err != nil {
+	inputs, err := resolve()
+	if err != nil {
 		fmt.Fprintln(stderr, "tlog:", explain(err))
 		return 2
-	} else if stdinCount(inputs) > 1 {
+	}
+	if stdinCount(inputs) > 1 {
 		fmt.Fprintln(stderr, "tlog: - can be given once")
 		return 2
 	}
@@ -192,11 +196,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	inputs, _ := resolve()
 	log, err := logs.Read(inputs, stdin, nil)
 	if err != nil {
 		fmt.Fprintln(stderr, "tlog:", explain(err))
 		return 1
+	}
+	for _, note := range log.Notes {
+		fmt.Fprintln(stderr, "tlog:", note)
 	}
 	var matching []*logs.Request
 	for _, r := range log.Requests {

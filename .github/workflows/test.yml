@@ -12,8 +12,13 @@ concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 
+# Two jobs, by what started them. What keeps a pull request from a fork off the private runners isn't this file: a
+# pull request brings its own copy of it, and could ask for those runners there. It's two settings outside of it: a
+# workflow of an outside contributor only runs after a maintainer approved it (the repository's Actions settings,
+# approval for all external contributors), and the private runners are in a runner group that only the repositories
+# chosen for it can use. Change neither without thinking of the other.
 jobs:
-  # Pull requests run on GitHub's runner: their code, maybe from a fork, never reaches the private runners.
+  # Pull requests run on GitHub's runner.
   test:
     name: Test
     if: github.event_name == 'pull_request'
@@ -42,7 +47,8 @@ jobs:
       - name: Run the tests
         run: go test -race ./...
 
-  # What is on main runs on the private runners, in Go's image (the runner has no C compiler for -race).
+  # What is on main was reviewed, and runs on the private runners, in Go's image (the runner has no C compiler for
+  # -race).
   test-main:
     name: Test main
     if: github.event_name == 'push'

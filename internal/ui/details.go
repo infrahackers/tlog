@@ -17,8 +17,17 @@ import (
 type details struct {
 	request *logs.Request
 	data    map[string]any // nil when its line is no longer in the files
+	reading bool           // its line is being read
 	raw     bool
 	scroll  int
+}
+
+// whole gives a text that was cut at logs.MaxText as its line has it.
+func whole(kept, inLine string) string {
+	if start, cut := strings.CutSuffix(kept, logs.Cut); cut && len(inLine) > len(start) && strings.HasPrefix(inLine, start) {
+		return inLine
+	}
+	return kept
 }
 
 func number(v any) (float64, bool) {
@@ -40,12 +49,17 @@ func text(v any) string {
 
 // DetailRows are what the details show, from the request and, when its line could be read again, all its fields.
 func DetailRows(r *logs.Request, data map[string]any) [][2]string {
+	return detailRows(r, data, data == nil)
+}
+
+// detailRows are the details; gone says that the request's line couldn't be read again.
+func detailRows(r *logs.Request, data map[string]any, gone bool) [][2]string {
 	d := data
 	if d == nil {
 		d = map[string]any{}
 	}
 	if r.Kind == logs.Nginx {
-		return nginxRows(r, d, data == nil)
+		return nginxRows(r, d, gone)
 	}
 	when := r.When()
 	rows := [][2]string{{"time", when.Local().Format("2006-01-02 15:04:05.000") + "  (" + when.UTC().Format("15:04:05") + " UTC)"}}
@@ -58,7 +72,8 @@ func DetailRows(r *logs.Request, data map[string]any) [][2]string {
 	if s := text(d["RequestScheme"]); s != "" {
 		scheme = s + "://"
 	}
-	rows = append(rows, [2]string{"request", strings.TrimSpace(fmt.Sprintf("%s %s%s%s  %s", r.Method, scheme, r.Host, r.Path, text(d["RequestProtocol"])))})
+	path := whole(r.Path, text(d["RequestPath"]))
+	rows = append(rows, [2]string{"request", strings.TrimSpace(fmt.Sprintf("%s %s%s%s  %s", r.Method, scheme, r.Host, path, text(d["RequestProtocol"])))})
 	status := fmt.Sprint(r.Status)
 	if origin, ok := d["OriginStatus"]; ok {
 		n, _ := number(origin)
@@ -99,8 +114,9 @@ func DetailRows(r *logs.Request, data map[string]any) [][2]string {
 	if n, ok := number(d["RetryAttempts"]); ok && n > 0 {
 		rows = append(rows, [2]string{"retries", fmt.Sprintf("%.0f", n)})
 	}
-	rows = append(rows, [2]string{"agent", orDash(r.Agent)}, [2]string{"referrer", orDash(r.Referrer)})
-	if data == nil {
+	rows = append(rows, [2]string{"agent", orDash(whole(r.Agent, text(d["request_User-Agent"])))},
+		[2]string{"referrer", orDash(whole(r.Referrer, text(d["request_Referer"])))})
+	if gone {
 		rows = append(rows, [2]string{"", "Its line is no longer in the log files, so only these fields are known."})
 	}
 	return rows
@@ -118,7 +134,11 @@ func nginxRows(r *logs.Request, d map[string]any, gone bool) [][2]string {
 	if proxy := text(d["proxy_srcip"]); proxy != "" {
 		rows = append(rows, [2]string{"proxy", proxy})
 	}
-	rows = append(rows, [2]string{"request", fmt.Sprintf("%s %s%s", r.Method, r.Host, r.Path)},
+	path := text(d["uri"])
+	if args := text(d["args"]); args != "" {
+		path += "?" + args
+	}
+	rows = append(rows, [2]string{"request", fmt.Sprintf("%s %s%s", r.Method, r.Host, whole(r.Path, path))},
 		[2]string{"status", fmt.Sprint(r.Status)})
 	if limit := text(d["limit_req_status"]); limit != "" {
 		rows = append(rows, [2]string{"rate limit", limit})
@@ -126,7 +146,8 @@ func nginxRows(r *logs.Request, d map[string]any, gone bool) [][2]string {
 	rows = append(rows,
 		[2]string{"duration", fmt.Sprintf("%.0f ms", float64(r.Duration)/float64(time.Millisecond))},
 		[2]string{"size", fmt.Sprintf("response %s B", comma(int(r.Size)))},
-		[2]string{"agent", orDash(r.Agent)}, [2]string{"referrer", orDash(r.Referrer)})
+		[2]string{"agent", orDash(whole(r.Agent, text(d["user_agent"])))},
+		[2]string{"referrer", orDash(whole(r.Referrer, text(d["referer"])))})
 	if gone {
 		rows = append(rows, [2]string{"", "Its line is no longer in the log files, so only these fields are known."})
 	}
@@ -167,10 +188,14 @@ func (m *Model) detailsView() []string {
 	inner := width - 4
 	var lines []string
 	if d.raw {
-		pretty, _ := json.MarshalIndent(d.data, "", "  ") // control characters come out as \u001b
+		// encoding/json writes the control characters below a space as \u001b; Clean does the others.
+		pretty, _ := json.MarshalIndent(d.data, "", "  ")
 		lines = strings.Split(string(pretty), "\n")
+		for i, line := range lines {
+			lines[i] = Clean(line)
+		}
 	} else {
-		for _, row := range DetailRows(d.request, d.data) {
+		for _, row := range detailRows(d.request, d.data, d.data == nil && !d.reading) {
 			label := fit(row[0], 12, false)
 			value := []rune(Clean(row[1]))
 			first := true

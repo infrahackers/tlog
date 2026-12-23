@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"cmp"
 	"compress/gzip"
 	"os"
 	"path/filepath"
@@ -75,7 +76,7 @@ func readFolder(t *testing.T, dir string) *Log {
 }
 
 func sorted(log *Log) bool {
-	return slices.IsSortedFunc(log.Requests, func(a, b *Request) int { return compare(a.Time, b.Time) })
+	return slices.IsSortedFunc(log.Requests, func(a, b *Request) int { return cmp.Compare(a.Time, b.Time) })
 }
 
 func TestReadAndRaw(t *testing.T) {
@@ -145,11 +146,15 @@ func TestFollow(t *testing.T) {
 	earlier := strings.Replace(line, "11:23:35", "11:23:30", 1)
 	appendTo(t, path, line[40:]+"\nnot json\n"+later+"\n"+earlier)
 	added, err := log.Follow()
-	if err != nil || len(added) != 2 || log.Skipped != 1 { // "earlier" isn't whole yet
+	if err != nil || len(added) != 3 || log.Skipped != 1 { // "earlier" is whole, but for its newline
 		t.Fatalf("%d added, %v, %d skipped", len(added), err, log.Skipped)
 	}
-	appendTo(t, path, "\n")
-	if added, _ := log.Follow(); len(added) != 1 || !sorted(log) || len(log.Requests) != 4 {
+	appendTo(t, path, "\n"+later[:50])
+	if added, _ := log.Follow(); len(added) != 0 || !sorted(log) || len(log.Requests) != 4 || log.Skipped != 1 {
+		t.Fatalf("%d added, %d requests, sorted %v, %d skipped", len(added), len(log.Requests), sorted(log), log.Skipped)
+	}
+	appendTo(t, path, later[50:]+"\n")
+	if added, _ := log.Follow(); len(added) != 1 || !sorted(log) || len(log.Requests) != 5 {
 		t.Fatalf("%d added, %d requests, sorted %v", len(added), len(log.Requests), sorted(log))
 	}
 	if len(before) != 1 {

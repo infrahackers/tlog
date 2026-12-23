@@ -263,6 +263,19 @@ func TestClean(t *testing.T) {
 	if Clean("/a\x1b[31mb\u0085") != `/a\x1b[31mb\x85` || Clean("/fine/é") != "/fine/é" {
 		t.Error(Clean("/a\x1b[31mb\u0085"))
 	}
+	for text, want := range map[string]string{
+		"a\u009b2Jb\x7f":                `a\x9b2Jb\x7f`,                // CSI as one character, and DEL
+		"/\u202egnp.exe":                `/\u202egnp.exe`,              // the writing direction turned around
+		"a\u200bb\ufeffc\u2028d\u00a0e": `a\u200bb\ufeffc\u2028d\xa0e`, // no width, a line separator, a space that isn't one
+		"x\U000e0001y":                  `x\U000e0001y`,                // a tag character
+		"tab\there":                     `tab\x09here`,
+		"日本語 ok ✓ 😀":                    "日本語 ok ✓ 😀",
+		"bad\xffbyte":                   "bad\ufffdbyte",
+	} {
+		if got := Clean(text); got != want {
+			t.Errorf("%q: %s, want %s", text, got, want)
+		}
+	}
 }
 
 func TestColumnsFit(t *testing.T) {

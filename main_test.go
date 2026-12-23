@@ -175,3 +175,46 @@ func TestDefaultNginx(t *testing.T) {
 		t.Errorf("%d %q", code, errOut)
 	}
 }
+
+// An option's value can be given with =, for the short form too.
+func TestOptionWithEquals(t *testing.T) {
+	dir := folder(t)
+	_, want, _ := runMain("", "list", "-f", "status:502", dir)
+	for _, args := range [][]string{{"list", "-f=status:502", dir}, {"list", "--filter=status:502", dir}} {
+		if code, out, errOut := runMain("", args...); code != 0 || out != want || out == "" {
+			t.Errorf("%v: %d %q", args, code, errOut)
+		}
+	}
+}
+
+// Lines that can't be a request's (a time centuries off, a line without an end) are skipped, and the summary
+// keeps its shape.
+func TestOddLines(t *testing.T) {
+	dir := t.TempDir()
+	day := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	text := sample.Line(day, "192.0.2.1", "www.example.org", "site-1", "GET", "/", 200, "x", "", nil) + "\n" +
+		`{"StartUTC":"1700-01-01T00:00:00Z","ClientHost":"192.0.2.1","DownstreamStatus":200}` + "\n" +
+		`{"StartUTC":"9999-12-31T23:59:59Z","ClientHost":"192.0.2.1","DownstreamStatus":200}` + "\n" +
+		sample.Line(day.AddDate(-20, 0, 0), "192.0.2.1", "www.example.org", "site-1", "GET", "/", 200, "x", "", nil) + "\n" +
+		`{"StartUTC":"2026-12-22T10:00:01Z","RequestPath":"/` + strings.Repeat("a", 2*logs.MaxLine)
+	os.WriteFile(filepath.Join(dir, "access.log"), []byte(text), 0o644)
+	code, out, errOut := runMain("", "summary", dir)
+	if code != 0 || !strings.HasPrefix(out, "2 requests, ") || !strings.Contains(errOut, "skipped 3 lines") {
+		t.Fatalf("%d %q\n%s", code, errOut, out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "per ") && (!strings.HasPrefix(line, "per 77 days: ") || len([]rune(line)) > 140) {
+			t.Errorf("the timeline: %d wide, %.40s", len([]rune(line)), line)
+		}
+	}
+}
+
+// A file of a folder that can't be read is told about; the others are read.
+func TestNotes(t *testing.T) {
+	dir := folder(t)
+	os.WriteFile(filepath.Join(dir, "access.log-20200101.gz"), []byte("not gzip"), 0o644)
+	code, out, errOut := runMain("", "summary", dir)
+	if code != 0 || !strings.Contains(errOut, "access.log-20200101.gz") || !strings.Contains(out, " requests, ") {
+		t.Errorf("%d %q", code, errOut)
+	}
+}

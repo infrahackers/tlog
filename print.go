@@ -40,7 +40,9 @@ func printSummary(out io.Writer, s summary.Summary, routes bool) error {
 	for _, n := range s.Timeline {
 		peak = max(peak, n)
 	}
-	fmt.Fprintf(w, "per %s: %s  (busiest %d)\n\n", summary.BucketName(s.Bucket), ui.Sparkline(s.Timeline, len(s.Timeline), 1)[0], peak)
+	// At most MaxBuckets and one wide, whatever the times in the log.
+	width := min(len(s.Timeline), summary.MaxBuckets+1)
+	fmt.Fprintf(w, "per %s: %s  (busiest %d)\n\n", summary.BucketName(s.Bucket), ui.Sparkline(s.Timeline, width, 1)[0], peak)
 	fmt.Fprint(w, "Status   ")
 	for _, class := range summary.Classes {
 		if n := s.Statuses[class]; n > 0 {
