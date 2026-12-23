@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +38,21 @@ func folder(t *testing.T) string {
 	}
 	t.Setenv("TLOG_LOGS", dir)
 	t.Setenv("TLOG_HOME", sample.Home)
+	return dir
+}
+
+// demoText is the demo log, made once: making it takes a while.
+var demoText = sync.OnceValue(func() []byte {
+	return []byte(strings.Join(patterns.Demo(time.Date(2026, 12, 23, 12, 17, 0, 0, time.UTC), 1), "\n") + "\n")
+})
+
+// demoFolder is a folder with the demo log.
+func demoFolder(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "access.log"), demoText(), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return dir
 }
 
@@ -370,11 +386,7 @@ func TestCountries(t *testing.T) {
 }
 
 func TestPatterns(t *testing.T) {
-	dir := t.TempDir()
-	lines := patterns.Demo(time.Date(2026, 12, 23, 12, 17, 0, 0, time.UTC), 1)
-	if err := os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	dir := demoFolder(t)
 	code, out, errOut := runMain("", "patterns", dir)
 	found := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	if code != 0 || len(found) != 23 || errOut != "" {
@@ -500,11 +512,7 @@ func TestReadingBar(t *testing.T) {
 }
 
 func TestPatternsOfAKind(t *testing.T) {
-	dir := t.TempDir()
-	lines := patterns.Demo(time.Date(2026, 12, 23, 12, 17, 0, 0, time.UTC), 1)
-	if err := os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	dir := demoFolder(t)
 	kindsOf := func(out string) (kinds []string) {
 		for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 			if len(line) > 23 {

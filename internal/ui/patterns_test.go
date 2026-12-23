@@ -2,22 +2,15 @@ package ui
 
 import (
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/infrahackers/tlog/internal/patterns"
 	"github.com/infrahackers/tlog/internal/sample"
 )
-
-// writeDemo writes a log that has each pattern, in place of the made-up visitors.
-func writeDemo(folder string, _, _ int, today time.Time, seed uint64) error {
-	return os.WriteFile(filepath.Join(folder, "access.log"), []byte(strings.Join(patterns.Demo(today, seed), "\n")+"\n"), 0o644)
-}
 
 func TestPatterns(t *testing.T) {
 	m, _ := browserOn(t, "", writeDemo, withCountries(t, nil))

@@ -215,6 +215,10 @@ func many() []logs.Record {
 func TestOnALog(t *testing.T) {
 	records := many()
 	log := logs.Of(records...)
+	var alone []*logs.Log // each request in a log of its own
+	for _, record := range records {
+		alone = append(alone, logs.Of(record))
+	}
 	for _, text := range []string{"", "bot", "-bot", "192.0.2.1", "shop", "GET", "ua:bot", "ua:~^bot", "-ua:~(?-i)Bot", "ref:shop",
 		"client:192.0.2.0/24", "-client:home", "client:home status:4xx", "host:shop.*", "-host:SHOP.*", "path:/cart", "path:/[cC]art",
 		"method:get", "route:none", "-route:none", "route:shop-?", "route:", "status:200-302 slow:100ms", "since:5h", "until:2h",
@@ -227,8 +231,8 @@ func TestOnALog(t *testing.T) {
 			continue
 		}
 		var want []uint32
-		for i, record := range records {
-			if one := logs.Of(record); f.On(one).Match(one.At(0)) {
+		for i, one := range alone {
+			if f.On(one).Match(one.At(0)) {
 				want = append(want, uint32(i))
 			}
 		}

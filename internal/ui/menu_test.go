@@ -8,7 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/infrahackers/tlog/internal/sample"
 	"github.com/infrahackers/tlog/internal/summary"
 )
 
@@ -91,12 +90,12 @@ func TestMenuFields(t *testing.T) {
 		t.Errorf("%q editing %v\n%s", m.filterText, m.editing, screen(m))
 	}
 	// With a country database there's a country, and nginx has no routes; / opens it too, and so does a click.
-	m, _ = browserOn(t, "", sample.Write, withCountries(t, nil))
+	m, _ = browserOn(t, "", writeSample, withCountries(t, nil))
 	press(m, "/")
 	if s := screen(m); !strings.Contains(fieldNames(m), "Client Country Method") || !strings.Contains(s, "Country   NL ") {
 		t.Errorf("%s\n%s", fieldNames(m), s)
 	}
-	m, _ = browserOn(t, "", sample.WriteNginx)
+	m, _ = browserOn(t, "", writeNginx)
 	run(m, func() tea.Msg { return tea.MouseClickMsg{X: 5, Y: 1, Button: tea.MouseLeft} })
 	if !m.menu.open || strings.Contains(fieldNames(m), "Route") {
 		t.Errorf("nginx: %s", fieldNames(m))

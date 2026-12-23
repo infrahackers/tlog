@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -161,6 +163,16 @@ func try(data []byte) {
 
 // A database with anything changed in it gives an error or nothing found, and not a crash or an endless read.
 func TestDamaged(t *testing.T) {
+	// The files are damaged one after the other, so that they're the same each time, and tried side by side.
+	damaged := make(chan []byte, 64)
+	var trying sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) {
+		trying.Go(func() {
+			for data := range damaged {
+				try(data)
+			}
+		})
+	}
 	rng := rand.New(rand.NewPCG(1, 1))
 	for _, size := range []int{24, 28, 32} {
 		file := mmdbtest.File{RecordSize: size, Records: records}.Bytes()
@@ -179,9 +191,11 @@ func TestDamaged(t *testing.T) {
 					break
 				}
 			}
-			try(data)
+			damaged <- data
 		}
 	}
+	close(damaged)
+	trying.Wait()
 	// Values that point at themselves, and arrays in arrays.
 	loop := mmdbtest.File{Records: map[string]any{"192.0.2.0/24": mmdbtest.Raw{0x20, 0x00}}}
 	db, _ := mmdb.New(loop.Bytes())

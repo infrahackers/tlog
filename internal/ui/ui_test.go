@@ -21,10 +21,10 @@ import (
 // browser opens the browser on three days of made-up requests, 300 a day, and waits until they're read.
 func browser(t *testing.T, filterText string) (*Model, string) {
 	t.Helper()
-	return browserOn(t, filterText, sample.Write)
+	return browserOn(t, filterText, writeSample)
 }
 
-func browserOn(t *testing.T, filterText string, write func(string, int, int, time.Time, uint64) error,
+func browserOn(t *testing.T, filterText string, write writer,
 	change ...func(*Config)) (*Model, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -338,7 +338,7 @@ func TestColumnsFit(t *testing.T) {
 }
 
 func TestNginx(t *testing.T) {
-	m, _ := browserOn(t, "", sample.WriteNginx)
+	m, _ := browserOn(t, "", writeNginx)
 	s := screen(m)
 	if len(m.view) != 900 || strings.Contains(s, "Route") || strings.Contains(s, "no route") || strings.Contains(s, "No route") {
 		t.Fatalf("%d requests\n%s", len(m.view), s)
@@ -428,7 +428,7 @@ func withCountries(t *testing.T, meta map[string]any) func(*Config) {
 
 func TestCountries(t *testing.T) {
 	dbip := map[string]any{"database_type": "DBIP-Country-Lite", "build_epoch": uint64(time.Now().Add(-100 * 24 * time.Hour).Unix())}
-	m, _ := browserOn(t, "", sample.Write, withCountries(t, dbip))
+	m, _ := browserOn(t, "", writeSample, withCountries(t, dbip))
 	s := screen(m)
 	for _, want := range []string{" CC ", "IP Geolocation by DB-IP", "100 days old"} {
 		if !strings.Contains(s, want) {
@@ -518,7 +518,7 @@ func TestCountries(t *testing.T) {
 	}
 
 	// Another database is named as it names itself, and a narrow window has no country column.
-	m, _ = browserOn(t, "", sample.Write, withCountries(t, nil))
+	m, _ = browserOn(t, "", writeSample, withCountries(t, nil))
 	if s := screen(m); !strings.Contains(s, "countries: A database for the tests") || strings.Contains(s, "DB-IP") {
 		t.Errorf("another database:\n%s", s)
 	}
