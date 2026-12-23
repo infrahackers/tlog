@@ -208,6 +208,28 @@ type actor struct {
 // Like the summary it counts per different text, and asks what a path or an agent is once for each different one.
 // Different paths per client are only counted, in a second round, for the clients that may be scanners.
 func Find(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
+	found := findAll(log, view, isHome)
+	return found[:min(len(found), Limit)]
+}
+
+// FindKinds is Find for the kinds that a filter's kind: words leave in. all is how many findings there are of
+// every kind.
+func FindKinds(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter) (found []Finding, all int) {
+	found = findAll(log, view, isHome)
+	all = min(len(found), Limit)
+	if chosen != nil && chosen.HasKinds() {
+		found = slices.DeleteFunc(found, func(f Finding) bool { return !chosen.Kind(f.Kind.String()) })
+	}
+	return found[:min(len(found), Limit)], all
+}
+
+func init() {
+	for _, kind := range Kinds[1:] {
+		filter.Kinds = append(filter.Kinds, kind.Name)
+	}
+}
+
+func findAll(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
 	if len(view) == 0 {
 		return nil
 	}
@@ -614,7 +636,7 @@ func Find(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(b.Requests, a.Requests), cmp.Compare(a.Kind, b.Kind),
 			cmp.Compare(a.Who, b.Who))
 	})
-	return found[:min(len(found), Limit)]
+	return found
 }
 
 // methodKind is 2 for POST, 1 for the other methods that sites use, and 3 for the rest.

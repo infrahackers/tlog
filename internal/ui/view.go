@@ -394,6 +394,9 @@ func (m *Model) countsView() string {
 		b.WriteString(fmt.Sprintf("· no route %s  ", comma(m.summary.NoRoute)))
 	}
 	b.WriteString(fmt.Sprintf("· %s shown", comma(len(m.view))))
+	if m.tab != tabPatterns && m.chosen != nil && m.chosen.HasKinds() {
+		b.WriteString("  · kind: is for Patterns, not the requests")
+	}
 	if m.log != nil && m.log.Skipped > 0 {
 		b.WriteString(fmt.Sprintf("  · skipped %s lines that aren't JSON", comma(m.log.Skipped)))
 	}

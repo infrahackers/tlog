@@ -113,6 +113,7 @@ type (
 	patternsMsg struct {
 		gen   int
 		found []patterns.Finding
+		all   int
 	}
 	chanMsg struct {
 		msg tea.Msg
@@ -169,6 +170,7 @@ type Model struct {
 	found      []patterns.Finding
 	foundGen   int // the filter the findings are for; -1 when there are none
 	foundList  list
+	foundAll   int  // how many findings there are of every kind, where kind: words show some
 	foundHelp  bool // the kinds are explained in place of the findings
 	helpTop    int  // the first line of that which is shown
 
@@ -333,10 +335,11 @@ func (m *Model) apply() tea.Cmd {
 // findPatterns looks for patterns in what's in the filter, in the background.
 func (m *Model) findPatterns() tea.Cmd {
 	m.foundGen = m.gen
-	gen, log, view, isHome := m.gen, m.log, m.view, m.isHome
+	gen, log, view, isHome, chosen := m.gen, m.log, m.view, m.isHome, m.chosen
 	return func() tea.Msg {
 		defer log.Reading()()
-		return patternsMsg{gen, patterns.Find(log, view, isHome)}
+		found, all := patterns.FindKinds(log, view, isHome, chosen)
+		return patternsMsg{gen, found, all}
 	}
 }
 
@@ -414,7 +417,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case patternsMsg:
 		if msg.gen == m.gen {
-			m.found = msg.found
+			m.found, m.foundAll = msg.found, msg.all
 			m.foundList.cursor = min(m.foundList.cursor, max(len(m.found)-1, 0))
 			m.foundList.show(len(m.found), m.contentHeight()-2)
 		}

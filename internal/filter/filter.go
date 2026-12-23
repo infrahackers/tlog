@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,15 @@ const Help = `The filter: words that all have to match a request.
     other words                                              in the host, path, client or agent, ignoring case
 
 A leading - turns a word around (-client:home, -status:2xx); values with spaces go in quotes (ua:"Mozilla/5.0 (X11").
+
+One word isn't about the requests but about the findings of Patterns (the tab, and tlog patterns):
+
+    kind:scanner  kind:login-attempts  kind:"AI crawler"     the kind of a finding, as its Kind column has it,
+    kind:*crawler  kind:scanner,scraper  -kind:script        ignoring case, with - for a space if you like;
+                                                             wildcards; commas: any of them; several words:
+                                                             all of them, as for the other words
+
+It leaves the requests as they are: the list, the summary and the groups don't change with it.
 
 Only the requests from since: on are read and kept (by list, summary and top: up to until:), and a file that was
 last written before since: isn't opened. The browser reads the log again when the filter then asks for earlier ones.
@@ -58,6 +68,86 @@ type Filter struct {
 	Since, Until int64
 	Countries    bool // it asks for countries, which takes a country database
 	words        []rule
+	kinds        []kindWord
+}
+
+// Kinds are the names of the kinds of findings that kind: can ask for, as they're shown. Package patterns, which
+// has the kinds, sets them; while there are none, any name is taken.
+var Kinds []string
+
+// kindWord is one kind: word, with the kinds of its value. Such words don't look at requests: they choose among
+// the findings.
+type kindWord struct {
+	negate bool
+	match  []*regexp.Regexp // any of them
+}
+
+// kindName writes the name of a kind as it's compared: with a - for each space.
+func kindName(name string) string { return strings.ReplaceAll(strings.TrimSpace(name), " ", "-") }
+
+// kindWords reads the value of a kind: word: one or more kinds with commas between them.
+func kindWords(value string, negate bool) (kindWord, error) {
+	word := kindWord{negate: negate}
+	for _, part := range strings.Split(value, ",") {
+		pattern := kindName(part)
+		if pattern == "" {
+			return word, errorf("kind: needs a value")
+		}
+		re, err := Wildcard(pattern, true)
+		if err != nil {
+			return word, errorf("not a pattern: %q", part)
+		}
+		known := len(Kinds) == 0 || strings.ContainsAny(pattern, "*?[")
+		for _, name := range Kinds {
+			known = known || re.MatchString(kindName(name))
+		}
+		if !known {
+			return word, errorf("kind: no kind %q; the kinds are %s (a - may stand for a space)", strings.TrimSpace(part),
+				strings.Join(Kinds, ", "))
+		}
+		word.match = append(word.match, re)
+	}
+	return word, nil
+}
+
+// HasKinds reports whether the filter has kind: words, and so shows only some of the findings.
+func (f *Filter) HasKinds() bool { return len(f.kinds) > 0 }
+
+// Kind reports whether the filter's kind: words leave findings of this kind in. As with the other words, each
+// has to match: one of the kinds of a word (with commas: any of them), and none of a word turned around with a -.
+func (f *Filter) Kind(name string) bool {
+	name = kindName(name)
+	for _, w := range f.kinds {
+		is := slices.ContainsFunc(w.match, func(re *regexp.Regexp) bool { return re.MatchString(name) })
+		if is == w.negate {
+			return false
+		}
+	}
+	return true
+}
+
+// KindsTogether reports whether the filter has more than one kind: word that isn't turned around. A finding has
+// one kind, so that shows findings only when their wildcards overlap: kind:a,b is what asks for either.
+func (f *Filter) KindsTogether() bool {
+	n := 0
+	for _, w := range f.kinds {
+		if !w.negate {
+			n++
+		}
+	}
+	return n > 1
+}
+
+// KindWords gives the filter's kind: words as they were written, for telling what's shown.
+func (f *Filter) KindWords() string {
+	words, _ := Split(f.Text)
+	var kinds []string
+	for _, word := range words {
+		if key, _, colon := strings.Cut(strings.TrimPrefix(word, "-"), ":"); colon && strings.EqualFold(key, "kind") {
+			kinds = append(kinds, word)
+		}
+	}
+	return Join(kinds)
 }
 
 // Matcher is a filter on one log. It remembers what it found out about the log's texts, so it's for one user at
@@ -442,7 +532,7 @@ var fields = map[string]logs.Field{
 
 var keys = map[string]bool{
 	"status": true, "host": true, "path": true, "method": true, "route": true, "client": true, "ua": true,
-	"ref": true, "slow": true, "since": true, "until": true, "country": true,
+	"ref": true, "slow": true, "since": true, "until": true, "country": true, "kind": true,
 }
 
 func test(key, value string, home []netip.Prefix) (rule, error) {
@@ -493,6 +583,13 @@ func Parse(text string, now time.Time, home []netip.Prefix) (*Filter, error) {
 			t = textTest(word)
 		case value == "":
 			return nil, errorf("%s: needs a value", key)
+		case key == "kind":
+			kind, err := kindWords(value, negate)
+			if err != nil {
+				return nil, err
+			}
+			result.kinds = append(result.kinds, kind)
+			continue
 		case key == "since" || key == "until":
 			if negate {
 				return nil, errorf("-%s: can't be turned around; use the other one", key)

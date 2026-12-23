@@ -146,3 +146,72 @@ func TestPatternsOnSample(t *testing.T) {
 		t.Errorf("no finding for the host without a route: %+v", m.found)
 	}
 }
+
+func TestPatternsOfAKind(t *testing.T) {
+	m, _ := browserOn(t, "", writeDemo)
+	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 30} })
+	everything := len(m.view)
+	press(m, "p")
+	if len(m.found) != 23 {
+		t.Fatalf("%d findings", len(m.found))
+	}
+	run(m, m.setFilter("kind:scanner,login-attempts"))
+	s := screen(m)
+	if len(m.found) != 4 || m.foundAll != 23 || m.tab != tabPatterns ||
+		!strings.Contains(s, "Patterns · 4 of 23 findings, kind:scanner,login-attempts") || strings.Contains(s, "scraper") ||
+		strings.Contains(s, "kind: is for Patterns") {
+		t.Fatalf("%d of %d\n%s", len(m.found), m.foundAll, s)
+	}
+	for _, f := range m.found {
+		if f.Kind != patterns.Scanner && f.Kind != patterns.Logins {
+			t.Errorf("%s", f.Kind)
+		}
+	}
+	// The requests aren't chosen by it, and say so, in each of the other tabs.
+	if len(m.view) != everything {
+		t.Errorf("%d requests, not %d", len(m.view), everything)
+	}
+	for _, key := range []string{"s", "g", "esc"} {
+		press(m, key)
+		if s := screen(m); m.tab == tabPatterns || len(m.view) != everything || !strings.Contains(s, "kind: is for Patterns, not the requests") {
+			t.Errorf("after %s on tab %d:\n%s", key, m.tab, s)
+		}
+	}
+	// Enter on a finding keeps the kinds, so that p comes back to them.
+	press(m, "p", "home", "down", "down", "enter")
+	if m.tab != tabRequests || m.filterText != "kind:scanner,login-attempts client:203.0.113.7" || len(m.view) != 38 {
+		t.Fatalf("%q shows %d requests on tab %d", m.filterText, len(m.view), m.tab)
+	}
+	press(m, "p")
+	if s := screen(m); len(m.found) != 1 || m.foundAll != 2 || !strings.Contains(s, "Patterns · 1 of 2 findings, kind:scanner,login-attempts") {
+		t.Errorf("%d of %d\n%s", len(m.found), m.foundAll, s)
+	}
+	// Wildcards, a kind left out, quotes, and one that there's nothing of.
+	for text, want := range map[string]string{
+		"kind:*crawler":               "Patterns · 4 of 23 findings, 'kind:*crawler'",
+		"-kind:*crawler -kind:script": "Patterns · 17 of 23 findings, '-kind:*crawler' -kind:script",
+		`kind:"AI crawler"`:           "Patterns · 2 of 23 findings, 'kind:AI crawler'",
+		"kind:x*":                     "No findings of this kind; without the kind: words there are 23.",
+		"kind:scanner kind:scraper":   "two kind: words match none; kind:a,b shows either.",
+		"kind:scanner status:599":     "Nothing stands out in these requests.",
+	} {
+		run(m, m.setFilter(text))
+		if s := screen(m); m.notice != "" || !strings.Contains(s, want) {
+			t.Errorf("%q: no %q (%s) in\n%s", text, want, m.notice, s)
+		}
+	}
+	// A kind that there isn't is an error, and what was shown stays.
+	run(m, m.setFilter("kind:*crawler"))
+	press(m, "f")
+	typeText(m, " kind:scaner")
+	press(m, "enter")
+	if s := screen(m); !strings.Contains(m.notice, `no kind "scaner"; the kinds are scanner, login attempts,`) || len(m.found) != 4 ||
+		!strings.Contains(s, "no kind") {
+		t.Errorf("%q, %d findings\n%s", m.notice, len(m.found), s)
+	}
+	// x clears it with the rest.
+	press(m, "esc", "x")
+	if m.filterText != "" || len(m.found) != 23 || !strings.Contains(screen(m), "Patterns · 23 findings in the requests") {
+		t.Errorf("%q, %d findings\n%s", m.filterText, len(m.found), screen(m))
+	}
+}
