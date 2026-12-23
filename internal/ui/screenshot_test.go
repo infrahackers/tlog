@@ -17,6 +17,7 @@ import (
 
 	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/memory"
 	"github.com/infrahackers/tlog/internal/patterns"
 	"github.com/infrahackers/tlog/internal/sample"
 )
@@ -44,7 +45,7 @@ func shot(t *testing.T, filterText string, write func(string, int, int, time.Tim
 	home, _ := filter.ParseNetworks(sample.Home)
 	m := New(Config{
 		Inputs: func() ([]logs.Input, error) { return logs.Inputs([]string{dir}) },
-		Folder: true, Home: home, Name: "web1", Filter: filterText,
+		Folder: true, Home: home, Name: "web1", Filter: filterText, Memory: memory.Limit{Bytes: 512 << 20},
 	})
 	m.now, m.every = func() time.Time { return shotNow }, 0
 	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: shotWidth, Height: shotHeight} })
@@ -56,6 +57,8 @@ func TestScreenshots(t *testing.T) {
 	local := time.Local
 	time.Local = time.UTC
 	defer func() { time.Local = local }()
+	used := int64(38 << 20) // a fixed figure for the top bar, so the pictures are the same each time
+	limited(t, &used)
 	dir := os.Getenv("TLOG_SCREENSHOTS")
 	if dir == "" {
 		dir = t.TempDir()
