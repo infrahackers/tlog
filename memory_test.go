@@ -13,6 +13,9 @@ import (
 	"github.com/infrahackers/tlog/internal/sample"
 )
 
+// nobody is no terminal to ask at.
+func nobody(io.Reader, io.Writer) (io.Reader, io.Writer, func()) { return nil, nil, func() {} }
+
 // The limit is the option's, or else the environment's, or else measured; 0 is none.
 func TestMaxMemoryOption(t *testing.T) {
 	t.Setenv("TLOG_MAX_MEMORY", "")
@@ -63,7 +66,7 @@ func TestMemoryLimitWithoutATerminal(t *testing.T) {
 	_, want, _ := runMain("", "list")
 	code, out, errOut := runMain("", "list", "--max-memory", "1M")
 	if code != 1 || out != "" || !strings.HasPrefix(errOut, "tlog: These 2 files are ") ||
-		!strings.Contains(errOut, "; reading them takes about 16 MB, more than the limit of 1 MB (--max-memory). Read less with "+
+		!strings.Contains(errOut, "; to read them tlog takes about 16 MB of memory, more than the limit of 1 MB (--max-memory). Read less with "+
 			"-f since:24h, or raise the limit with --max-memory 2G (0 for none) or TLOG_MAX_MEMORY.\n") {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}
@@ -99,11 +102,12 @@ func TestMemoryLimitWithoutATerminal(t *testing.T) {
 // On a terminal the command asks, and reads on a y.
 func TestMemoryLimitOnATerminal(t *testing.T) {
 	folder(t)
-	old := onTerminal
-	defer func() { onTerminal = old }()
-	onTerminal = func(io.Reader, io.Writer) bool { return true }
+	defer func() { console = nobody }()
+	console = func(stdin io.Reader, stderr io.Writer) (io.Reader, io.Writer, func()) {
+		return stdin, stderr, func() {}
+	}
 	_, want, _ := runMain("", "list")
-	const asks = "takes about 16 MB, more than the limit of 1 MB (--max-memory).\nRead less with -f since:24h, or raise the limit " +
+	const asks = "takes about 16 MB of memory, more than the limit of 1 MB (--max-memory).\nRead less with -f since:24h, or raise the limit " +
 		"with --max-memory 2G (0 for none) or TLOG_MAX_MEMORY.\nRead anyway? [y/N] "
 	for answer, reads := range map[string]bool{"y\n": true, "Y\n": true, "yes\n": true, "n\n": false, "\n": false, "": false, "q\n": false} {
 		code, out, errOut := runMain(answer, "list", "--max-memory", "1M")
@@ -123,14 +127,14 @@ func TestMemoryWatcherAsks(t *testing.T) {
 	heapUsed = func() int64 { return 460 << 20 }
 	limit := memory.Limit{Bytes: 450 << 20, Available: 900 << 20}
 	p := logs.Progress{Done: 3, Inputs: 9, Requests: 2000000}
-	const text = "Reading takes 460 MB by now, more than the limit of 450 MB (900 MB available); 3 of 9 files and 2,000,000 requests are read."
+	const text = "Reading has tlog at 460 MB of memory by now, more than the limit of 450 MB (900 MB available); 3 of 9 files and 2,000,000 requests are read."
 	for answer, want := range map[string]struct {
 		decision   logs.Decision
 		free, quit bool
 	}{"c\n": {logs.GoOn, true, false}, "s\n": {logs.Stop, false, false}, "q\n": {logs.Stop, false, true}, "\n": {logs.Stop, false, true},
 		"": {logs.Stop, false, true}, "Continue\n": {logs.GoOn, true, false}} {
 		var errOut bytes.Buffer
-		w := &watcher{limit: limit, terminal: true, stdin: bufio.NewReader(strings.NewReader(answer)), stderr: &errOut}
+		w := &watcher{limit: limit, looked: true, in: bufio.NewReader(strings.NewReader(answer)), out: &errOut}
 		if !w.over() {
 			t.Fatal("not over the limit")
 		}
@@ -144,7 +148,7 @@ func TestMemoryWatcherAsks(t *testing.T) {
 		}
 	}
 	var errOut bytes.Buffer
-	w := &watcher{limit: limit, stderr: &errOut}
+	w := &watcher{limit: limit, stderr: &errOut, looked: true}
 	if got := w.ask(p); got != logs.Stop || w.quit || errOut.Len() != 0 ||
 		w.failed != text+" Read less with -f since:24h, or raise the limit with --max-memory 2G (0 for none) or TLOG_MAX_MEMORY." {
 		t.Errorf("without a terminal: %v, %q", got, w.failed)
@@ -193,11 +197,57 @@ func TestMemoryLimitWhileReading(t *testing.T) {
 		return code, out.String(), errOut.String()
 	}
 	code, out, errOut := read(200 << 20)
-	if code != 1 || out != "" || !strings.HasPrefix(errOut, "tlog: Reading takes 200 MB by now, more than the limit of 100 MB (--max-memory); 0 of 1 file and ") ||
+	if code != 1 || out != "" || !strings.HasPrefix(errOut, "tlog: Reading has tlog at 200 MB of memory by now, more than the limit of 100 MB (--max-memory); 0 of 1 file and ") ||
 		!strings.HasSuffix(errOut, " requests are read. Read less with -f since:24h, or raise the limit with --max-memory 2G (0 for none) or TLOG_MAX_MEMORY.\n") {
 		t.Errorf("%d, %d bytes, %q", code, len(out), errOut)
 	}
 	if code, out, errOut := read(50 << 20); code != 0 || strings.Count(out, "\n") != 6000 || errOut != "" {
 		t.Errorf("under the limit: %d, %d lines, %q", code, strings.Count(out, "\n"), errOut)
+	}
+}
+
+// With a pipe on standard input at someone's own terminal, the question goes to that terminal.
+func TestMemoryAskedThroughTheTerminal(t *testing.T) {
+	oldUsed := heapUsed
+	defer func() { heapUsed, console = oldUsed, nobody }()
+	heapUsed = func() int64 { return 200 << 20 }
+	var lines []string
+	at := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	for i := range 3000 {
+		lines = append(lines, sample.Line(at.Add(time.Duration(i)*time.Second), "192.0.2.9", "shop.example.org", "shop-1", "GET", "/page", 200, "x", "", nil))
+	}
+	half := strings.Join(lines, "\n") + "\n"
+	for answer, want := range map[string]struct{ code, least, most int }{"c\n": {0, 6000, 6000}, "s\n": {0, 1, 2999}, "q\n": {1, 0, 0}, "": {1, 0, 0}} {
+		var tty, out, errOut bytes.Buffer
+		closed := 0
+		console = func(stdin io.Reader, stderr io.Writer) (io.Reader, io.Writer, func()) {
+			if _, piped := stdin.(*later); !piped || stderr != &errOut {
+				t.Error("not asked with the command's own input and errors")
+			}
+			return strings.NewReader(answer), &tty, func() { closed++ }
+		}
+		code := run([]string{"list", "--max-memory", "100M", "-"}, &later{parts: []string{half, half}, wait: 300 * time.Millisecond}, &out, &errOut)
+		n := strings.Count(out.String(), "\n")
+		if code != want.code || n < want.least || n > want.most || closed != 1 {
+			t.Errorf("%q: exit %d, %d lines, closed %d times", answer, code, n, closed)
+		}
+		// The question is on the terminal, not in what the command writes; a stopped read says so with its output.
+		if !strings.Contains(tty.String(), "Reading has tlog at 200 MB of memory by now") || !strings.Contains(tty.String(), "[c/s/Q] ") ||
+			strings.Contains(errOut.String(), "[c/s/Q]") {
+			t.Errorf("%q: on the terminal %q, on standard error %q", answer, tty.String(), errOut.String())
+		}
+		if stopped := strings.Contains(errOut.String(), "reading was stopped at the memory limit: this is not the whole log"); stopped != (answer == "s\n") {
+			t.Errorf("%q: %q", answer, errOut.String())
+		}
+	}
+	// Before reading files, the same.
+	folder(t)
+	var tty bytes.Buffer
+	console = func(io.Reader, io.Writer) (io.Reader, io.Writer, func()) {
+		return strings.NewReader("y\n"), &tty, func() {}
+	}
+	code, out, errOut := runMain("", "summary", "--max-memory", "1M")
+	if code != 0 || !strings.Contains(out, "800 requests") || !strings.Contains(tty.String(), "Read anyway? [y/N] ") || strings.Contains(errOut, "Read anyway") {
+		t.Errorf("%d, %q, %q", code, tty.String(), errOut)
 	}
 }

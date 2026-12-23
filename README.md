@@ -559,7 +559,7 @@ Debian's default), with or without `.gz`.
 | `--name NAME` | `TLOG_NAME` | The name in the browser's top bar. Without it: the host name. |
 | `--geoip FILE` | `TLOG_GEOIP` | A country database. See [Countries](#countries). |
 | `--min-score N` | | For `tlog patterns`: only the findings with a score of N or more. |
-| `--max-memory SIZE` | `TLOG_MAX_MEMORY` | How much memory tlog may take before it asks: `512M`, `2G`, `1.5G`, or bytes; `0` for no limit. See [Memory](#memory). |
+| `--max-memory SIZE` | `TLOG_MAX_MEMORY` | How much memory tlog, the whole process, may take before it asks: `512M`, `2G`, `1.5G`, or bytes; `0` for no limit. See [Memory](#memory). |
 | `-v`, `--version` | | Print the version. |
 | `-h`, `--help` | | Print the short help. |
 
@@ -628,7 +628,8 @@ Good to know for scripts:
 tlog keeps the requests in memory, and a log server often has little to spare. So there is a limit, and tlog asks
 before it goes past it.
 
-**The limit** is half of the memory that is available when tlog starts, and 512 MB at most.
+**The limit** is half of the memory that is available when tlog starts, and 512 MB at most. It is about all the
+memory that the tlog process takes, not only the requests it keeps.
 
 - On Linux, available is `MemAvailable` of `/proc/meminfo` (not `MemFree`). In a container or a systemd unit with a
   memory limit (control groups version 2, `memory.max`), what that limit leaves counts when it is less.
@@ -637,15 +638,17 @@ before it goes past it.
 - `--max-memory SIZE` or `TLOG_MAX_MEMORY` sets it yourself, and then nothing is measured: `512M`, `2G`, `1.5G`
   (K, M, G and T are steps of 1024), or a number of bytes. `0` means no limit.
 
-**Before reading**, tlog estimates what the files take from their sizes: of a gzipped file what it unpacks to, and
-not the files that `since:` leaves out. It counts how long the lines are in the start of the newest file, and takes
-about 110 bytes of memory for each request, plus 16 MB. That is an estimate: in the logs it was measured on, what
-was really needed was between a fifth less and a third more. When it is more than the limit:
+**Before reading**, tlog estimates the most that the process will take from the sizes of the files: of a gzipped
+file what it unpacks to, and not the files that `since:` leaves out. It counts how long the lines are in the start
+of the newest file, and takes about 110 bytes of memory for each request, plus 16 MB. That is an estimate: in the
+logs it was measured on, what the process really took was between a fifth less and a third more. When it is more
+than the limit:
 
 - **The browser** asks first:
 
   ```
-  These 9 files are 3.4 GB; reading them takes about 1.7 GB, more than the limit of 450 MB (900 MB available).
+  These 9 files are 3.4 GB; to read them tlog takes about 1.7 GB of memory, more than the limit of 450 MB
+  (900 MB available).
 
   enter read them anyway
   2     only the last 24 hours
@@ -654,24 +657,30 @@ was really needed was between a fifth less and a third more. When it is more tha
   ```
 
   `2` and `7` set the time range (as `t` does), so the older files are not read.
-- **A command on a terminal** asks `Read anyway? [y/N]` on standard error.
-- **A command without a terminal** (cron, a script, a pipe on standard input) reads nothing, says the same figures
-  and what to do on standard error, and ends with exit status 1.
+- **A command at a terminal** asks `Read anyway? [y/N]`. When standard input or standard error is not the terminal
+  (`zcat access.log-*.gz | tlog list -`, or `2> errors`), it asks through the terminal it was started from
+  (`/dev/tty`), as `sudo` and `ssh` do.
+- **A command without a terminal** (cron, a systemd timer) reads nothing, says the same figures and what to do on
+  standard error, and ends with exit status 1.
 
-**While reading**, tlog looks ten times a second at how much its data really takes: the estimate can be off, and
-standard input has no size. Past the limit, reading waits and the browser asks: `c` continue, without a limit for
-this once; `s` stop reading and show what is read so far; `q` quit. After `s` the top bar says `INCOMPLETE`: of each
-file that was being read, only its start is there, and such a log can't be followed. A command on a terminal asks
-the same; without a terminal it stops with exit status 1.
+**While reading**, tlog looks at how much the process really takes, ten times a second and after every 4 MB of log:
+the estimate can be off, and standard input has no size. Past the limit, reading waits and the browser asks: `c`
+continue, without a limit for this once; `s` stop reading and show what is read so far; `q` quit. After `s` the top
+bar says `INCOMPLETE`: of each file that was being read, only its start is there, and such a log can't be followed.
+A command at a terminal asks the same; without a terminal it stops with exit status 1. When everything is read by
+the time tlog looks, it doesn't ask.
 
 Good to know:
 
 - Saying yes holds for that one reading. Reading again (`r`) asks again.
 - Following (`F`) that grows the log past the limit stops with a notice. Start tlog with a higher `--max-memory` to
   follow longer.
-- The limit is about what tlog keeps, measured ten times a second: tlog can be past it by what it reads in that
-  tenth of a second, and the process as a whole takes somewhat more than its data (up to two thirds more while it reads).
-- tlog also tells Go's runtime about the limit, which then cleans up more often near it.
+- What the process takes is what Go's runtime has of the system: in the measurements within a few MB of what the
+  system itself reported for the process. tlog can be past the limit by what 4 MB of log takes, less than 1 MB of
+  requests, or 4 MB more from standard input, which is kept as well.
+- tlog also tells Go's runtime about the limit, which then cleans up more often near it. Just under the limit that
+  makes reading slower, up to twice as slow in the measurements.
+- What comes after reading (the summary, the groups, the patterns) is not asked about.
 - The remedies: read less (`-f since:24h`, or `2` in the browser), or raise the limit (`--max-memory 2G`, or `0`).
 
 ## Log formats

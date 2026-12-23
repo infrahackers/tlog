@@ -25,6 +25,7 @@ func TestMain(m *testing.M) {
 	os.Unsetenv("TLOG_MAX_MEMORY")
 	applyLimit = func(memory.Limit) {} // the limit of a test isn't one for the tests themselves
 	liftLimit = func() {}
+	console = nobody // not the terminal that the tests are run from
 	os.Exit(m.Run())
 }
 

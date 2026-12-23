@@ -10,8 +10,9 @@ import (
 	"github.com/infrahackers/tlog/internal/memory"
 )
 
-// The memory limit: a log that would take, or takes, more memory than the limit isn't read on without asking.
-// Before reading that's told from the sizes of the files, while reading from what is in use.
+// The memory limit: when tlog as a whole would take, or takes, more memory than the limit, it doesn't read on
+// without asking. Before reading that's told from the sizes of the files, while reading from what the process
+// has.
 
 // These are how the limit is kept; the tests have their own.
 var (
@@ -36,29 +37,29 @@ type askMsg struct {
 	reply  chan answer
 }
 
-// MemoryNeeded says that reading these inputs would take more than the limit: "These 9 files are 3.4 GB;
-// reading them takes about 1.7 GB, more than the limit of 450 MB (900 MB available)."
+// MemoryNeeded says that reading these inputs would take more than the limit: "These 9 files are 3.4 GB; to
+// read them tlog takes about 1.7 GB of memory, more than the limit of 450 MB (900 MB available)."
 func MemoryNeeded(sizes logs.Sizes, limit memory.Limit) string {
 	these, them := fmt.Sprintf("These %d files are", sizes.Files), "them"
 	if sizes.Files == 1 {
 		these, them = "This file is", "it"
 	}
-	text := fmt.Sprintf("%s %s; reading %s takes about %s, more than %s.", these, memory.Size(sizes.Bytes), them,
-		memory.Size(sizes.Memory()), limit)
+	text := fmt.Sprintf("%s %s; to read %s tlog takes about %s of memory, more than %s.", these, memory.Size(sizes.Bytes),
+		them, memory.Size(sizes.Memory()), limit)
 	if sizes.Unknown {
 		text += " Standard input comes on top of that."
 	}
 	return text
 }
 
-// MemoryUsed says that reading takes more than the limit by now: "Reading takes 460 MB by now, more than the
-// limit of 450 MB (900 MB available); 3 of 9 files and 2,000,000 requests are read."
+// MemoryUsed says that tlog takes more than the limit by now: "Reading has tlog at 460 MB of memory by
+// now, more than the limit of 450 MB (900 MB available); 3 of 9 files and 2,000,000 requests are read."
 func MemoryUsed(used int64, limit memory.Limit, p logs.Progress) string {
 	files := "files"
 	if p.Inputs == 1 {
 		files = "file"
 	}
-	return fmt.Sprintf("Reading takes %s by now, more than %s; %d of %d %s and %s requests are read.", memory.Size(used),
+	return fmt.Sprintf("Reading has tlog at %s of memory by now, more than %s; %d of %d %s and %s requests are read.", memory.Size(used),
 		limit, p.Done, p.Inputs, files, comma(p.Requests))
 }
 
@@ -190,7 +191,7 @@ func (m *Model) followedTooFar() bool {
 		return false
 	}
 	m.following = false
-	m.notice = fmt.Sprintf("following stopped: tlog takes %s by now, more than %s; --max-memory raises it", memory.Size(heapUsed()),
+	m.notice = fmt.Sprintf("following stopped: tlog takes %s of memory by now, more than %s; --max-memory raises it", memory.Size(heapUsed()),
 		m.cfg.Memory)
 	return true
 }

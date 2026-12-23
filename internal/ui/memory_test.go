@@ -90,7 +90,7 @@ func TestMemoryAskedBefore(t *testing.T) {
 	}
 	s := screen(m)
 	for _, want := range []string{
-		"These 3 files are ", "; reading them takes about 16 MB, more than the limit of 8 MB (16 MB available).",
+		"These 3 files are ", "; to read them tlog takes about 16 MB of memory, more than the limit of 8 MB (16 MB available).",
 		"enter read them anyway", "2 only the last 24 hours", "7 only the last 7 days", "q quit", "--max-memory 2G (0 for none)",
 		"waiting for your answer", "enter Read anyway 2 Last 24 h 7 Last 7 days q Quit",
 	} {
@@ -122,7 +122,7 @@ func TestMemoryAskedBefore(t *testing.T) {
 	if cmd := m.key(tea.KeyPressMsg{Code: '2', Text: "2"}); cmd == nil || Ranges[m.rangeIndex].Since != "24h" || m.ask != nil {
 		t.Fatalf("2: range %q", Ranges[m.rangeIndex].Name)
 	} else if rest = untilAsked(m, cmd); m.ask == nil || !strings.Contains(m.ask.text, "This file is ") ||
-		!strings.Contains(m.ask.text, "reading it takes about") {
+		!strings.Contains(m.ask.text, "to read it tlog takes about") {
 		t.Fatalf("after 2: %+v", m.ask)
 	}
 	press(m, "enter")
@@ -211,7 +211,7 @@ func TestMemoryAskedWhileReading(t *testing.T) {
 		}
 		s := screen(m)
 		for _, want := range []string{
-			"Reading takes 200 MB by now, more than the limit of 100 MB (200 MB available); 0 of 1 file and ", " requests are read.",
+			"Reading has tlog at 200 MB of memory by now, more than the limit of 100 MB (200 MB available); 0 of 1 file and ", " requests are read.",
 			"c continue, without a limit for this once", "s stop reading, and show what is read so far", "q quit",
 			"c Continue s Stop and show q Quit",
 		} {
@@ -281,7 +281,7 @@ func TestFollowStopsAtTheLimit(t *testing.T) {
 	add("/two")
 	s := screen(m)
 	if m.following || m.log.Len() != 902 || shown(m, 0).Path != "/two" ||
-		!strings.Contains(s, "following stopped: tlog takes 150 MB by now, more than the limit of 100 MB (200 MB available); --max-memory raises it") {
+		!strings.Contains(s, "following stopped: tlog takes 150 MB of memory by now, more than the limit of 100 MB (200 MB available); --max-memory raises it") {
 		t.Fatalf("past the limit: following %v\n%s", m.following, s)
 	}
 	// It doesn't come back by itself, and what was added stays.

@@ -55,15 +55,17 @@ Options:
                         format, or another MMDB file with country.iso_code. tlog reads it and never downloads it;
                         without one, everything but the countries works.
     --min-score N       for patterns: only the findings with a score of N or more
-    --max-memory SIZE   how much memory tlog may take before it asks, such as 512M, 2G or 1.5G; 0 for no limit
+    --max-memory SIZE   how much memory tlog, the whole process, may take before it asks, such as 512M, 2G or
+                        1.5G; 0 for no limit
                         (TLOG_MAX_MEMORY). Without it: half of the memory that's available when tlog starts
                         (on macOS: half of what the machine has), and 512 MB at most.
     -v, --version       the version
 
-A log that takes more memory than the limit isn't read without asking: the browser asks before reading, by the
-sizes of the files, and again while reading if it does take more; you can read on, read only the last day or
-week, or stop and look at what's read. The commands ask the same on a terminal. Without one (cron, a script)
-they stop with exit status 1 and say how much is needed: read less with -f since:24h, or raise the limit.
+When reading a log would take tlog past the limit, it asks first: the browser before reading, by the sizes of
+the files, and again while reading if it does take more; you can read on, read only the last day or week, or
+stop and look at what's read. The commands ask the same at the terminal they were started from, also when a
+pipe is on standard input. Without a terminal (cron) they stop with exit status 1 and say how much is needed:
+read less with -f since:24h, or raise the limit.
 
 tlog patterns prints the score, the kind, who, the country (with a country database), when it was last seen and
 why, the most unusual first; nothing when nothing stands out. It ends with 0 either way, so it fits in cron. What's
@@ -279,6 +281,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// The memory limit: what would take more isn't read without asking, and without a terminal not at all.
 	applyLimit(limit)
 	watch := newWatcher(limit, stdin, stderr, bar)
+	defer watch.close()
 	if !watch.before(inputs, chosen.Since) {
 		return 1
 	}
