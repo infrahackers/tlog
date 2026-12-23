@@ -13,6 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/summary"
 )
@@ -116,7 +117,18 @@ type column struct {
 // The Client and Method columns are as wide as the longest client and method shown (fits): a client from an IPv4
 // address (15) to a full IPv6 address (39), a method from 6 (DELETE) to 10. When Host / path would get narrow, they
 // give back what they have beyond their least.
-func Columns(width int, longTimes, routes bool, fits Fits) []column {
+//
+// With a country database there's a column for the client's country, unless that would leave Host / path narrow.
+func Columns(width int, longTimes, routes, countries bool, fits Fits) []column {
+	columns, left := columnsFor(width, longTimes, routes, countries, fits)
+	if countries && left < minHostPath+12 {
+		columns, _ = columnsFor(width, longTimes, routes, false, fits)
+	}
+	return columns
+}
+
+// columnsFor gives the columns, and how wide Host / path and Agent are together.
+func columnsFor(width int, longTimes, routes, countries bool, fits Fits) ([]column, int) {
 	timeWidth := 8
 	if longTimes {
 		timeWidth = 14
@@ -124,6 +136,10 @@ func Columns(width int, longTimes, routes bool, fits Fits) []column {
 	client := min(max(fits.Client, minClient), maxClient)
 	method := min(max(fits.Method, minMethod), maxMethod)
 	fixed := []column{{"Time", timeWidth, false}, {"Client", client, false}, {"St", 3, true}, {"Method", method, false}}
+	if countries {
+		fixed = slices.Insert(fixed, 2, column{countryColumn, 2, false})
+	}
+	status := len(fixed) - 2 // Client is before it, at 1; Method after it
 	var after []column
 	if routes {
 		after = append(after, column{"Route", 14, false})
@@ -133,7 +149,7 @@ func Columns(width int, longTimes, routes bool, fits Fits) []column {
 	for _, c := range append(fixed, after...) {
 		left -= c.width
 	}
-	for _, c := range []struct{ index, least int }{{1, minClient}, {3, minMethod}} {
+	for _, c := range []struct{ index, least int }{{1, minClient}, {status + 1, minMethod}} {
 		if short := minHostPath - left; short > 0 {
 			give := min(short, fixed[c.index].width-c.least)
 			fixed[c.index].width -= give
@@ -143,10 +159,13 @@ func Columns(width int, longTimes, routes bool, fits Fits) []column {
 	target := max(left*3/5, 12)
 	agent := max(left-target, 0)
 	if agent < 12 {
-		return append(append(fixed, column{"Host / path", max(left, 12), false}), after...)
+		return append(append(fixed, column{"Host / path", max(left, 12), false}), after...), left
 	}
-	return append(append(append(fixed, column{"Host / path", target, false}), after...), column{"Agent", agent, false})
+	return append(append(append(fixed, column{"Host / path", target, false}), after...), column{"Agent", agent, false}), left
 }
+
+// countryColumn is the title of the column with the code of the client's country.
+const countryColumn = "CC"
 
 const (
 	minClient   = 15 // 255.255.255.255
@@ -240,6 +259,7 @@ func (m *Model) requestLine(r logs.Record, columns []column, longTimes, selected
 		"Time": r.When().Format(layout), "Client": Clean(r.Client), "St": strconv.Itoa(r.Status),
 		"Method": Clean(r.Method), "Host / path": Clean(orDash(r.Host) + r.Path), "Route": Clean(router),
 		"ms": strconv.FormatInt(r.Duration.Milliseconds(), 10), "Agent": Clean(orDash(r.Agent)),
+		countryColumn: Clean(r.Country),
 	}
 	cells := make([]string, len(columns))
 	for i, c := range columns {
@@ -345,8 +365,20 @@ func (m *Model) tabsView() string {
 }
 
 func (m *Model) countsView() string {
+	// Whose data the countries are, wherever they're shown: as its licence asks.
+	credit := ""
+	if m.cfg.Countries != nil {
+		credit = "  · " + Clean(m.cfg.Countries.Credit())
+	}
+	// The credit stays in view: what's before it is cut when the two don't fit.
+	fit := func(line string) string {
+		if room := m.width - ansi.StringWidth(credit); credit != "" && room > 0 && ansi.StringWidth(line) > room {
+			line = ansi.Truncate(line, room, "…")
+		}
+		return line + muted.Render(credit)
+	}
 	if m.notice != "" {
-		return red.Render(" " + m.notice)
+		return fit(red.Render(" " + m.notice))
 	}
 	var b strings.Builder
 	b.WriteString(" ")
@@ -363,7 +395,7 @@ func (m *Model) countsView() string {
 	if m.log != nil && m.log.Skipped > 0 {
 		b.WriteString(fmt.Sprintf("  · skipped %s lines that aren't JSON", comma(m.log.Skipped)))
 	}
-	return muted.Render(b.String())
+	return fit(muted.Render(b.String()))
 }
 
 func (m *Model) keysView() string {
@@ -403,7 +435,7 @@ func (m *Model) requestsView() []string {
 		return []string{"", "  No requests in this filter."}
 	}
 	longTimes := m.longTimes()
-	columns := Columns(m.width, longTimes, m.routes(), m.fits)
+	columns := Columns(m.width, longTimes, m.routes(), m.cfg.Countries != nil, m.fits)
 	titles := make([]string, len(columns))
 	for i, c := range columns {
 		titles[i] = fit(c.title, c.width, c.right)
@@ -454,6 +486,9 @@ func (m *Model) groupsView() []string {
 		}
 		if by == "route" && g.Value == summary.NoRouter {
 			value = "- (nginx)"
+		}
+		if by == "country" {
+			value = m.country(g.Value)
 		}
 		values := []string{value, comma(g.Requests)}
 		for _, n := range g.Statuses {
@@ -551,7 +586,26 @@ func (m *Model) sections() []section {
 	for _, a := range s.Agents {
 		agents.rows = append(agents.rows, sectionRow{values: []string{orDash(a.Value), comma(a.N)}, term: summary.Term("agent", a.Value)})
 	}
-	return []section{statuses, hosts, clients, paths, agents}
+	all := []section{statuses, hosts, clients, paths, agents}
+	if s.Countries != nil {
+		countries := section{title: "Country", columns: []column{{"Country", 12, false}, {"Requests", 9, true}}}
+		for _, c := range s.Countries {
+			countries.rows = append(countries.rows, sectionRow{values: []string{m.country(c.Value), comma(c.N)}, term: summary.Term("country", c.Value)})
+		}
+		all = append(all, countries)
+	}
+	return all
+}
+
+// country is a country as it's shown: its code, and its name when the database has it.
+func (m *Model) country(code string) string {
+	if code == "" {
+		return geo.None
+	}
+	if m.cfg.Countries == nil {
+		return code
+	}
+	return strings.TrimSpace(Clean(code) + "  " + Clean(m.cfg.Countries.Name(code))) // a name is the file's own text
 }
 
 func orDash(s string) string {
@@ -690,6 +744,12 @@ func (m *Model) summaryView() []string {
 		m.renderSection(2, sections[2], clientWidth))
 	pathWidth := max((width-3)*2/5, 24)
 	bottom := joinColumns(m.renderSection(3, sections[3], pathWidth), m.renderSection(4, sections[4], width-3-pathWidth))
+	if len(sections) > 5 {
+		countryWidth := 30
+		pathWidth = max((width-6-countryWidth)*2/5, 24)
+		bottom = joinColumns(m.renderSection(3, sections[3], pathWidth),
+			m.renderSection(4, sections[4], max(width-6-countryWidth-pathWidth, 20)), m.renderSection(5, sections[5], countryWidth))
+	}
 	// Scroll so that the row with the cursor is in view: below its list's titles.
 	focus := len(lines) + 1 + m.sumRows[m.section]
 	if m.section >= 3 {

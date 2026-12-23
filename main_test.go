@@ -10,9 +10,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/mmdb/mmdbtest"
 	"github.com/infrahackers/tlog/internal/sample"
 )
+
+// The tests don't depend on a country database that the machine they run on may have.
+func TestMain(m *testing.M) {
+	geo.DefaultPath = ""
+	os.Unsetenv("TLOG_GEOIP")
+	os.Exit(m.Run())
+}
 
 func folder(t *testing.T) string {
 	t.Helper()
@@ -67,7 +76,7 @@ func TestTop(t *testing.T) {
 	if _, out, _ = runMain("", "top", "route"); !strings.Contains(out, "(no route)") {
 		t.Error(out)
 	}
-	if code, _, errOut := runMain("", "top", "country"); code != 2 || !strings.Contains(errOut, "top needs a field") {
+	if code, _, errOut := runMain("", "top", "county"); code != 2 || !strings.Contains(errOut, "top needs a field") {
 		t.Error(errOut)
 	}
 }
@@ -251,4 +260,105 @@ func countOf(lines []string, from string) string {
 		}
 	}
 	return fmt.Sprint(n, " requests")
+}
+
+// database writes a country database for the made-up clients: most in NL, the scanners in DE.
+func database(t *testing.T, meta map[string]any) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "country.mmdb")
+	err := os.WriteFile(path, mmdbtest.File{Metadata: meta, Records: map[string]any{
+		"192.0.2.0/24": mmdbtest.Country("NL", "Netherlands"), "203.0.113.0/24": mmdbtest.Country("DE", ""),
+		"2001:db8::/32": mmdbtest.Country("FR", "France"),
+	}}.Bytes(), 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestCountries(t *testing.T) {
+	folder(t)
+	dbip := database(t, map[string]any{"database_type": "DBIP-Country-Lite"})
+	_, plain, _ := runMain("", "list")
+	code, all, errOut := runMain("", "list", "--geoip", dbip)
+	if code != 0 || all != plain || errOut != strings.ReplaceAll(errOut, "country", "") {
+		t.Errorf("list with a database: %d %q", code, errOut)
+	}
+	code, out, _ := runMain("", "list", "--geoip="+dbip, "-f", "country:de")
+	if code != 0 || out == "" {
+		t.Fatalf("%d %q", code, out)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if !strings.Contains(line, " 203.0.113.") {
+			t.Fatalf("not in DE: %s", line)
+		}
+	}
+	_, none, _ := runMain("", "list", "--geoip", dbip, "-f", "country:none")
+	_, rest, _ := runMain("", "list", "--geoip", dbip, "-f", "-country:none")
+	for _, line := range strings.Split(strings.TrimSpace(none), "\n") {
+		if client := strings.Fields(line)[2]; strings.HasPrefix(client, "192.0.2.") || strings.HasPrefix(client, "203.0.113.") {
+			t.Fatalf("%s has a country", client)
+		}
+	}
+	if !strings.Contains(none, " "+sample.Home+" ") ||
+		strings.Count(none, "\n")+strings.Count(rest, "\n") != strings.Count(all, "\n") || strings.Count(none, "\n") == 0 {
+		t.Errorf("none: %d, the rest: %d, all: %d", strings.Count(none, "\n"), strings.Count(rest, "\n"), strings.Count(all, "\n"))
+	}
+
+	// The environment, which an option goes before; an empty TLOG_GEOIP is as none.
+	t.Setenv("TLOG_GEOIP", dbip)
+	code, out, _ = runMain("", "top", "country")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || len(lines) != 6 || !strings.HasSuffix(lines[1], "NL  Netherlands") || !strings.Contains(out, "\nIP Geolocation by DB-IP\n") ||
+		!strings.Contains(out, "  none\n") || !strings.Contains(out, "  DE\n") {
+		t.Errorf("top country: %d\n%s", code, out)
+	}
+	_, out, _ = runMain("", "summary")
+	if !strings.Contains(out, "\nCountries\n") || !strings.Contains(out, "  NL  Netherlands\n") || !strings.Contains(out, "  none\n") ||
+		!strings.HasSuffix(out, "\nIP Geolocation by DB-IP\n") {
+		t.Errorf("summary:\n%s", out)
+	}
+	if _, out, _ = runMain("", "top", "client"); strings.Contains(out, "DB-IP") {
+		t.Errorf("a credit without countries:\n%s", out)
+	}
+	other := database(t, map[string]any{"build_epoch": uint64(time.Now().Add(-70 * 24 * time.Hour).Unix())})
+	code, out, errOut = runMain("", "top", "country", "--geoip", other)
+	if code != 0 || !strings.Contains(out, "\ncountries: A database for the tests\n") || strings.Contains(out, "DB-IP") ||
+		!strings.Contains(errOut, "70 days old") {
+		t.Errorf("another database: %d %q\n%s", code, errOut, out)
+	}
+	t.Setenv("TLOG_GEOIP", "")
+	_, without, _ := runMain("", "summary")
+	if code, _, errOut := runMain("", "top", "country"); code != 2 || !strings.Contains(errOut, "needs a country database") ||
+		strings.Contains(without, "Countries") {
+		t.Errorf("an empty TLOG_GEOIP: %d %q", code, errOut)
+	}
+	if code, _, errOut := runMain("", "list", "-f", "-country:NL"); code != 2 || !strings.Contains(errOut, "--geoip FILE or TLOG_GEOIP") {
+		t.Errorf("country: without a database: %d %q", code, errOut)
+	}
+	// The default place, when there's a database there; one that can't be read there doesn't stop tlog.
+	geo.DefaultPath = dbip
+	defer func() { geo.DefaultPath = "" }()
+	if code, out, _ := runMain("", "top", "country"); code != 0 || !strings.Contains(out, "NL  Netherlands") {
+		t.Errorf("the default place: %d\n%s", code, out)
+	}
+	os.WriteFile(dbip, []byte("no database"), 0o644)
+	if code, out, errOut := runMain("", "summary"); code != 0 || !strings.Contains(errOut, "no countries") || out != without {
+		t.Errorf("a bad database at the default place: %d %q", code, errOut)
+	}
+
+	// What's named has to be a database, in a regular file.
+	link := filepath.Join(t.TempDir(), "link.mmdb")
+	os.Symlink(other, link)
+	for want, args := range map[string][]string{
+		"not an MMDB file": {"summary", "--geoip", dbip},
+		"a link":           {"summary", "--geoip", link},
+		"no such file":     {"list", "--geoip", "/nonexistent/country.mmdb"},
+		"needs a file":     {"list", "--geoip="},
+		"is not a country": {"list", "--geoip", other, "-f", "country:Netherlands"},
+	} {
+		if code, _, errOut := runMain("", args...); code != 2 || !strings.Contains(errOut, want) {
+			t.Errorf("%v: %d %q", args, code, errOut)
+		}
+	}
 }

@@ -32,7 +32,7 @@ var (
 		}
 		return v
 	}()
-	Scanners      = []string{"203.0.113.7", "203.0.113.80", "185.220.101.4"}
+	Scanners      = []string{"203.0.113.7", "203.0.113.80", "198.51.100.77"}
 	Probes        = []string{"/.env", "/.git/config", "/wp-login.php", "/xmlrpc.php", "/phpmyadmin/", "/.aws/credentials"}
 	Pages         = []string{"/", "/about", "/contact", "/product/42", "/product/7", "/cart", "/static/app.css", "/static/logo.png"}
 	Agents        = []string{"Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0", "Mozilla/5.0 (Macintosh) Safari/605.1.15", "Mozilla/5.0 (compatible; ExampleBot/2.1)"}

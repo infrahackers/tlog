@@ -2,6 +2,7 @@ package summary
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -158,5 +159,40 @@ func TestTermsMatchTheirGroup(t *testing.T) {
 		if Term(c[0], c[1]) != "" {
 			t.Errorf("%v: %q", c, Term(c[0], c[1]))
 		}
+	}
+}
+
+func TestCountries(t *testing.T) {
+	requests := []logs.Record{
+		request(1, "192.0.2.1", 200, "/", "r"), request(2, "192.0.2.1", 404, "/", "r"), request(3, "192.0.2.2", 200, "/", "r"),
+		request(4, "198.51.100.1", 200, "/", "r"), request(5, "10.0.0.1", 200, "/", "r"), request(6, "10.0.0.2", 500, "/", "r"),
+	}
+	if s := Make(logs.Of(requests...), []uint32{0, 1, 2, 3, 4, 5}, nobody, 10); s.Countries != nil {
+		t.Errorf("countries without a database: %v", s.Countries)
+	}
+	for i, code := range []string{"NL", "NL", "NL", "DE"} {
+		requests[i].Country = code
+	}
+	log := logs.Of(requests...)
+	s := Make(log, all(log), nobody, 10)
+	if want := []Count{{"NL", 3}, {"", 2}, {"DE", 1}}; !reflect.DeepEqual(s.Countries, want) {
+		t.Errorf("%v", s.Countries)
+	}
+	if s := Make(log, []uint32{3, 4}, nobody, 1); !reflect.DeepEqual(s.Countries, []Count{{"", 1}}) {
+		t.Errorf("a part, the top 1: %v", s.Countries)
+	}
+	rows, count := GroupBy(log, all(log), "country", GroupLimit)
+	if count != 3 || rows[0].Value != "NL" || rows[0].Requests != 3 || rows[0].Statuses != [4]int{2, 0, 1, 0} ||
+		rows[1].Value != "" || rows[1].Requests != 2 || rows[2].Value != "DE" {
+		t.Errorf("%+v", rows)
+	}
+	for _, g := range rows {
+		f, err := filter.Parse(Term("country", g.Value), time.Now(), nil)
+		if err != nil || len(f.On(log).All()) != g.Requests {
+			t.Errorf("%q: %v", Term("country", g.Value), err)
+		}
+	}
+	if Term("country", "") != "country:none" || Term("country", "NL") != "country:NL" {
+		t.Error(Term("country", ""), Term("country", "NL"))
 	}
 }

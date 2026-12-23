@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/infrahackers/tlog/internal/filter"
+	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/summary"
 	"github.com/infrahackers/tlog/internal/ui"
@@ -27,8 +28,8 @@ with escape=json).
     tlog [OPTIONS] [FILE...]              the browser
     tlog list [OPTIONS] [FILE...]         print the requests, oldest first
     tlog summary [OPTIONS] [FILE...]      print the summary
-    tlog top FIELD [OPTIONS] [FILE...]    print the requests grouped by client, network, host, path, route,
-                                          agent or status
+    tlog top FIELD [OPTIONS] [FILE...]    print the requests grouped by client, network, country, host, path,
+                                          route, agent or status
     tlog help [filter]                    this, or the filter words
 
 FILE is an access log, gzipped or not, a folder with access.log and its rotated days (its regular files, never a
@@ -45,6 +46,10 @@ Options:
     -f, --filter TEXT   the filter to start with, such as 'status:4xx since:2h' (tlog help filter)
     --home LIST         your own addresses and networks, comma-separated, for client:home (TLOG_HOME)
     --name NAME         the name in the top bar (TLOG_NAME, or the host name)
+    --geoip FILE        a country database, for the countries of the clients (TLOG_GEOIP, or else
+                        /var/lib/tlog/country.mmdb when it's there): DB-IP's free "IP to Country Lite" in MMDB
+                        format, or another MMDB file with country.iso_code. tlog reads it and never downloads it;
+                        without one, everything but the countries works.
     -v, --version       the version
 `
 
@@ -54,11 +59,12 @@ type options struct {
 	filter  []string
 	home    string
 	name    string
+	geoip   string
 	files   []string
 }
 
 func parseArgs(args []string) (options, error) {
-	o := options{home: os.Getenv("TLOG_HOME"), name: os.Getenv("TLOG_NAME")}
+	o := options{home: os.Getenv("TLOG_HOME"), name: os.Getenv("TLOG_NAME"), geoip: os.Getenv("TLOG_GEOIP")}
 	if len(args) > 0 {
 		switch args[0] {
 		case "list", "summary", "top", "help":
@@ -100,6 +106,10 @@ func parseArgs(args []string) (options, error) {
 			o.home, err = value()
 		case name == "--name":
 			o.name, err = value()
+		case name == "--geoip":
+			if o.geoip, err = value(); err == nil && o.geoip == "" {
+				err = fmt.Errorf("--geoip needs a file")
+			}
 		case arg == "-v" || arg == "--version":
 			o.command = "version"
 		case arg == "-h" || arg == "--help":
@@ -149,6 +159,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "tlog:", err)
 		return 2
 	}
+	// An empty TLOG_GEOIP is as none: then the default place, and else no countries.
+	countries, geoNote, err := geo.Find(o.geoip)
+	if err != nil {
+		fmt.Fprintln(stderr, "tlog:", err)
+		return 2
+	}
+	if countries == nil && chosen.Countries {
+		fmt.Fprintln(stderr, "tlog: country:", filter.NoCountries)
+		return 2
+	}
+	if countries == nil && o.field == "country" {
+		fmt.Fprintln(stderr, "tlog: top country", filter.NoCountries)
+		return 2
+	}
 	// The inputs are found again for r, so that new files (after a rotation) are read too.
 	files := o.files
 	resolve := func() ([]logs.Input, error) { return logs.Inputs(files) }
@@ -183,7 +207,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		model := ui.New(ui.Config{
 			Inputs: resolve,
-			Stdin:  stdin, Folder: folder, Home: home, Name: name, Filter: text,
+			Stdin:  stdin, Folder: folder, Home: home, Name: name, Filter: text, Countries: countries, Notice: geoNote,
 		})
 		if _, err := tea.NewProgram(model).Run(); err != nil {
 			fmt.Fprintln(stderr, "tlog:", err)
@@ -197,7 +221,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	// What's outside the filter's times isn't kept while reading.
-	log, err := logs.Read(inputs, stdin, logs.Options{Since: chosen.Since, Until: chosen.Until})
+	options := logs.Options{Since: chosen.Since, Until: chosen.Until}
+	credit := ""
+	if countries != nil {
+		options.Country, credit = countries.Of, ui.Clean(countries.Credit())
+	}
+	if geoNote != "" {
+		fmt.Fprintln(stderr, "tlog:", geoNote)
+	}
+	log, err := logs.Read(inputs, stdin, options)
 	if err != nil {
 		fmt.Fprintln(stderr, "tlog:", explain(err))
 		return 1
@@ -211,10 +243,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "list":
 		err = printList(stdout, log, matching)
 	case "summary":
-		err = printSummary(stdout, summary.Make(log, matching, isHome, 10), log.Routes)
+		err = printSummary(stdout, summary.Make(log, matching, isHome, 10), log.Routes, countries, credit)
 	case "top":
 		rows, count := summary.GroupBy(log, matching, o.field, 100)
-		err = printGroups(stdout, rows, count, o.field)
+		err = printGroups(stdout, rows, count, o.field, countries, credit)
 	}
 	if err != nil && !errors.Is(err, syscall.EPIPE) {
 		fmt.Fprintln(stderr, "tlog:", err)

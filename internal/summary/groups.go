@@ -13,12 +13,13 @@ import (
 )
 
 // Fields are what requests can be grouped by, in the order g goes through them.
-var Fields = []string{"client", "network", "host", "path", "route", "agent", "status"}
+var Fields = []string{"client", "network", "country", "host", "path", "route", "agent", "status"}
 
 // FieldNames are what the fields are called on screen.
 var FieldNames = map[string]string{
 	"client":  "client",
 	"network": "client network (/24, IPv6 /48)",
+	"country": "country",
 	"host":    "host",
 	"path":    "path",
 	"route":   "route",
@@ -105,6 +106,8 @@ func GroupBy(log *logs.Log, view []uint32, by string, limit int) ([]Group, int) 
 			group = g.text(r.Client, nil)
 		case "network":
 			group = g.text(r.Client, Network)
+		case "country":
+			group = g.text(log.Country(r), nil)
 		case "host":
 			group = g.text(r.Host, nil)
 		case "path":
@@ -193,6 +196,11 @@ func Term(by, value string) string {
 			return ""
 		}
 		word = "client:" + value
+	case "country":
+		if value == "" {
+			value = "none"
+		}
+		word = "country:" + value
 	case "host":
 		word = "host:" + Literal(value)
 		if value == "" {

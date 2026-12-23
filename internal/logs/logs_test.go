@@ -290,3 +290,51 @@ func TestDefault(t *testing.T) {
 		t.Errorf("TLOG_LOGS: %s", path)
 	}
 }
+
+// With a country database, each different client is asked about once, also while following.
+func TestCountries(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "access.log")
+	other := strings.Replace(line, `"ClientHost":"`, `"ClientHost":"198.51.100.77","was":"`, 1)
+	os.WriteFile(path, []byte(line+"\n"+other+"\n"+line+"\n"), 0o644)
+	inputs, _ := Inputs([]string{dir})
+	asked := map[string]int{}
+	country := func(client string) string {
+		asked[client]++
+		if strings.HasPrefix(client, "198.51.100.") {
+			return "NL"
+		}
+		return ""
+	}
+	log, err := Read(inputs, nil, Options{Country: country})
+	if err != nil || log.Len() != 3 || !log.Countries() {
+		t.Fatalf("%v, %d requests", err, log.Len())
+	}
+	codes := func() (out []string) {
+		for i := range log.Len() {
+			r := log.At(i)
+			if log.Text(log.ID(r, Country)) != log.Record(r).Country || log.ID(r, Client) != r.Client {
+				t.Errorf("request %d: %q and %q", i, log.Text(log.ID(r, Country)), log.Record(r).Country)
+			}
+			out = append(out, log.Record(r).Client+"="+log.Record(r).Country)
+		}
+		return out
+	}
+	first := log.Record(log.At(0)).Client
+	if got := codes(); !slices.Equal(got, []string{first + "=", "198.51.100.77=NL", first + "="}) {
+		t.Errorf("%v", got)
+	}
+	appendTo(t, path, strings.Replace(other, "198.51.100.77", "198.51.100.78", 1)+"\n"+other+"\n"+line+"\n")
+	if added, err := follow(log); err != nil || added != 3 {
+		t.Fatalf("%d added, %v", added, err)
+	}
+	if got := codes(); len(got) != 6 || got[3] != "198.51.100.78=NL" || got[4] != "198.51.100.77=NL" || got[5] != first+"=" {
+		t.Errorf("after following: %v", got)
+	}
+	if len(asked) != 3 || asked[first] != 1 || asked["198.51.100.77"] != 1 || asked["198.51.100.78"] != 1 {
+		t.Errorf("asked: %v", asked)
+	}
+	if plain := readFolder(t, dir); plain.Countries() || plain.Record(plain.At(1)).Country != "" || plain.Country(plain.At(1)) != 0 {
+		t.Error("countries without a database")
+	}
+}

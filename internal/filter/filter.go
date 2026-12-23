@@ -20,6 +20,8 @@ const Help = `The filter: words that all have to match a request.
     host:shop.*  path:/wp-*  method:POST                     wildcards (* and ?); host and method ignore case
     route:shop-1  route:none                                 the router, or none for requests that matched no route
     client:203.0.113.7  client:203.0.113.0/24  client:home   an address, a network, or the home addresses
+    country:NL  country:NL,DE  country:none                  the client's country, or none for an address without
+                                                             one; needs a country database (tlog help)
     ua:bot  ua:~^python                                      in the user agent, ignoring case; ~ for a regex
     ref:search                                               in the referrer, ignoring case
     slow:1s  slow:250ms                                      took at least this long
@@ -54,6 +56,7 @@ func texts(match func(string) bool, fields ...logs.Field) rule {
 type Filter struct {
 	Text         string
 	Since, Until int64
+	Countries    bool // it asks for countries, which takes a country database
 	words        []rule
 }
 
@@ -126,7 +129,7 @@ func (m *Matcher) holds(i int, w *rule, r *logs.Request) bool {
 	for j := range w.texts {
 		l := &w.texts[j]
 		for _, field := range l.fields {
-			if m.asked[i][j].is(r.ID(field), l.match, m.log.Strings) {
+			if m.asked[i][j].is(m.log.ID(r, field), l.match, m.log.Strings) {
 				return true
 			}
 		}
@@ -149,6 +152,9 @@ func (a *answers) is(id uint32, match func(string) bool, table *logs.Table) bool
 	}
 	return a.yes[at]&bit != 0
 }
+
+// NoCountries is why a filter or a field that asks for countries can't be used without a country database.
+const NoCountries = "needs a country database: give one with --geoip FILE or TLOG_GEOIP (tlog help)"
 
 // Error is a filter that can't be used, with why.
 type Error struct{ Message string }
@@ -412,6 +418,23 @@ func clientTest(value string, home []netip.Prefix) (rule, error) {
 	return texts(func(client string) bool { return InNetworks(client, networks) }, logs.Client), nil
 }
 
+// countryTest matches the codes of countries, and none for a client without one.
+func countryTest(value string) (rule, error) {
+	wanted := map[string]bool{}
+	for part := range strings.SplitSeq(value, ",") {
+		code := strings.ToUpper(strings.TrimSpace(part))
+		switch {
+		case strings.EqualFold(code, "none"):
+			wanted[""] = true
+		case len(code) == 2 && 'A' <= code[0] && code[0] <= 'Z' && 'A' <= code[1] && code[1] <= 'Z':
+			wanted[code] = true
+		default:
+			return rule{}, errorf("country: %q is not a country's code such as NL, or none", part)
+		}
+	}
+	return texts(func(code string) bool { return wanted[code] }, logs.Country), nil
+}
+
 var fields = map[string]logs.Field{
 	"host": logs.Host, "path": logs.Path, "method": logs.Method, "route": logs.Router, "ua": logs.Agent,
 	"ref": logs.Referrer,
@@ -419,7 +442,7 @@ var fields = map[string]logs.Field{
 
 var keys = map[string]bool{
 	"status": true, "host": true, "path": true, "method": true, "route": true, "client": true, "ua": true,
-	"ref": true, "slow": true, "since": true, "until": true,
+	"ref": true, "slow": true, "since": true, "until": true, "country": true,
 }
 
 func test(key, value string, home []netip.Prefix) (rule, error) {
@@ -437,6 +460,8 @@ func test(key, value string, home []netip.Prefix) (rule, error) {
 		return wildcardTest(fields[key], value, true)
 	case "client":
 		return clientTest(value, home)
+	case "country":
+		return countryTest(value)
 	case "ua", "ref":
 		return containsTest(fields[key], value)
 	default: // slow
@@ -486,6 +511,7 @@ func Parse(text string, now time.Time, home []netip.Prefix) (*Filter, error) {
 			if t, err = test(key, value, home); err != nil {
 				return nil, err
 			}
+			result.Countries = result.Countries || key == "country"
 		}
 		t.negate = negate
 		result.words = append(result.words, t)
