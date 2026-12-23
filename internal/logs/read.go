@@ -231,6 +231,8 @@ type source struct {
 	index   int
 	growing bool // a file that isn't gzipped: its last line may not be whole yet
 	gate    *sync.RWMutex
+	handed  func(bytes int) // told how much is handed to the readers
+	cut     bool            // reading it was stopped before its end
 	// counted, when there's progress to tell, adds the bytes read of the file; bytes is how many of this one.
 	counted *atomic.Int64
 	bytes   int64
@@ -299,8 +301,10 @@ type Options struct {
 	// called once for each different client.
 	Country func(client string) string
 	Context context.Context // to stop reading; nil for none
-	// Over, when not nil, is asked as often as Progress is told whether reading takes more memory than it may.
-	// When it does, nothing more is read while Ask decides whether to go on, and Over isn't asked again.
+	// Over, when not nil, is asked as often as Progress is told, and each time another checkEvery bytes were
+	// read, whether reading takes more memory than it may. When it does, nothing more is read while Ask decides
+	// whether to go on, and Over isn't asked again. They're called one at a time, but not by the caller's
+	// goroutine.
 	Over func() bool
 	Ask  func(Progress) Decision
 }
@@ -312,6 +316,13 @@ const (
 	GoOn Decision = iota // read the rest
 	Stop                 // keep what's read so far: the log is Stopped
 )
+
+// checkEvery is how many bytes of lines are read between two looks at the memory, besides those at the ticks:
+// reading can go at a gigabyte a second, and a tenth of a second is then a lot.
+const checkEvery = 4 << 20
+
+// beforeDone is for the tests: called when everything is read, before the watching ends.
+var beforeDone = func() {}
 
 // margin is how much older than Since a file's last write has to be for the file to be left out: file systems
 // keep that time less exactly than the log does.
@@ -377,9 +388,40 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 			options.Progress(progress())
 		}
 	}
+	// The memory is looked at by the readers, every checkEvery bytes, and at the ticks: one at a time.
+	var stoppedEarly atomic.Bool
+	var checking sync.Mutex
+	asked := !watched
+	check := func() {
+		checking.Lock()
+		defer checking.Unlock()
+		if asked || !options.Over() {
+			return
+		}
+		mu.Lock()
+		now := progress()
+		mu.Unlock()
+		if now.Done == now.Inputs {
+			return // everything is read already: there's nothing to stop
+		}
+		asked = true
+		gate.Lock()
+		if options.Ask(now) == Stop {
+			stoppedEarly.Store(true)
+			stopReading()
+		}
+		gate.Unlock()
+	}
+	var unchecked atomic.Int64
+	handed := func(bytes int) {
+		if watched && unchecked.Add(int64(bytes)) >= checkEvery {
+			unchecked.Store(0)
+			check()
+		}
+	}
 	limit := make(chan struct{}, procs)
 	for i, in := range inputs {
-		sources[i] = &source{index: i, growing: !in.Stdin() && !in.gzipped(), gate: &gate}
+		sources[i] = &source{index: i, growing: !in.Stdin() && !in.gzipped(), gate: &gate, handed: handed}
 		if options.Progress != nil || watched {
 			sources[i].counted = &bytesRead
 		}
@@ -399,7 +441,6 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 			}
 		}()
 	}
-	var stoppedEarly atomic.Bool
 	ticking := func() {} // ends the telling and the watching, and waits for an answer that's still asked for
 	if options.Progress != nil || watched {
 		stop, stopped := make(chan struct{}), make(chan struct{})
@@ -407,24 +448,12 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 			defer close(stopped)
 			tick := time.NewTicker(progressEvery)
 			defer tick.Stop()
-			asked := !watched
 			for {
 				select {
 				case <-stop:
 					return
 				case <-tick.C:
-					if !asked && options.Over() {
-						asked = true
-						gate.Lock()
-						mu.Lock()
-						now := progress()
-						mu.Unlock()
-						if options.Ask(now) == Stop {
-							stoppedEarly.Store(true)
-							stopReading()
-						}
-						gate.Unlock()
-					}
+					check()
 					mu.Lock()
 					report()
 					mu.Unlock()
@@ -438,11 +467,13 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 	readers.Wait()
 	close(work)
 	workers.Wait()
+	beforeDone()
 	ticking()
 	if err := outer.Err(); err != nil {
 		return nil, err
 	}
-	log.Stopped = stoppedEarly.Load()
+	// Stopped is a log that misses something: when the answer came after the last line was read, it's whole.
+	log.Stopped = stoppedEarly.Load() && slices.ContainsFunc(sources, func(s *source) bool { return s.cut })
 
 	for i, s := range sources {
 		if s.err != nil {
@@ -482,6 +513,7 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 // read reads one input, handing its blocks to the readers.
 func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int64, work chan<- block) {
 	if ctx.Err() != nil {
+		s.cut = true
 		return
 	}
 	name := in.Path
@@ -533,6 +565,7 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 	}
 	seq := 0
 	past, skipped, err := cut(reader, 0, func(base int64, data []byte) error {
+		s.handed(len(data))
 		s.gate.RLock() // waits while it's asked whether to go on
 		s.gate.RUnlock()
 		if err := ctx.Err(); err != nil {
@@ -552,6 +585,7 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 	s.mu.Unlock()
 	switch {
 	case err != nil && ctx.Err() != nil:
+		s.cut = true
 		return
 	case err != nil && in.gzipped():
 		// Cut short or damaged, as while logrotate is still writing it: what could be read is kept.

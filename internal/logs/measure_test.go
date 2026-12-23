@@ -186,3 +186,64 @@ func TestStoppedFile(t *testing.T) {
 		t.Errorf("%d requests, %v", log.Len(), err)
 	}
 }
+
+// counting says how many bytes were read of it.
+type counting struct {
+	r    io.Reader
+	read atomic.Int64
+}
+
+func (c *counting) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.read.Add(int64(n))
+	return n, err
+}
+
+// The memory is looked at every few megabytes too: a quick read doesn't get far past a small limit.
+func TestReadChecksOften(t *testing.T) {
+	text := strings.Repeat(line+"\n", 250000) // some 70 MB, read in less than a tick
+	const limit = 8 << 20
+	in := &counting{r: strings.NewReader(text)}
+	var at int64
+	log, err := Read([]Input{{Path: "-"}}, in, Options{
+		Over: func() bool { return in.read.Load() > limit },
+		Ask:  func(Progress) Decision { at = in.read.Load(); return Stop },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Past the limit by at most the step between two looks, and the blocks that were on their way.
+	if at <= limit || at > limit+checkEvery+4<<20 {
+		t.Errorf("asked at %d MB of %d MB, with a limit of %d MB", at>>20, len(text)>>20, limit>>20)
+	}
+	if !log.Stopped || log.Len() == 0 || log.Len() > 250000/3 {
+		t.Errorf("%d requests, stopped %v", log.Len(), log.Stopped)
+	}
+	t.Logf("limit %d MB: asked after %.1f MB of %d MB, %d of 250000 requests kept", limit>>20, float64(at)/(1<<20), len(text)>>20, log.Len())
+}
+
+// When all is read by the time the memory is looked at, nobody is asked and the log is whole.
+func TestReadToTheEndIsWhole(t *testing.T) {
+	old := beforeDone
+	defer func() { beforeDone = old }()
+	looked := make(chan struct{}, 4)
+	beforeDone = func() { // wait for a look at the memory that comes after the last line
+		select {
+		case <-looked:
+		case <-time.After(5 * time.Second):
+		}
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "access.log")
+	if err := os.WriteFile(path, []byte(strings.Repeat(line+"\n", 100)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asked := false
+	log, err := Read([]Input{{Path: path}}, nil, Options{
+		Over: func() bool { looked <- struct{}{}; return true },
+		Ask:  func(Progress) Decision { asked = true; return Stop },
+	})
+	if err != nil || asked || log.Stopped || log.Len() != 100 || len(log.Notes) != 0 || !log.Followable() {
+		t.Errorf("asked %v, stopped %v, %d requests, %v, %v", asked, log.Stopped, log.Len(), log.Notes, err)
+	}
+}
