@@ -3,6 +3,7 @@ package patterns
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +28,19 @@ func logOf(t testing.TB, lines []string) *logs.Log {
 	}
 	return logs.Of(records...)
 }
+
+// demoLog is the demo log as it's read, made once: the tests only look at it.
+var demoLog = sync.OnceValue(func() *logs.Log {
+	var records []logs.Record
+	for _, line := range Demo(noon, 1) {
+		record, ok := logs.Parse([]byte(line))
+		if !ok {
+			panic("not a request: " + line)
+		}
+		records = append(records, record)
+	}
+	return logs.Of(records...)
+})
 
 func all(log *logs.Log) []uint32 {
 	view := make([]uint32, log.Len())
@@ -230,7 +244,7 @@ func TestScore(t *testing.T) {
 
 // The made-up requests have each pattern once, and nothing else; each finding's filter shows its requests.
 func TestDemo(t *testing.T) {
-	log := logOf(t, Demo(noon, 1))
+	log := demoLog()
 	found := Find(log, all(log), nobody)
 	clock := func(hoursBefore int) string {
 		return noon.Add(-time.Duration(hoursBefore) * time.Hour).Local().Format("15:04")
@@ -501,7 +515,7 @@ func TestTook(t *testing.T) {
 }
 
 func TestFindKinds(t *testing.T) {
-	log := logOf(t, Demo(noon, 1))
+	log := demoLog()
 	everything := Find(log, all(log), nobody)
 	for text, want := range map[string]int{
 		"": 23, "kind:scanner": 2, "kind:Login-Attempts": 2, `kind:"login attempts",scanner`: 4, "kind:login-attempts kind:scanner": 0, "kind:*crawler": 4,

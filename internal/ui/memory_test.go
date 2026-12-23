@@ -55,7 +55,7 @@ func untilAsked(m *Model, queue ...tea.Cmd) []tea.Cmd {
 // sampleFolder is a folder with today's log and two rotated days, last written a day and two days ago.
 func sampleFolder(t *testing.T) (Config, string) {
 	dir := t.TempDir()
-	if err := sample.Write(dir, 300, 3, time.Now(), 1); err != nil {
+	if err := writeSample(dir, 300, 3, time.Now(), 1); err != nil {
 		t.Fatal(err)
 	}
 	files, _ := logs.Folder(dir)
@@ -257,7 +257,7 @@ func TestMemoryAskedWhileReading(t *testing.T) {
 func TestFollowStopsAtTheLimit(t *testing.T) {
 	used := int64(10 << 20)
 	limited(t, &used)
-	m, dir := browserOn(t, "", sample.Write, func(c *Config) { c.Memory = memory.Limit{Bytes: 100 << 20, Available: 200 << 20} })
+	m, dir := browserOn(t, "", writeSample, func(c *Config) { c.Memory = memory.Limit{Bytes: 100 << 20, Available: 200 << 20} })
 	if m.ask != nil || m.log == nil {
 		t.Fatal("asked, or nothing read")
 	}
@@ -297,7 +297,7 @@ func TestMemoryInTheTopBar(t *testing.T) {
 	limited(t, &used)
 	withLimit := func(bytes int64) func(*Config) { return func(c *Config) { c.Memory = memory.Limit{Bytes: bytes} } }
 	top := func(m *Model) string { return strings.TrimRight(strings.Split(screen(m), "\n")[0], " ") }
-	m, _ := browserOn(t, "", sample.Write, withLimit(512<<20))
+	m, _ := browserOn(t, "", writeSample, withLimit(512<<20))
 	resize(m, 120, 32)
 	if got := top(m); got != " tlog — web1 · 900 requests in today and 2 days · all days · 38 MB of 512 MB" {
 		t.Errorf("%q", got)
@@ -349,7 +349,7 @@ func TestMemoryInTheTopBar(t *testing.T) {
 	}
 	// Without a limit there's only what it takes, and never a warning.
 	used = 3 << 30
-	m, _ = browserOn(t, "", sample.Write, withLimit(0))
+	m, _ = browserOn(t, "", writeSample, withLimit(0))
 	resize(m, 120, 32)
 	if got := top(m); got != " tlog — web1 · 900 requests in today and 2 days · all days · 3.0 GB" || m.memoryNear() {
 		t.Errorf("without a limit: %q", got)

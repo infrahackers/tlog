@@ -21,6 +21,7 @@ func gzipped(t *testing.T, text string) []byte {
 // A line longer than MaxLine is skipped without being kept, and the lines around it are read, with the right
 // offsets.
 func TestLongLine(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	long := `{"StartUTC":"2026-12-23T11:23:36Z","RequestPath":"/` + strings.Repeat("a", 3*MaxLine) + `"}`
 	later := strings.Replace(line, "11:23:35", "11:23:40", 1)
@@ -52,6 +53,7 @@ func TestLongLine(t *testing.T) {
 }
 
 func TestLongTexts(t *testing.T) {
+	t.Parallel()
 	path := "/" + strings.Repeat("é", MaxText)
 	text := strings.Replace(strings.Replace(line, "/.env", path, 1), "curl/8.0", strings.Repeat("a", MaxText), 1)
 	r := parse(text)
@@ -68,6 +70,7 @@ func TestLongTexts(t *testing.T) {
 }
 
 func TestTimesOutOfRange(t *testing.T) {
+	t.Parallel()
 	for _, when := range []string{"0001-01-01T00:00:00Z", "1700-01-01T00:00:00Z", "1969-12-31T23:59:59Z", "2262-01-01T00:00:00Z",
 		"9999-12-31T23:59:59Z"} {
 		if parse(`{"StartUTC":"`+when+`","ClientHost":"192.0.2.1"}`) != nil {
@@ -81,6 +84,7 @@ func TestTimesOutOfRange(t *testing.T) {
 
 // A file found in a folder that turns out to be a link isn't followed; one named by the user is.
 func TestLinks(t *testing.T) {
+	t.Parallel()
 	dir, elsewhere := t.TempDir(), filepath.Join(t.TempDir(), "other")
 	os.WriteFile(elsewhere, []byte(line+"\n"), 0o644)
 	os.Symlink(elsewhere, filepath.Join(dir, "access.log"))
@@ -107,6 +111,7 @@ func TestLinks(t *testing.T) {
 
 // A default log that's a link is read, with its rotated copies.
 func TestDefaultInputsLink(t *testing.T) {
+	t.Parallel()
 	dir, real := t.TempDir(), t.TempDir()
 	os.WriteFile(filepath.Join(real, "combined.json"), []byte(line+"\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "combined.json.1"), []byte(line+"\n"), 0o644)
@@ -122,6 +127,7 @@ func TestDefaultInputsLink(t *testing.T) {
 
 // A file that's gone when it's read, and a gzipped one that's cut short, leave a note and don't stop the reading.
 func TestNotes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "access.log"), []byte(line+"\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "access.log.1"), []byte(line+"\n"), 0o644)
@@ -142,6 +148,7 @@ func TestNotes(t *testing.T) {
 
 // After a rotation the offset points into another file: that line isn't the request's.
 func TestRawAfterRotation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "access.log")
 	other := strings.Replace(strings.Replace(line, "11:23:35", "11:23:50", 1), "/.env", "/else", 1)
@@ -156,6 +163,7 @@ func TestRawAfterRotation(t *testing.T) {
 
 // A last line without a newline is a request when it's whole.
 func TestLastLine(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	later := strings.Replace(line, "11:23:35", "11:23:40", 1)
 	os.WriteFile(filepath.Join(dir, "access.log"), []byte(line+"\n"+later), 0o644)
@@ -175,6 +183,7 @@ func TestLastLine(t *testing.T) {
 
 // Standard input is kept in pieces; a line that lies over two of them is found again.
 func TestSpool(t *testing.T) {
+	t.Parallel()
 	s := &spool{}
 	filler := strings.Repeat("x", 1000) + "\n"
 	offset := int64(0)

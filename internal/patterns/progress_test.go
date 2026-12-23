@@ -8,7 +8,7 @@ import (
 
 // How far it is never goes back, ends at the total, and names each round; what's found is the same with it.
 func TestProgress(t *testing.T) {
-	log := logOf(t, Demo(noon, 1))
+	log := demoLog()
 	view := all(log)
 	want, wantAll := FindKinds(log, view, nobody, nil)
 

@@ -36,7 +36,7 @@ var shotNow = time.Date(2026, 12, 23, 14, 30, 0, 0, time.UTC)
 const shotWidth, shotHeight = 120, 32
 
 // shot is the browser on a made-up log, at the fixed moment and size.
-func shot(t *testing.T, filterText string, write func(string, int, int, time.Time, uint64) error) *Model {
+func shot(t *testing.T, filterText string, write writer) *Model {
 	t.Helper()
 	dir := t.TempDir()
 	if err := write(dir, 2000, 4, shotNow, 1); err != nil {
@@ -69,16 +69,16 @@ func TestScreenshots(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	requests := shot(t, "-client:home", sample.Write)
+	requests := shot(t, "-client:home", writeSample)
 	press(requests, "down", "down", "down")
-	summary := shot(t, "since:2d", sample.Write)
+	summary := shot(t, "since:2d", writeSample)
 	press(summary, "s")
 	// The crawlers that the demo log has are left out: their names are only for the list that knows them.
 	found := shot(t, "-kind:*crawler", writeDemo)
 	press(found, "p")
 
 	// The filter while it's edited: the fields, with the second one chosen.
-	fields := shot(t, "status:4xx", sample.Write)
+	fields := shot(t, "status:4xx", writeSample)
 	press(fields, "f", "down", "down")
 
 	for name, m := range map[string]*Model{"screenshot": requests, "screenshot-summary": summary, "screenshot-patterns": found,

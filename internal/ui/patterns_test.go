@@ -2,11 +2,9 @@ package ui
 
 import (
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -14,12 +12,8 @@ import (
 	"github.com/infrahackers/tlog/internal/sample"
 )
 
-// writeDemo writes a log that has each pattern, in place of the made-up visitors.
-func writeDemo(folder string, _, _ int, today time.Time, seed uint64) error {
-	return os.WriteFile(filepath.Join(folder, "access.log"), []byte(strings.Join(patterns.Demo(today, seed), "\n")+"\n"), 0o644)
-}
-
 func TestPatterns(t *testing.T) {
+	t.Parallel()
 	m, _ := browserOn(t, "", writeDemo, withCountries(t, nil))
 	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 30} })
 	if !strings.Contains(screen(m), "p Patterns") {
@@ -123,6 +117,7 @@ func TestPatterns(t *testing.T) {
 
 // The visitors and scanners of the sample log: the scanners are found, the visitors aren't.
 func TestPatternsOnSample(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	press(m, "p")
 	scanners := map[string]bool{}
@@ -148,6 +143,7 @@ func TestPatternsOnSample(t *testing.T) {
 }
 
 func TestPatternsOfAKind(t *testing.T) {
+	t.Parallel()
 	m, _ := browserOn(t, "", writeDemo)
 	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 30} })
 	everything := len(m.view)

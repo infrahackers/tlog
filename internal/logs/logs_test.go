@@ -17,6 +17,7 @@ const line = `{"ClientHost":"203.0.113.7","DownstreamContentSize":19,"Downstream
 	`"StartUTC":"2026-12-23T11:23:35.123456789Z","request_User-Agent":"curl/8.0","level":"info"}`
 
 func TestParse(t *testing.T) {
+	t.Parallel()
 	r := parse(line)
 	if r == nil {
 		t.Fatal("not parsed")
@@ -39,6 +40,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestFolder(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, name := range []string{"access.log", "access.log-20261222.gz", "access.log-20261223", "access.log-20261221.gz",
 		"traefik.log", "access.log.bak", "access.log-2026"} {
@@ -75,6 +77,7 @@ func readFolder(t *testing.T, dir string) *Log {
 }
 
 func TestReadAndRaw(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := sample.Write(dir, 50, 3, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), 1); err != nil {
 		t.Fatal(err)
@@ -100,6 +103,7 @@ func TestReadAndRaw(t *testing.T) {
 }
 
 func TestStdin(t *testing.T) {
+	t.Parallel()
 	text := sample.OldLine + "\n" + line + "\n" + strings.Replace(line, "11:23:35", "11:23:30", 1)
 	log, err := Read([]Input{{Path: "-"}}, strings.NewReader(text), Options{})
 	if err != nil || log.Len() != 2 || log.Skipped != 1 || log.Followable() {
@@ -114,6 +118,7 @@ func TestStdin(t *testing.T) {
 }
 
 func TestUnreadableBytes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	f, _ := os.Create(filepath.Join(dir, "access.log-20261222.gz"))
 	z := gzip.NewWriter(f)
@@ -127,6 +132,7 @@ func TestUnreadableBytes(t *testing.T) {
 }
 
 func TestFollow(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "access.log")
 	os.WriteFile(path, []byte(line+"\n"+line[:40]), 0o644) // a line still being written
@@ -185,6 +191,7 @@ const nginxLine = `{"time":"2026-12-23T00:29:55+01:00","srcip":"2001:db8::c01","
 	`"referer":"https://www.example.org/my/signin","user_agent":"Mozilla/5.0 (X11; Linux x86_64)"}`
 
 func TestParseNginx(t *testing.T) {
+	t.Parallel()
 	r := parse(nginxLine)
 	if r == nil {
 		t.Fatal("not parsed")
@@ -217,6 +224,7 @@ func TestParseNginx(t *testing.T) {
 }
 
 func TestNginxFolder(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := sample.WriteNginx(dir, 40, 4, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), 1); err != nil {
 		t.Fatal(err)
@@ -240,6 +248,7 @@ func TestNginxFolder(t *testing.T) {
 }
 
 func TestRotated(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, name := range []string{"combined.json", "combined.json.1", "combined.json.2.gz", "combined.json.10.gz",
 		"combined.json-20261220.gz", "access.log", "combined.json.bak", "other.json.1"} {
@@ -293,6 +302,7 @@ func TestDefault(t *testing.T) {
 
 // With a country database, each different client is asked about once, also while following.
 func TestCountries(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "access.log")
 	other := strings.Replace(line, `"ClientHost":"`, `"ClientHost":"198.51.100.77","was":"`, 1)

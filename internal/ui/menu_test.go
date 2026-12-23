@@ -8,7 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/infrahackers/tlog/internal/sample"
 	"github.com/infrahackers/tlog/internal/summary"
 )
 
@@ -54,6 +53,7 @@ func openField(t *testing.T, m *Model, name string) {
 }
 
 func TestMenuFields(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "status:4xx")
 	resize(m, 120, 32)
 	press(m, "f")
@@ -91,12 +91,12 @@ func TestMenuFields(t *testing.T) {
 		t.Errorf("%q editing %v\n%s", m.filterText, m.editing, screen(m))
 	}
 	// With a country database there's a country, and nginx has no routes; / opens it too, and so does a click.
-	m, _ = browserOn(t, "", sample.Write, withCountries(t, nil))
+	m, _ = browserOn(t, "", writeSample, withCountries(t, nil))
 	press(m, "/")
 	if s := screen(m); !strings.Contains(fieldNames(m), "Client Country Method") || !strings.Contains(s, "Country   NL ") {
 		t.Errorf("%s\n%s", fieldNames(m), s)
 	}
-	m, _ = browserOn(t, "", sample.WriteNginx)
+	m, _ = browserOn(t, "", writeNginx)
 	run(m, func() tea.Msg { return tea.MouseClickMsg{X: 5, Y: 1, Button: tea.MouseLeft} })
 	if !m.menu.open || strings.Contains(fieldNames(m), "Route") {
 		t.Errorf("nginx: %s", fieldNames(m))
@@ -114,6 +114,7 @@ func TestMenuFields(t *testing.T) {
 }
 
 func TestMenuValues(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "status:4xx")
 	resize(m, 120, 32)
 	openField(t, m, "Host")
@@ -179,6 +180,7 @@ func TestMenuValues(t *testing.T) {
 }
 
 func TestMenuOwnValues(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	resize(m, 120, 32)
 	// A pattern is a value of its own, and goes first: it's what Enter adds.
@@ -281,6 +283,7 @@ func TestMenuOwnValues(t *testing.T) {
 }
 
 func TestCompletion(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	resize(m, 120, 32)
 	press(m, "f")
@@ -383,6 +386,7 @@ func TestCompletion(t *testing.T) {
 }
 
 func TestWrongWordsShow(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "status:4xx")
 	resize(m, 120, 32)
 	press(m, "f")
@@ -446,6 +450,7 @@ func TestWrongWordsShow(t *testing.T) {
 }
 
 func TestWords(t *testing.T) {
+	t.Parallel()
 	m, _ := browser(t, "")
 	press(m, "f")
 	text := `status:4xx ua:"Mozilla/5.0 (X11" 'path:/a b' -client:home`
@@ -499,6 +504,7 @@ func TestWords(t *testing.T) {
 }
 
 func TestEscGoesBack(t *testing.T) {
+	t.Parallel()
 	m, _ := browserOn(t, "", writeDemo)
 	for _, key := range []string{"s", "g", "p"} {
 		press(m, key)
@@ -523,6 +529,7 @@ func TestEscGoesBack(t *testing.T) {
 
 // In a small window everything stays inside it: the menu scrolls, and the keys line leaves out what's needed least.
 func TestSmallWindows(t *testing.T) {
+	t.Parallel()
 	for _, size := range [][2]int{{120, 32}, {80, 24}, {60, 20}, {40, 10}} {
 		m, _ := browserOn(t, "status:4xx", writeDemo)
 		resize(m, size[0], size[1])

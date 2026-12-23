@@ -22,6 +22,7 @@ import (
 )
 
 func TestRequestIsSmall(t *testing.T) {
+	t.Parallel()
 	if size := unsafe.Sizeof(Request{}); size != 56 {
 		t.Errorf("a request takes %d bytes", size)
 	}
@@ -32,6 +33,7 @@ func TestRequestIsSmall(t *testing.T) {
 }
 
 func TestTable(t *testing.T) {
+	t.Parallel()
 	table := newTable()
 	var wg sync.WaitGroup
 	for range 8 {
@@ -63,6 +65,7 @@ func day(date time.Time, requests int, seed uint64) []string {
 // The log is the same whatever way it's read: as files in any order, in blocks by several readers, or line by
 // line; with the requests in the order of their times, and those of the same time in the order of their lines.
 func TestReadIsAsLineByLine(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	start := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	var inputs []Input
@@ -118,6 +121,7 @@ func TestReadIsAsLineByLine(t *testing.T) {
 
 // Requests in any order are put in the order of their times, also when that's far from the order they came in.
 func TestOrder(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(1, 1))
 	for _, far := range []bool{false, true} {
 		var want []Record
@@ -140,6 +144,7 @@ func TestOrder(t *testing.T) {
 
 // A list takes over the pieces of another, and leaves no gaps.
 func TestTake(t *testing.T) {
+	t.Parallel()
 	var all list
 	next := int64(0)
 	for _, n := range []int{5, 0, pieceLen, 3, 2*pieceLen + 7, pieceLen - 15, 1} {
@@ -162,6 +167,7 @@ func TestTake(t *testing.T) {
 
 // What's read in blocks is what's there, whatever the blocks are: lines of any length, also at the ends of a block.
 func TestCut(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(2, 2))
 	for round := range 60 {
 		var text bytes.Buffer
@@ -241,6 +247,7 @@ func (r *iotest) Read(b []byte) (int, error) {
 // With Since and Until, what's outside them isn't kept, and a file that was last written before Since isn't read;
 // what's kept is the same as when all is read and filtered.
 func TestSinceAndUntil(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	start := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	for i := range 3 {
@@ -307,6 +314,7 @@ func TestSinceAndUntil(t *testing.T) {
 }
 
 func TestReadStops(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "access.log")
 	os.WriteFile(path, []byte(strings.Repeat(line+"\n", 20000)), 0o644)
@@ -318,6 +326,7 @@ func TestReadStops(t *testing.T) {
 }
 
 func TestProgress(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sample.Write(dir, 50, 3, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), 1)
 	inputs, _ := Inputs([]string{dir})
@@ -344,6 +353,7 @@ func TestProgress(t *testing.T) {
 
 // Bytes of a gzipped file are counted before unpacking, and a file left out for since: counts as read.
 func TestProgressBytes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	start := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	sample.Write(dir, 200, 3, start, 1)
