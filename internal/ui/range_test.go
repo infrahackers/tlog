@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,10 +14,78 @@ import (
 	"github.com/infrahackers/tlog/internal/sample"
 )
 
+// Only what's in the filter's times is read. When the filter or the time range then starts earlier, the log is
+// read again, and not when it starts later.
+func TestReadsTheTimesOfTheFilter(t *testing.T) {
+	m, dir := browser(t, "since:today")
+	today := m.log.Len()
+	if today == 0 || today >= 900 || m.log.Since == 0 || len(m.view) != today || !strings.Contains(screen(m), ", read from ") {
+		t.Fatalf("%d requests read, %d shown\n%s", today, len(m.view), screen(m))
+	}
+	loads := m.loadID
+	if typeFilter(m, "since:today status:4xx"); m.loadID != loads || m.log.Len() != today {
+		t.Error("read again for a filter in the same times")
+	}
+	if typeFilter(m, "since:1h"); m.loadID != loads {
+		t.Error("read again for a filter that starts later")
+	}
+	if typeFilter(m, "since:yesterday"); m.loadID != loads+1 || m.log.Len() <= today || m.log.Len() >= 900 || len(m.view) != m.log.Len() {
+		t.Errorf("for yesterday: read %d times, %d requests, %d shown", m.loadID, m.log.Len(), len(m.view))
+	}
+	if typeFilter(m, ""); m.loadID != loads+2 || m.log.Len() != 900 || len(m.view) != 900 || m.log.Since != 0 ||
+		strings.Contains(screen(m), "read from") {
+		t.Errorf("for everything: read %d times, %d requests\n%s", m.loadID, m.log.Len(), screen(m))
+	}
+	// The time range of t counts too: it's read for the range, and again when the range is taken away.
+	press(m, "t")
+	if m.loadID != loads+2 || m.log.Len() != 900 {
+		t.Error("read again for a time range in what's there")
+	}
+	press(m, "r")
+	day := m.log.Len()
+	if day >= 900 || m.log.Since == 0 || len(m.view) != day {
+		t.Errorf("r in the last 24 h: %d requests read", day)
+	}
+	for Ranges[m.rangeIndex].Name != "last 7 days" {
+		press(m, "t")
+	}
+	if m.log.Len() != 900 || len(m.view) != 900 {
+		t.Errorf("7 days: %d requests read, %d shown", m.log.Len(), len(m.view))
+	}
+	// A file that was last written before those times isn't read at all, and the bar counts the ones that were.
+	old := time.Now().Add(-72 * time.Hour)
+	days, _ := filepath.Glob(filepath.Join(dir, "access.log-*"))
+	for _, name := range days {
+		os.Chtimes(name, old, old)
+	}
+	typeFilter(m, "since:today")
+	press(m, "r")
+	if m.log.Older != 2 || m.log.Len() == 0 || m.log.Len() > today || !strings.Contains(screen(m), "requests today, read from") {
+		t.Errorf("%d files not read, %d requests\n%s", m.log.Older, m.log.Len(), strings.SplitN(screen(m), "\n", 2)[0])
+	}
+}
+
 func typeFilter(m *Model, text string) {
 	press(m, "f")
 	m.input.SetValue(text)
 	press(m, "enter")
+}
+
+// Standard input can't be read again, so all of it is kept.
+func TestStandardInputIsReadWhole(t *testing.T) {
+	lines := sample.Day(time.Now().AddDate(0, 0, -3), 100, rand.New(rand.NewPCG(1, 1)))
+	m := New(Config{
+		Inputs: func() ([]logs.Input, error) { return logs.Inputs([]string{"-"}) }, Stdin: strings.NewReader(strings.Join(lines, "\n")),
+		Filter: "since:today",
+	})
+	m.every = 0
+	run(m, m.Init())
+	if m.log.Len() != 100 || m.log.Since != 0 || len(m.view) != 0 {
+		t.Errorf("%d requests read, %d shown", m.log.Len(), len(m.view))
+	}
+	if typeFilter(m, ""); len(m.view) != 100 || m.loadID != 1 {
+		t.Errorf("%d shown after reading %d times", len(m.view), m.loadID)
+	}
 }
 
 // While the log is read again there's no log, so that two don't have to fit in memory; one that then can't be

@@ -196,7 +196,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	log, err := logs.Read(inputs, stdin, logs.Options{})
+	// What's outside the filter's times isn't kept while reading.
+	log, err := logs.Read(inputs, stdin, logs.Options{Since: chosen.Since, Until: chosen.Until})
 	if err != nil {
 		fmt.Fprintln(stderr, "tlog:", explain(err))
 		return 1

@@ -300,17 +300,24 @@ func (m *Model) barView() string {
 	if m.log != nil {
 		n := comma(m.log.Len()) + " requests"
 		inputs := len(m.log.Inputs)
+		read := inputs - m.log.Older // the others are from before the times that were asked for
 		switch {
-		case m.cfg.Folder && inputs == 1:
+		case m.cfg.Folder && read <= 1:
 			n += " today"
 		case m.cfg.Folder:
-			n += fmt.Sprintf(" in today and %d days", inputs-1)
+			n += fmt.Sprintf(" in today and %d days", read-1)
 		case inputs == 1 && m.log.Inputs[0].Stdin():
 			n += " from standard input"
 		case inputs == 1:
 			n += " in " + m.log.Inputs[0].Path
+		case read < inputs:
+			n += fmt.Sprintf(" in %d of %d files", read, inputs)
 		default:
 			n += fmt.Sprintf(" in %d files", inputs)
+		}
+		if m.log.Since != 0 {
+			// Only these were read; a filter or a time range that starts before it reads the log again.
+			n += ", read from " + time.Unix(0, m.log.Since).Format("01-02 15:04")
 		}
 		parts = append(parts, n)
 	}

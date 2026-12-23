@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -122,13 +123,15 @@ type Model struct {
 	now    func() time.Time
 	every  time.Duration // how often to follow; 0 in the tests, which send the ticks themselves
 
-	log     *logs.Log
-	loadID  int
-	loading bool
-	read    bool  // a log was read, so a next one that fails doesn't stop tlog
-	err     error // a first read that failed: tlog stops with it
-	status  string
-	notice  string // an error to show until the next key
+	log       *logs.Log
+	loadID    int
+	loading   bool
+	loadSince int64              // from when the log that's being read has its requests; 0 for all
+	cancel    context.CancelFunc // stops the reading that's going on
+	read      bool               // a log was read, so a next one that fails doesn't stop tlog
+	err       error              // a first read that failed: tlog stops with it
+	status    string
+	notice    string // an error to show until the next key
 
 	filterText string
 	input      textinput.Model
@@ -217,15 +220,26 @@ func (m *Model) parse() (*filter.Filter, error) {
 	return chosen, err
 }
 
-// load reads the inputs in the background, telling how far it is. A log that was read before is let go of first,
-// so that the two don't have to fit in memory together.
+// load reads the inputs in the background, telling how far it is. Only the requests from where the filter's
+// times start are read. A log that was read before is let go of first, so that the two don't have to fit in
+// memory together.
 func (m *Model) load() tea.Cmd {
+	if m.cancel != nil {
+		m.cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
 	m.loading = true
 	m.loadID++
 	id := m.loadID
 	m.status = "reading…"
 	m.log, m.view, m.matcher, m.summary, m.fits = nil, nil, nil, summary.Summary{}, Fits{}
 	m.groups, m.groupCount, m.groupsGen = nil, 0, -1
+	m.loadSince = 0
+	if chosen, err := m.parse(); err == nil {
+		m.loadSince = chosen.Since
+	}
+	since := m.loadSince
 	ch := make(chan tea.Msg, 64)
 	resolve, stdin := m.cfg.Inputs, m.cfg.Stdin
 	go func() {
@@ -235,7 +249,10 @@ func (m *Model) load() tea.Cmd {
 			ch <- loadedMsg{load: id, err: err}
 			return
 		}
-		log, err := logs.Read(inputs, stdin, logs.Options{Progress: func(done, total, requests int) {
+		if slices.ContainsFunc(inputs, logs.Input.Stdin) {
+			since = 0 // it can't be read again for what's older
+		}
+		log, err := logs.Read(inputs, stdin, logs.Options{Since: since, Context: ctx, Progress: func(done, total, requests int) {
 			select {
 			case ch <- progressMsg{id, fmt.Sprintf("reading: %d of %d files, %s requests", done, total, comma(requests))}:
 			default:
@@ -246,7 +263,8 @@ func (m *Model) load() tea.Cmd {
 	return wait(ch)
 }
 
-// apply filters the requests again, in the background.
+// apply filters the requests again, in the background. When the filter's times start before those of the
+// requests that were read, the log is read again first.
 func (m *Model) apply() tea.Cmd {
 	chosen, err := m.parse()
 	if err != nil {
@@ -256,7 +274,13 @@ func (m *Model) apply() tea.Cmd {
 	m.chosen = chosen
 	m.lastRefresh = m.now()
 	if m.log == nil {
+		if m.loading && m.loadSince != 0 && chosen.Since < m.loadSince {
+			return m.load()
+		}
 		return nil
+	}
+	if m.log.Since != 0 && chosen.Since < m.log.Since {
+		return m.load()
 	}
 	m.gen++
 	m.status = "filtering…"

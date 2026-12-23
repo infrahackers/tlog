@@ -27,6 +27,9 @@ const Help = `The filter: words that all have to match a request.
     other words                                              in the host, path, client or agent, ignoring case
 
 A leading - turns a word around (-client:home, -status:2xx); values with spaces go in quotes (ua:"Mozilla/5.0 (X11").
+
+Only the requests from since: on are read and kept (by list, summary and top: up to until:), and a file that was
+last written before since: isn't opened. The browser reads the log again when the filter then asks for earlier ones.
 `
 
 // rule is one word of a filter. It looks at the request itself (its status, how long it took), or at its texts.
