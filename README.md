@@ -8,12 +8,12 @@ with [Bubble Tea](https://github.com/charmbracelet/bubbletea), with nothing to i
 ```
  tlog — web1 · 48,213 requests in today and 6 days · last 24 h
  filter: status:4xx -client:home
-  Requests  Summary  Group by
+  Requests  Summary  Group by  Patterns
  Time     Client           St Method Host / path                      Route            ms Agent
  14:02:29 203.0.113.7     404 GET    www.example.org/.env             site-1            1 curl/8.0
  14:02:26 198.51.100.9    404 GET    192.0.2.10/                      · no route ·      0 zgrab/0.x
  2xx 0  3xx 0  4xx 1,302  5xx 0  · no route 610  · 1,302 shown
- enter Details  f Filter  4 4xx  5 5xx  n No route  t Time  s Summary  g Group by  F Follow  r Reload  q Quit
+ enter Details  f Filter  4 4xx  5 5xx  n No route  t Time  s Summary  g Group by  p Patterns  F Follow  …
 ```
 
 ## Formats
@@ -86,10 +86,14 @@ to the filter and goes back to the requests.
 (with a country database), host, path, route, agent or status, with their statuses, how many hosts and the first and
 last time; `g` again goes to the next field. Enter on a row filters on it.
 
-**Follow** (`F`) reads the new lines of the files that aren't gzipped every second and puts those in the filter on top,
-like `tail -f`. At the top the newest come into view; further down, the cursor stays on the request it was on. While
-following, the summary and the groups are made again at most every 5 seconds. When the log is rotated at midnight,
-tlog reads everything again. Standard input is read to its end and can't be followed.
+**Patterns** (`p`) lists what stands out in the requests in the filter: scanners, login attempts, crawlers and odd
+requests, the most unusual first. Enter on a finding shows its requests; `?` explains the kinds. See
+[Patterns](#patterns).
+
+**Follow** (`F`) reads the new lines of the files that aren't gzipped every second and puts those in the filter on
+top, like `tail -f`. At the top the newest come into view; further down, the cursor stays on the request it was on.
+While following, the summary, the groups and the patterns are made again at most every 5 seconds. When the log is
+rotated at midnight, tlog reads everything again. Standard input is read to its end and can't be followed.
 
 `r` reads the files again, for the times in the filter. While they're read the list is empty: the log that was shown
 is let go of first, so that the two don't have to fit in memory together. Lines that aren't JSON requests, such as
@@ -110,6 +114,67 @@ million take about 260 MB. A request is kept as 56 bytes: its times, its status,
 file when it's opened. Standard input is kept in memory as well, for those details. The filter, the summary and
 the groups ask their questions once for each different text, not for each request, so a regex on the agent is as
 quick as a status.
+
+## Patterns
+
+The Patterns tab (`p`) looks through the requests in the filter, so `since:24h` or a host limits it, for traffic that
+stands out. Each finding is a line: a score, the kind, who (a client, a network, or the name an agent gives itself;
+with the country when there's a country database), when it was last seen, and why, in numbers:
+
+```
+ Score Kind           Who             CC Last        Why
+  34.8 scanner        198.51.100.0/24 NL 12-23 14:47 5 addresses: 4 paths, 20 × 4xx, 4 attack paths, in 12 min
+  27.9 scanner        203.0.113.7     DE 12-23 13:38 38 paths, 38 × 4xx, 8 attack paths, in 3 min
+  25.0 login attempts 203.0.113.80    DE 12-23 15:36 60 POSTs to a login page, 60 failed, in 118 s
+  13.5 AI crawler     ExampleBot         12-23 17:53 240 requests from 12 addresses, to 4 hosts
+   8.9 odd method     PROPFIND           12-23 17:39 6 requests from 1 address
+```
+
+Enter adds the filter words that show the requests behind a finding (`client:203.0.113.7`, `ua:ExampleBot`,
+`client:203.0.113.80 method:POST`) and goes to the requests; `p` again brings the findings of what's left. Your home
+addresses are left out.
+
+The kinds:
+
+- **scanner**: a client that asks for attack paths, which nobody asks for by accident (`/.env`, `/.git/`, `../`,
+  `${jndi:`, `union select` and the like): three such requests are enough. Paths of software that a site may or may
+  not run (`wp-login.php`, `/wp-admin`, `/phpmyadmin`, `/cgi-bin/`, `/server-status`) only count when the answer was
+  a 4xx or there was no route, so a site that is WordPress isn't full of scanners. Also a scanner: 15 or more
+  different paths of which 90 % got a 4xx or no route.
+- **login attempts**: 10 or more POSTs to a login page (`/login`, `/wp-login.php`, `/xmlrpc.php`, `/api/auth` and so
+  on) of which 70 % failed: a 401, 403 or 429, or a 200 after which the client asked for nothing else. A login that
+  works is followed by the next page.
+- **scan tool**, **script**, **no agent**, **old browser**: by the user agent: a program that's made to scan, a
+  library or command-line tool (which honest scripts use too), none at all, or a browser from years ago.
+- **AI crawler**, **search crawler**, **SEO crawler**, **other bot**: agents that name themselves, counted per name
+  over all their addresses. The known ones are in a list; anything else that calls itself a bot, a crawler or a
+  spider, or has a URL in its agent, is an other bot.
+- **many agents**: one address with 10 or more different agents and at most 5 requests with each.
+- **odd method**, **long URLs**, **unknown host**, **address as host**: methods such as CONNECT, PROPFIND and TRACE;
+  3 or more URLs of over 1,024 characters from one client; requests that matched no route; and requests to an
+  address in place of a site's name.
+
+When three or more addresses of one network (a /24, or a /48 for IPv6) each scan or try logins, the network is the
+finding, with their numbers added up.
+
+The score is the weight of the kind (10 for a scanner, 9 for login attempts, down to 2 for a search crawler) times
+one more than the number of digits of how much there is of it: the misses of a scanner, the failed logins, the
+requests of a crawler. Ten times as much adds the weight once more; a network scores a fifth more. It ranks, and
+means nothing else.
+
+These are rules of thumb on what's in the log, and they can be wrong both ways:
+
+- An agent is what a client says it is. A request with a crawler's name can come from anyone, and tlog doesn't check
+  its network or its DNS name: a finding says that it names itself so, not that it is.
+- Many clients behind one address (an office, a proxy, a load balancer that doesn't pass the client on) add up to
+  one client, which can then look like a scanner or have many agents.
+- A scanner that asks for two paths, or spreads over many networks, stays under the thresholds. A filter on the path
+  (`path:/.env`) or **Group by** network finds those.
+- A site that answers every path with a 200 hides the probes for software it doesn't have; one that answers a wrong
+  password with a 302 hides failed logins.
+- Scrapers and overload, which take knowing what's usual for a site, aren't looked for yet.
+
+The lists are in `internal/patterns`: `agents.go` for the agents and `paths.go` for the paths, a line each.
 
 ## Countries
 
@@ -201,6 +266,7 @@ go test ./internal/logs -fuzz QuickIsAs -fuzztime 1m   # the quick line reader a
 go test ./internal/mmdb -fuzz Database -fuzztime 1m    # the reader of country databases
 gofmt -l . && go vet ./...
 go run ./internal/sample/cmd /tmp/logs 2000 4     # made-up logs to try it on (-nginx for nginx's)
+go run ./internal/sample/cmd -patterns /tmp/logs  # a log that has each of the patterns
 go run . --home 198.51.100.200 /tmp/logs
 ```
 
