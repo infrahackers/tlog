@@ -296,6 +296,8 @@ func (m *Model) View() tea.View {
 		content = m.requestsView()
 	case m.tab == tabSummary:
 		content = m.summaryView()
+	case m.tab == tabPatterns:
+		content = m.patternsView()
 	default:
 		content = m.groupsView()
 	}
@@ -413,11 +415,14 @@ func (m *Model) keysView() string {
 			keys = [][2]string{{"tab", "Next list"}, {"enter", "Filter on it"}}
 		case tabGroups:
 			keys = [][2]string{{"g", "Next field"}, {"enter", "Filter on it"}}
+		case tabPatterns:
+			keys = [][2]string{{"enter", "Requests"}, {"?", "Kinds"}}
 		}
 		keys = append(keys, [][2]string{{"f", "Filter"}, {"4", "4xx"}, {"5", "5xx"}, {"n", "No route"}, {"t", "Time"},
-			{"s", "Summary"}, {"g", "Group by"}, {"F", "Follow"}, {"r", "Reload"}, {"q", "Quit"}}...)
+			{"s", "Summary"}, {"g", "Group by"}, {"p", "Patterns"}, {"F", "Follow"}, {"r", "Reload"}, {"q", "Quit"}}...)
 		keys = slices.DeleteFunc(keys, func(k [2]string) bool {
-			return k[1] == "Group by" && m.tab == tabGroups || k[1] == "No route" && m.log != nil && !m.routes()
+			return k[1] == "Group by" && m.tab == tabGroups || k[1] == "No route" && m.log != nil && !m.routes() ||
+				k[1] == "Patterns" && m.tab == tabPatterns
 		})
 	}
 	parts := make([]string, len(keys))

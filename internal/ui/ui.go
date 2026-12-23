@@ -18,6 +18,7 @@ import (
 	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/patterns"
 	"github.com/infrahackers/tlog/internal/summary"
 )
 
@@ -60,9 +61,10 @@ const (
 	tabRequests tab = iota
 	tabSummary
 	tabGroups
+	tabPatterns
 )
 
-var tabNames = []string{"Requests", "Summary", "Group by"}
+var tabNames = []string{"Requests", "Summary", "Group by", "Patterns"}
 
 // list is a cursor in a list, and the first row shown.
 type list struct{ cursor, top int }
@@ -108,6 +110,10 @@ type (
 		by    string
 		rows  []summary.Group
 		count int
+	}
+	patternsMsg struct {
+		gen   int
+		found []patterns.Finding
 	}
 	chanMsg struct {
 		msg tea.Msg
@@ -161,6 +167,10 @@ type Model struct {
 	groupsGen  int // the filter the groups are for; -1 when there are none
 	groupsBy   string
 	groupList  list
+	found      []patterns.Finding
+	foundGen   int // the filter the findings are for; -1 when there are none
+	foundList  list
+	foundHelp  bool // the kinds are explained in place of the findings
 
 	details *details
 
@@ -189,6 +199,7 @@ func New(cfg Config) *Model {
 		input:      input,
 		filterText: cfg.Filter,
 		groupsGen:  -1,
+		foundGen:   -1,
 		width:      100,
 		height:     30,
 	}
@@ -319,6 +330,16 @@ func (m *Model) apply() tea.Cmd {
 	}
 }
 
+// findPatterns looks for patterns in what's in the filter, in the background.
+func (m *Model) findPatterns() tea.Cmd {
+	m.foundGen = m.gen
+	gen, log, view, isHome := m.gen, m.log, m.view, m.isHome
+	return func() tea.Msg {
+		defer log.Reading()()
+		return patternsMsg{gen, patterns.Find(log, view, isHome)}
+	}
+}
+
 // makeGroups groups what's in the filter, in the background.
 func (m *Model) makeGroups() tea.Cmd {
 	m.groupsGen = m.gen
@@ -391,6 +412,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.groupList.show(len(m.groups), m.contentHeight()-2)
 		}
 		return m, nil
+	case patternsMsg:
+		if msg.gen == m.gen {
+			m.found = msg.found
+			m.foundList.cursor = min(m.foundList.cursor, max(len(m.found)-1, 0))
+			m.foundList.show(len(m.found), m.contentHeight()-2)
+		}
+		return m, nil
 	case rawMsg:
 		if m.details != nil && m.details.request == msg.request {
 			m.details.data, m.details.reading = msg.data, false
@@ -454,6 +482,9 @@ func (m *Model) filtered(msg filteredMsg) tea.Cmd {
 	}
 	if m.tab == tabGroups {
 		return m.makeGroups()
+	}
+	if m.tab == tabPatterns {
+		return m.findPatterns()
 	}
 	return nil
 }
@@ -616,6 +647,12 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 			return m.makeGroups()
 		}
 		return m.showTab(tabGroups)
+	case "p":
+		if m.tab == tabPatterns {
+			m.tab = tabRequests
+			return nil
+		}
+		return m.showTab(tabPatterns)
 	case "F":
 		return m.toggleFollow()
 	case "r":
@@ -634,6 +671,8 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return m.requestsKey(k)
 	case tabSummary:
 		return m.summaryKey(k)
+	case tabPatterns:
+		return m.patternsKey(k)
 	default:
 		return m.groupsKey(k)
 	}
@@ -646,6 +685,9 @@ func (m *Model) showTab(t tab) tea.Cmd {
 	}
 	if t == tabGroups && (m.groupsGen != m.gen || m.groupsBy != summary.Fields[m.groupField]) && m.log != nil {
 		return m.makeGroups()
+	}
+	if t == tabPatterns && m.foundGen != m.gen && m.log != nil {
+		return m.findPatterns()
 	}
 	return nil
 }
@@ -755,6 +797,15 @@ func (m *Model) click(mouse tea.Mouse) tea.Cmd {
 				return m.openDetails()
 			}
 		}
+	case mouse.Y >= 5 && mouse.Y < 5+m.contentHeight()-2 && m.tab == tabPatterns && !m.foundHelp:
+		row := m.foundList.top + mouse.Y - 5
+		if row < len(m.found) {
+			double := row == m.lastRow && time.Since(m.lastClick) < 400*time.Millisecond
+			m.foundList.cursor, m.lastRow, m.lastClick = row, row, time.Now()
+			if double {
+				return m.patternsKey("enter")
+			}
+		}
 	case mouse.Y >= 5 && mouse.Y < 5+m.contentHeight()-2 && m.tab == tabGroups:
 		row := m.groupList.top + mouse.Y - 5
 		if row < len(m.groups) {
@@ -780,6 +831,8 @@ func (m *Model) wheel(mouse tea.Mouse) {
 		m.requests.move(by, len(m.view), m.listHeight())
 	case tabGroups:
 		m.groupList.move(by, len(m.groups), m.contentHeight()-2)
+	case tabPatterns:
+		m.foundList.move(by, len(m.found), m.contentHeight()-2)
 	case tabSummary:
 		key := "down"
 		if by < 0 {

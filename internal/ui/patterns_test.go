@@ -1,0 +1,134 @@
+package ui
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/infrahackers/tlog/internal/patterns"
+	"github.com/infrahackers/tlog/internal/sample"
+)
+
+// writeDemo writes a log that has each pattern, in place of the made-up visitors.
+func writeDemo(folder string, _, _ int, today time.Time, seed uint64) error {
+	return os.WriteFile(filepath.Join(folder, "access.log"), []byte(strings.Join(patterns.Demo(today, seed), "\n")+"\n"), 0o644)
+}
+
+func TestPatterns(t *testing.T) {
+	m, _ := browserOn(t, "", writeDemo, withCountries(t, nil))
+	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 30} })
+	if !strings.Contains(screen(m), "p Patterns") {
+		t.Fatalf("no key for the tab:\n%s", screen(m))
+	}
+	press(m, "p")
+	s := screen(m)
+	if os.Getenv("TLOG_SHOW") != "" {
+		t.Log("\n" + s)
+	}
+	for _, want := range []string{"Patterns · 18 findings", "scanner", "203.0.113.7", "DE", "38 paths, 38 × 4xx, 8 attack paths, in 3 min",
+		"login attempts", "AI crawler", "240 requests from 12 addresses, to 4 hosts", "enter Requests", "? Kinds", "q Quit"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in\n%s", want, s)
+		}
+	}
+	if m.tab != tabPatterns || len(m.found) != 18 || strings.Contains(s, "p Patterns") {
+		t.Fatalf("tab %d, %d findings", m.tab, len(m.found))
+	}
+	// The kinds, and back.
+	press(m, "?")
+	if s := screen(m); !strings.Contains(s, "the kinds of findings") || !strings.Contains(s, "Rules of thumb") ||
+		!strings.Contains(s, "old browser") || strings.Contains(s, "203.0.113.7") {
+		t.Errorf("the kinds:\n%s", s)
+	}
+	if os.Getenv("TLOG_SHOW") != "" {
+		t.Log("\n" + screen(m))
+	}
+	press(m, "down", "enter") // nothing to choose there
+	if m.tab != tabPatterns || m.filterText != "" || m.foundHelp {
+		t.Fatalf("tab %d, %q", m.tab, m.filterText)
+	}
+	// Enter shows the requests behind a finding: the third is the scanner.
+	press(m, "down", "down")
+	f := m.found[m.foundList.cursor]
+	if f.Kind != patterns.Scanner || f.Who != "203.0.113.7" {
+		t.Fatalf("%+v", f)
+	}
+	press(m, "enter")
+	if m.tab != tabRequests || m.filterText != "client:203.0.113.7" || len(m.view) != f.Requests {
+		t.Fatalf("tab %d, %q, %d requests, not %d", m.tab, m.filterText, len(m.view), f.Requests)
+	}
+	// The findings follow the filter: of this client, the scanner and its tool are left.
+	press(m, "p")
+	if len(m.found) != 2 || m.found[0].Kind != patterns.Scanner || m.found[1].Kind != patterns.ScanTool || m.foundList.cursor != 1 {
+		t.Fatalf("%+v", m.found)
+	}
+	press(m, "enter")
+	if m.filterText != "client:203.0.113.7 ua:zgrab" || len(m.view) != f.Requests {
+		t.Errorf("%q, %d requests", m.filterText, len(m.view))
+	}
+	// Each finding's filter can be used, and shows its requests.
+	for i := range 18 {
+		m, _ := browserOn(t, "", writeDemo)
+		press(m, "p")
+		for range i {
+			press(m, "down")
+		}
+		f := m.found[i]
+		press(m, "enter")
+		if m.notice != "" || m.tab != tabRequests || len(m.view) != f.Requests {
+			t.Errorf("%s %s: %q shows %d requests, not %d (%s)", f.Kind, f.Who, m.filterText, len(m.view), f.Requests, m.notice)
+		}
+	}
+	// p again goes back to the requests; a filter with nothing in it has no findings.
+	m, _ = browserOn(t, "status:599", writeDemo)
+	press(m, "p")
+	if s := screen(m); !strings.Contains(s, "0 findings") || !strings.Contains(s, "Nothing stands out") {
+		t.Errorf("no requests:\n%s", s)
+	}
+	press(m, "enter", "p")
+	if m.tab != tabRequests {
+		t.Error("p doesn't go back")
+	}
+	// Without a country database there's no country column; a narrow window keeps the start of each line.
+	m, _ = browserOn(t, "", writeDemo)
+	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 70, Height: 12} })
+	press(m, "p")
+	if s := screen(m); strings.Contains(s, " CC ") || !strings.Contains(s, "scanner") || !strings.Contains(s, "…") {
+		t.Errorf("a narrow window:\n%s", s)
+	}
+	press(m, "end")
+	if m.foundList.cursor != 17 || !strings.Contains(screen(m), "old browser") {
+		t.Errorf("the last finding:\n%s", screen(m))
+	}
+}
+
+// The visitors and scanners of the sample log: the scanners are found, the visitors aren't.
+func TestPatternsOnSample(t *testing.T) {
+	m, _ := browser(t, "")
+	press(m, "p")
+	scanners := map[string]bool{}
+	for _, f := range m.found {
+		if f.Kind == patterns.Scanner {
+			scanners[f.Who] = true
+		}
+		if strings.HasPrefix(f.Who, "192.0.2.") && f.Kind != patterns.UnknownHost || f.Who == sample.Home {
+			t.Errorf("a visitor: %+v", f)
+		}
+	}
+	for _, scanner := range sample.Scanners {
+		if !scanners[scanner] {
+			t.Errorf("%s isn't found: %v", scanner, scanners)
+		}
+	}
+	// The one that asks for the same page of a name without a route is in the finding about those.
+	if !slices.ContainsFunc(m.found, func(f patterns.Finding) bool {
+		return f.Kind == patterns.UnknownHost && f.Who == sample.NoRouteHost && f.Addresses == 1
+	}) {
+		t.Errorf("no finding for the host without a route: %+v", m.found)
+	}
+}

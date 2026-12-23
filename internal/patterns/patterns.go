@@ -1,0 +1,659 @@
+// Package patterns looks for traffic that stands out in a set of requests: scanners, crawlers, login attempts and
+// odd requests. Each thing it finds is a Finding: who, why in numbers, and the filter that shows the requests
+// behind it.
+//
+// These are rules of thumb on what the log holds, not proof: a finding says what a client did, and is worth a
+// look. What the rules are and where they're wrong is with each Kind.
+package patterns
+
+import (
+	"cmp"
+	"fmt"
+	"math"
+	"math/bits"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/infrahackers/tlog/internal/filter"
+	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/summary"
+)
+
+// Kind is what a finding is about.
+type Kind uint8
+
+const (
+	_ Kind = iota
+	Scanner
+	Logins
+	ScanTool
+	ManyAgents
+	OddMethod
+	LongURLs
+	UnknownHost
+	AddressHost
+	AICrawler
+	SEOCrawler
+	SearchCrawler
+	OtherBot
+	Script
+	NoAgentKind
+	OldBrowserKind
+	kinds
+)
+
+// About describes a kind: its name on screen, how much it weighs in the score, and what it means.
+type About struct {
+	Name   string
+	Weight float64
+	Means  string
+}
+
+// Kinds describes each kind.
+var Kinds = [kinds]About{
+	Scanner: {"scanner", 10, "asks for attack paths (/.env, /.git/, ../ and the like), for software the site doesn't" +
+		" have (wp-login.php and such that got a 4xx), or for many different paths that nearly all aren't there"},
+	Logins: {"login attempts", 9, "many POSTs to a login page that failed: a 401, 403 or 429, or a 200 that the" +
+		" client didn't follow up with any other request"},
+	ScanTool: {"scan tool", 8, "the agent is that of a program made to look for weak spots"},
+	ManyAgents: {"many agents", 5, "one address with many different agents and few requests with each: an agent" +
+		" that's made up anew each time; a large office or a proxy can look the same"},
+	OddMethod:   {"odd method", 5, "a method that sites rarely use, such as CONNECT, PROPFIND or TRACE"},
+	LongURLs:    {"long URLs", 5, "URLs of more than 1,024 characters: often an attempt to overflow or to inject"},
+	UnknownHost: {"unknown host", 4, "requests that matched no route: a bare address or a name that isn't served here"},
+	AddressHost: {"address as host", 3, "requests to the server's address in place of a site's name, as scanners" +
+		" that go by address do"},
+	AICrawler:  {"AI crawler", 4, "names itself as a crawler or fetcher of an AI service; anyone can send that name"},
+	SEOCrawler: {"SEO crawler", 3, "names itself as a crawler of a service that maps links and ranks sites"},
+	Script: {"script", 3, "the agent of a library or a command-line tool: a script, honest (a health check, an API" +
+		" client) or not"},
+	NoAgentKind:    {"no agent", 3, "requests without a user agent, which no browser sends"},
+	SearchCrawler:  {"search crawler", 2, "names itself as a search engine's crawler; anyone can send that name"},
+	OtherBot:       {"other bot", 2, "calls itself a bot, a crawler or a spider, or has a URL in its agent"},
+	OldBrowserKind: {"old browser", 2, "the agent of a browser from years ago: mostly scripts with a copied agent"},
+}
+
+func (k Kind) String() string { return Kinds[k].Name }
+
+// The thresholds: from when something is a finding.
+const (
+	// A scanner: this many requests for attack paths (or for probe paths that got a 4xx), or this many different
+	// paths with this share of its requests answered with a 4xx or without a route. The share is the one the
+	// summary marks a possible scanner with.
+	ScanAttacks = 3
+	ScanPaths   = 15
+	ScanShare   = summary.ScannerShare
+	// Login attempts: this many POSTs to a login page, this share of them failed.
+	LoginPosts = 10
+	LoginShare = 0.7
+	// Several addresses act together when this many of one network (a /24, or a /48 for IPv6) each do some of it:
+	// then the network is the finding, with its addresses' numbers added up.
+	Together = 3
+	// Many agents: this many different ones from one address, with on average at most this many requests each.
+	AgentCount     = 10
+	AgentRequests  = 5
+	LongRequests   = 3  // this many very long URLs from one client
+	AddressHostMin = 10 // this many requests to one address as host
+	// TogetherBonus is how much more a finding about a network scores than one about a single address.
+	TogetherBonus = 1.2
+	// Limit is how many findings are kept at most.
+	Limit = 500
+)
+
+// Finding is one thing that stands out.
+type Finding struct {
+	Kind      Kind
+	Who       string  // a client, a network, a crawler's name, a method or a host
+	Country   string  // of a client, or of a network whose addresses share it; "" otherwise and without a database
+	Reason    string  // in numbers
+	Score     float64 // see score
+	Requests  int     // how many requests it's about
+	Addresses int     // from how many clients
+	First     int64   // the first and last of those requests, Unix nanoseconds
+	Last      int64
+	Filter    string // the filter words that show the requests behind it; added to the filter they were found in
+}
+
+// score ranks a finding: the weight of its kind, times one more than the number of digits (the base-10 logarithm)
+// of n, how much of it there is. What n counts differs per kind: for a scanner its misses plus three for each
+// attack path, for login attempts the failed ones, for agents and odd requests the requests. So ten times as
+// much adds one weight: a scanner (weight 10) with 99 misses scores 30, an AI crawler (4) with 100,000 requests
+// 24. A finding about a network of addresses that act together scores a fifth more.
+func score(kind Kind, n int, together bool) float64 {
+	s := Kinds[kind].Weight * (1 + math.Log10(float64(max(n, 1))))
+	if together {
+		s *= TogetherBonus
+	}
+	return math.Round(s*10) / 10
+}
+
+// client is what one client did.
+type client struct {
+	id          uint32 // its text
+	requests    uint32
+	errors      uint32 // 4xx
+	noRoute     uint32
+	missed      uint32 // 4xx or no route
+	attacks     uint32 // requests for attack paths, and for probe paths that missed
+	posts       uint32 // POSTs to a login page that's there
+	failed      uint32 // of those
+	long        uint32
+	agentChange uint32 // how often its agent differed from its last one
+	agentBits   uint64 // a bit for each agent it had, of 64: at least as many agents as bits
+	lastAgent   uint32
+	group       uint32 // the agent group of its last request
+	actor       uint32 // who its paths are counted for, counted from 1
+	first, last int64
+	pending     bool // its last request was a login that got a 200: failed, unless something else follows
+	home        bool
+	changing    bool // its different agents are counted
+}
+
+// agents is a group of requests by their agent: one crawler, one library, the old browsers.
+type agents struct {
+	kind        Kind
+	name, word  string
+	requests    int
+	first, last int64
+	clients     map[uint32]struct{}
+	hosts       map[uint32]struct{}
+	lastHost    uint32
+}
+
+// few is a count with the clients it came from, for what's rare.
+type few struct {
+	requests    int
+	first, last int64
+	clients     map[uint32]struct{}
+}
+
+func (f *few) add(r *logs.Request) {
+	if f.requests == 0 {
+		f.first, f.clients = r.Time, map[uint32]struct{}{}
+	}
+	f.requests++
+	f.last = r.Time
+	f.clients[r.Client] = struct{}{}
+}
+
+// actor is who scans or tries logins: one client, or the clients of a network that act together.
+type actor struct {
+	members     []*client
+	network     string
+	paths       int // different paths
+	attackPaths int // different ones of those that are attack or probe paths
+	agents      int // different agents, for one client that changes them
+}
+
+// Find looks for what stands out in requests of a log: view has their places, oldest first. isHome tells the home
+// addresses, which are left out. The findings are ranked, the highest score first.
+//
+// Like the summary it counts per different text, and asks what a path or an agent is once for each different one.
+// Different paths per client are only counted, in a second round, for the clients that may be scanners.
+func Find(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
+	if len(view) == 0 {
+		return nil
+	}
+	table := log.Strings
+	size := table.Len()
+	index := make([]uint32, size) // a client's place in clients, counted from 1
+	clients := make([]client, 0, 1024)
+	paths := make([]uint8, size)     // what a path is
+	groupOf := make([]uint32, size)  // an agent's group, counted from 2; 1 for none
+	methods := make([]uint8, size)   // 1 for a usual method, 2 for POST, 3 for an odd one
+	hostKinds := make([]uint8, size) // 1 for a name, 2 for an address
+	groups := []agents{{}, {}}       // the first two aren't groups
+	byName := map[string]uint32{}    // a group by its kind and name
+	odd := map[uint32]*few{}         // by method
+	asHost := map[uint32]*few{}      // by host that's an address
+	noRoute := few{}
+	noRouteHosts := map[uint32]int{}
+
+	for _, at := range view {
+		r := log.At(int(at))
+		ci := index[r.Client]
+		if ci == 0 {
+			clients = append(clients, client{id: r.Client, first: r.Time, home: isHome(table.Text(r.Client))})
+			ci = uint32(len(clients))
+			index[r.Client] = ci
+		}
+		c := &clients[ci-1]
+		if c.home {
+			continue
+		}
+		c.requests++
+		c.last = r.Time
+
+		path := paths[r.Path]
+		if path == 0 {
+			path = classify(table.Text(r.Path))
+			paths[r.Path] = path
+		}
+		method := methods[r.Method]
+		if method == 0 {
+			method = methodKind(table.Text(r.Method))
+			methods[r.Method] = method
+		}
+		missed := r.NoRoute()
+		if r.Status >= 400 && r.Status < 500 {
+			c.errors++
+			missed = true
+		}
+		if missed {
+			c.missed++
+		}
+		if path&pathAttack != 0 || path&pathProbe != 0 && missed {
+			c.attacks++
+		}
+		if path&pathLong != 0 {
+			c.long++
+		}
+		// A login: a POST to a login page that's there. One that got a 200 failed when the next thing the client
+		// does is try again, or nothing: after a login that worked, a browser asks for the next page.
+		if path&pathLogin != 0 && method == 2 && !r.NoRoute() && r.Status != 404 && r.Status != 405 {
+			if c.pending {
+				c.failed++
+			}
+			c.posts++
+			c.pending = r.Status == 200
+			if r.Status == 401 || r.Status == 403 || r.Status == 429 {
+				c.failed++
+			}
+		} else {
+			c.pending = false
+		}
+
+		if r.Agent != c.lastAgent || c.requests == 1 {
+			c.lastAgent = r.Agent
+			c.agentChange++
+			c.agentBits |= 1 << (uint64(r.Agent) * 0x9e3779b97f4a7c15 >> 58)
+		}
+		g := groupOf[r.Agent]
+		if g == 0 {
+			g = 1
+			if kind, name, word, ok := Recognise(table.Text(r.Agent)); ok {
+				key := string(rune(kind)) + strings.ToLower(name)
+				if g = byName[key]; g == 0 {
+					groups = append(groups, agents{kind: kind, name: name, word: word, first: r.Time,
+						clients: map[uint32]struct{}{}, hosts: map[uint32]struct{}{}})
+					g = uint32(len(groups) - 1)
+					byName[key] = g
+				}
+			}
+			groupOf[r.Agent] = g
+		}
+		if g > 1 {
+			group := &groups[g]
+			group.requests++
+			group.last = r.Time
+			if c.group != g {
+				c.group = g
+				group.clients[r.Client] = struct{}{}
+			}
+			if group.lastHost != r.Host || group.requests == 1 {
+				group.lastHost = r.Host
+				group.hosts[r.Host] = struct{}{}
+			}
+		} else {
+			c.group = g
+		}
+
+		if method == 3 {
+			f := odd[r.Method]
+			if f == nil {
+				f = &few{}
+				odd[r.Method] = f
+			}
+			f.add(r)
+		}
+		if r.NoRoute() {
+			c.noRoute++
+			noRoute.add(r)
+			noRouteHosts[r.Host]++
+		} else {
+			host := hostKinds[r.Host]
+			if host == 0 {
+				host = 1
+				if isAddress(table.Text(r.Host)) {
+					host = 2
+				}
+				hostKinds[r.Host] = host
+			}
+			if host == 2 {
+				f := asHost[r.Host]
+				if f == nil {
+					f = &few{}
+					asHost[r.Host] = f
+				}
+				f.add(r)
+			}
+		}
+	}
+
+	var found []Finding
+	country := func(members []*client) string {
+		if !log.Countries() {
+			return ""
+		}
+		code := log.CountryOf(members[0].id)
+		for _, m := range members[1:] {
+			if log.CountryOf(m.id) != code {
+				return ""
+			}
+		}
+		return table.Text(code)
+	}
+
+	// Who may be a scanner, or try logins: clients, or the clients of a network that each do some of it.
+	scans := func(c *client) bool {
+		return c.attacks > 0 || c.missed >= 3 && float64(c.missed) >= ScanShare*float64(c.requests)
+	}
+	tries := func(c *client) bool { return c.posts > 0 && c.failed > 0 }
+	networks := map[string][]*client{}
+	for i := range clients {
+		c := &clients[i]
+		if c.pending {
+			c.failed++
+			c.pending = false
+		}
+		if !c.home && (scans(c) || tries(c)) {
+			network := summary.Network(table.Text(c.id))
+			networks[network] = append(networks[network], c)
+		}
+	}
+	var actors []*actor
+	var logins []*actor
+	for network, members := range networks {
+		for _, does := range []struct {
+			it   func(*client) bool
+			list *[]*actor
+		}{{scans, &actors}, {tries, &logins}} {
+			var doing []*client
+			for _, c := range members {
+				if does.it(c) {
+					doing = append(doing, c)
+				}
+			}
+			if len(doing) >= Together {
+				*does.list = append(*does.list, &actor{members: doing, network: network})
+				continue
+			}
+			for _, c := range doing {
+				*does.list = append(*does.list, &actor{members: []*client{c}})
+			}
+		}
+	}
+	// The different paths of those that have enough requests to be a scanner, and the different agents of the
+	// clients that change theirs a lot: a second round over the requests, for these clients only.
+	sum := func(a *actor, of func(*client) uint32) (n int) {
+		for _, c := range a.members {
+			n += int(of(c))
+		}
+		return n
+	}
+	requests := func(c *client) uint32 { return c.requests }
+	missed := func(c *client) uint32 { return c.missed }
+	attacks := func(c *client) uint32 { return c.attacks }
+	var counted []*actor
+	for _, a := range actors {
+		if sum(a, attacks) >= ScanAttacks || sum(a, missed) >= ScanPaths {
+			counted = append(counted, a)
+			for _, c := range a.members {
+				c.actor = uint32(len(counted))
+			}
+		}
+	}
+	var changing []*actor
+	for i := range clients {
+		// Its agents are counted when it can have enough of them: it has at most as many as it changed agent,
+		// and at least as many as it has bits. A few fewer bits will do, as two agents can share one.
+		if c := &clients[i]; !c.home && c.agentChange >= AgentCount && c.requests <= AgentRequests*c.agentChange &&
+			bits.OnesCount64(c.agentBits) >= AgentCount*6/10 {
+			changing = append(changing, &actor{members: []*client{c}})
+			c.changing = true
+		}
+	}
+	if len(counted) > 0 || len(changing) > 0 {
+		// Each pair of who and what once: the pairs are sorted, which is quicker than keeping a set of them.
+		var pairs, agentPairs []uint64
+		for _, at := range view {
+			r := log.At(int(at))
+			c := &clients[index[r.Client]-1]
+			if c.actor != 0 {
+				pairs = append(pairs, uint64(c.actor)<<32|uint64(r.Path))
+			}
+			if c.changing {
+				agentPairs = append(agentPairs, uint64(index[r.Client])<<32|uint64(r.Agent))
+			}
+		}
+		slices.Sort(pairs)
+		for i, pair := range pairs {
+			if i > 0 && pair == pairs[i-1] {
+				continue
+			}
+			a := counted[pair>>32-1]
+			a.paths++
+			if paths[uint32(pair)]&(pathAttack|pathProbe) != 0 {
+				a.attackPaths++
+			}
+		}
+		byClient := map[uint32]*actor{}
+		for _, a := range changing {
+			byClient[index[a.members[0].id]] = a
+		}
+		slices.Sort(agentPairs)
+		for i, pair := range agentPairs {
+			if i == 0 || pair != agentPairs[i-1] {
+				byClient[uint32(pair>>32)].agents++
+			}
+		}
+	}
+
+	who := func(a *actor) (name, word string) {
+		name = a.network
+		if name == "" {
+			name = table.Text(a.members[0].id)
+		}
+		return name, summary.Term("client", name)
+	}
+	span := func(a *actor) (first, last int64) {
+		first, last = a.members[0].first, a.members[0].last
+		for _, c := range a.members[1:] {
+			first, last = min(first, c.first), max(last, c.last)
+		}
+		return first, last
+	}
+	together := func(a *actor) string {
+		if a.network == "" {
+			return ""
+		}
+		return fmt.Sprintf("%s addresses: ", comma(len(a.members)))
+	}
+	for _, a := range counted {
+		hits, misses, all := sum(a, attacks), sum(a, missed), sum(a, requests)
+		if hits < ScanAttacks && (a.paths < ScanPaths || float64(misses) < ScanShare*float64(all)) {
+			continue
+		}
+		first, last := span(a)
+		name, word := who(a)
+		reason := fmt.Sprintf("%s%s, %s × 4xx", together(a), plural(a.paths, "path"),
+			comma(sum(a, func(c *client) uint32 { return c.errors })))
+		if n := sum(a, func(c *client) uint32 { return c.noRoute }); n > 0 {
+			reason += fmt.Sprintf(", %s × no route", comma(n))
+		}
+		if a.attackPaths > 0 {
+			reason += ", " + plural(a.attackPaths, "attack path")
+		}
+		found = append(found, Finding{
+			Kind: Scanner, Who: name, Country: country(a.members), Reason: reason + ", in " + Took(last-first),
+			Score: score(Scanner, misses+3*hits, a.network != ""), Requests: all, Addresses: len(a.members),
+			First: first, Last: last, Filter: word,
+		})
+	}
+	for _, a := range logins {
+		posts, failed := sum(a, func(c *client) uint32 { return c.posts }), sum(a, func(c *client) uint32 { return c.failed })
+		if posts < LoginPosts || float64(failed) < LoginShare*float64(posts) {
+			continue
+		}
+		first, last := span(a)
+		name, word := who(a)
+		found = append(found, Finding{
+			Kind: Logins, Who: name, Country: country(a.members),
+			Reason: fmt.Sprintf("%s%s to a login page, %s failed, in %s", together(a), plural(posts, "POST"), comma(failed),
+				Took(last-first)),
+			Score: score(Logins, failed, a.network != ""), Requests: posts, Addresses: len(a.members),
+			First: first, Last: last, Filter: filter.Add(word, "method:POST"),
+		})
+	}
+	for _, a := range changing {
+		c := a.members[0]
+		if a.agents < AgentCount || int(c.requests) > AgentRequests*a.agents {
+			continue
+		}
+		name, word := who(a)
+		found = append(found, Finding{
+			Kind: ManyAgents, Who: name, Country: country(a.members),
+			Reason: fmt.Sprintf("%s different agents in %s, in %s", comma(a.agents), plural(int(c.requests), "request"),
+				Took(c.last-c.first)),
+			Score: score(ManyAgents, a.agents, false), Requests: int(c.requests), Addresses: 1, First: c.first,
+			Last: c.last, Filter: word,
+		})
+	}
+	for i := range clients {
+		c := &clients[i]
+		if c.long < LongRequests || c.home {
+			continue
+		}
+		name, word := who(&actor{members: []*client{c}})
+		found = append(found, Finding{
+			Kind: LongURLs, Who: name, Country: country([]*client{c}),
+			Reason: fmt.Sprintf("%s URLs of more than %s characters, in %s", comma(int(c.long)), comma(LongPath),
+				plural(int(c.requests), "request")),
+			Score: score(LongURLs, int(c.long), false), Requests: int(c.long), Addresses: 1, First: c.first, Last: c.last,
+			Filter: word,
+		})
+	}
+
+	// The agents: one finding for each crawler, library and tool, over all its addresses.
+	for i := range groups[2:] {
+		g := &groups[i+2]
+		reason := fmt.Sprintf("%s from %s, to %s", plural(g.requests, "request"), plural(len(g.clients), "address"),
+			plural(len(g.hosts), "host"))
+		found = append(found, Finding{
+			Kind: g.kind, Who: g.name, Reason: reason, Score: score(g.kind, g.requests, false), Requests: g.requests,
+			Addresses: len(g.clients), First: g.first, Last: g.last, Filter: filter.Quote("ua:" + g.word),
+		})
+	}
+
+	// Odd requests.
+	for id, f := range odd {
+		method := table.Text(id)
+		found = append(found, Finding{
+			Kind: OddMethod, Who: method,
+			Reason: fmt.Sprintf("%s from %s", plural(f.requests, "request"), plural(len(f.clients), "address")),
+			Score:  score(OddMethod, f.requests, false), Requests: f.requests, Addresses: len(f.clients), First: f.first,
+			Last: f.last, Filter: filter.Quote("method:" + summary.Literal(method)),
+		})
+	}
+	if noRoute.requests > 0 {
+		most, n := uint32(0), 0
+		for host, count := range noRouteHosts {
+			if count > n || count == n && table.Text(host) < table.Text(most) {
+				most, n = host, count
+			}
+		}
+		reason := fmt.Sprintf("%s from %s, for %s", plural(noRoute.requests, "request"),
+			plural(len(noRoute.clients), "address"), plural(len(noRouteHosts), "name"))
+		if len(noRouteHosts) > 1 {
+			reason += fmt.Sprintf(", most for %s", orDash(table.Text(most)))
+		}
+		found = append(found, Finding{
+			Kind: UnknownHost, Who: orDash(table.Text(most)), Reason: reason,
+			Score: score(UnknownHost, noRoute.requests, false), Requests: noRoute.requests,
+			Addresses: len(noRoute.clients), First: noRoute.first, Last: noRoute.last, Filter: "route:none",
+		})
+	}
+	for id, f := range asHost {
+		if f.requests < AddressHostMin {
+			continue
+		}
+		host := table.Text(id)
+		found = append(found, Finding{
+			Kind: AddressHost, Who: host,
+			Reason: fmt.Sprintf("%s from %s", plural(f.requests, "request"), plural(len(f.clients), "address")),
+			Score:  score(AddressHost, f.requests, false), Requests: f.requests, Addresses: len(f.clients), First: f.first,
+			Last: f.last, Filter: summary.Term("host", host),
+		})
+	}
+
+	slices.SortFunc(found, func(a, b Finding) int {
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(b.Requests, a.Requests), cmp.Compare(a.Kind, b.Kind),
+			cmp.Compare(a.Who, b.Who))
+	})
+	return found[:min(len(found), Limit)]
+}
+
+// methodKind is 2 for POST, 1 for the other methods that sites use, and 3 for the rest.
+func methodKind(method string) uint8 {
+	switch strings.ToUpper(method) {
+	case "POST":
+		return 2
+	case "GET", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS", "":
+		return 1
+	}
+	return 3
+}
+
+// isAddress reports whether a host is an address, with or without a port.
+func isAddress(host string) bool {
+	if _, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		return true
+	}
+	if address, err := netip.ParseAddrPort(host); err == nil {
+		return address.IsValid()
+	}
+	return false
+}
+
+// Took writes how long something took, in one unit: 40 s, 4 min, 3 h, 2 days.
+func Took(nanoseconds int64) string {
+	d := time.Duration(nanoseconds)
+	switch {
+	case d < time.Second:
+		return "under a second"
+	case d < 2*time.Minute:
+		return fmt.Sprintf("%d s", int(d.Seconds()))
+	case d < 2*time.Hour:
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d days", int(d.Hours()/24))
+}
+
+func plural(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	if strings.HasSuffix(what, "ss") {
+		return comma(n) + " " + what + "es"
+	}
+	return comma(n) + " " + what + "s"
+}
+
+func comma(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
