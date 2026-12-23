@@ -18,7 +18,8 @@ import (
 const Help = `The filter: words that all have to match a request.
 
     status:404  status:4xx  status:400-403  status:4xx,5xx   the status sent to the visitor
-    host:shop.*  path:/wp-*  method:POST                     wildcards (* and ?); host and method ignore case
+    host:shop.*  path:/wp-*  method:POST                     wildcards (*, ? and [a-z]) on the whole value;
+                                                             host and method ignore case
     route:shop-1  route:none                                 the router, or none for requests that matched no route
     client:203.0.113.7  client:203.0.113.0/24  client:home   an address, a network, or the home addresses
     country:NL  country:NL,DE  country:none                  the client's country, or none for an address without
@@ -26,7 +27,7 @@ const Help = `The filter: words that all have to match a request.
     ua:bot  ua:~^python                                      in the user agent, ignoring case; ~ for a regex
     ref:search                                               in the referrer, ignoring case
     slow:1s  slow:250ms                                      took at least this long
-    since:2h  since:today  until:2026-12-22T14:00             a time range: 30m, 2h, 7d, today, yesterday or a date
+    since:2h  since:today  until:2026-12-22T14:00            a time range: 30m, 2h, 7d, today, yesterday or a date
     other words                                              in the host, path, client or agent, ignoring case
 
 A leading - turns a word around (-client:home, -status:2xx); values with spaces go in quotes (ua:"Mozilla/5.0 (X11").
@@ -40,8 +41,9 @@ One word isn't about the requests but about the findings of Patterns (the tab, a
 
 It leaves the requests as they are: the list, the summary and the groups don't change with it.
 
-Only the requests from since: on are read and kept (by list, summary and top: up to until:), and a file that was
-last written before since: isn't opened. The browser reads the log again when the filter then asks for earlier ones.
+Only the requests from since: on are read and kept (by list, summary, top and patterns: up to until:), and a file
+that was last written before since: isn't opened. The browser reads the log again when the filter then asks for
+earlier ones.
 `
 
 // rule is one word of a filter. It looks at the request itself (its status, how long it took), or at its texts.

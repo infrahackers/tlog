@@ -47,7 +47,7 @@ var LoginPaths = []string{
 	"/oauth/token", "/session", "/sessions", "/j_security_check",
 }
 
-// LongPath is from how many characters a URL is very long. tlog keeps 2,048 of them.
+// LongPath is how many characters a URL has to be longer than to be very long. tlog keeps 2,048 of them.
 const LongPath = 1024
 
 // What a path is, as bits.
@@ -136,7 +136,7 @@ type part struct {
 // classify tells what a path is.
 func classify(path string) uint8 {
 	class := pathKnown
-	if len(path) >= LongPath {
+	if len(path) > LongPath {
 		class |= pathLong
 	}
 	lower := strings.ToLower(path)
