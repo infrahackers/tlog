@@ -108,7 +108,17 @@ func Inputs(args []string) ([]Input, error) {
 }
 
 // Folder lists the access log files in a folder, oldest first: the rotated days by their date, today's file last.
-func Folder(dir string) ([]string, error) {
+func Folder(dir string) ([]string, error) { return matching(dir, logName) }
+
+// Rotated lists a log file and its rotated copies (name.1, name.2.gz, name-20261222 and so on), oldest first.
+func Rotated(path string) ([]string, error) {
+	name := regexp.MustCompile(`^` + regexp.QuoteMeta(filepath.Base(path)) + `(?:-(\d{8})|\.(\d+))?(?:\.gz)?$`)
+	return matching(filepath.Dir(path), name)
+}
+
+// matching lists the files in a folder whose name matches, oldest first; the pattern's first group is a date, the
+// second a number.
+func matching(dir string, logName *regexp.Regexp) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -532,10 +542,39 @@ func Merge(a, b []*Request) []*Request {
 // Followable reports whether there is a file to follow.
 func (l *Log) Followable() bool { return len(l.tails) > 0 }
 
-// DefaultFolder is TLOG_LOGS, or /var/log/traefik.
-func DefaultFolder() string {
-	if dir := os.Getenv("TLOG_LOGS"); dir != "" {
-		return dir
+// Defaults are where the logs are looked for when none are given, in this order: Traefik's folder, and an nginx log
+// in JSON.
+var Defaults = []string{"/var/log/traefik", "/var/log/nginx/combined.json"}
+
+// Default is where to read when no logs are given: TLOG_LOGS, or the first of Defaults that exists.
+func Default() (string, error) {
+	if path := os.Getenv("TLOG_LOGS"); path != "" {
+		return path, nil
 	}
-	return "/var/log/traefik"
+	for _, path := range Defaults {
+		if _, err := os.Stat(path); err == nil {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("no log in %s (give log files, or set TLOG_LOGS)", strings.Join(Defaults, " or "))
+}
+
+// DefaultInputs reads a default place: a folder's log files, or a file and its rotated copies.
+func DefaultInputs(path string) ([]Input, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return Inputs([]string{path})
+	}
+	files, err := Rotated(path)
+	if err != nil {
+		return nil, err
+	}
+	inputs := make([]Input, len(files))
+	for i, file := range files {
+		inputs[i] = Input{Path: file}
+	}
+	return inputs, nil
 }

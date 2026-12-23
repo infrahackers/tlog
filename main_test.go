@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/sample"
 )
 
@@ -151,5 +152,26 @@ func TestNginx(t *testing.T) {
 	}
 	if _, out, _ := runMain("", "list", "-f", "route:none", dir); out != "" {
 		t.Errorf("nginx requests have no route to miss: %q", out)
+	}
+}
+
+func TestDefaultNginx(t *testing.T) {
+	dir := t.TempDir()
+	if err := sample.WriteNginx(dir, 100, 3, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"access.log", "access.log.1", "access.log.2.gz"} {
+		os.Rename(filepath.Join(dir, name), filepath.Join(dir, strings.Replace(name, "access.log", "combined.json", 1)))
+	}
+	saved := logs.Defaults
+	t.Cleanup(func() { logs.Defaults = saved })
+	logs.Defaults = []string{filepath.Join(dir, "no-traefik"), filepath.Join(dir, "combined.json")}
+	t.Setenv("TLOG_LOGS", "")
+	if code, out, errOut := runMain("", "summary"); code != 0 || !strings.Contains(out, "300 requests") {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+	logs.Defaults = []string{filepath.Join(dir, "nothing")}
+	if code, _, errOut := runMain("", "list"); code != 2 || !strings.Contains(errOut, "no log in") {
+		t.Errorf("%d %q", code, errOut)
 	}
 }

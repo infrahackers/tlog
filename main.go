@@ -36,7 +36,8 @@ FILE is an access log, gzipped or not, a folder with access.log and its rotated 
     tlog /var/log/traefik/access.log*
     zcat /var/log/traefik/access.log-*.gz | tlog -
 
-Without FILE, tlog reads the folder in TLOG_LOGS, or /var/log/traefik: today and the rotated days.
+Without FILE, tlog reads TLOG_LOGS, or else the first of these that exists: /var/log/traefik (Traefik's access.log
+and its rotated days) and /var/log/nginx/combined.json (an nginx log in JSON, and its rotated copies).
 
 Options:
     -f, --filter TEXT   the filter to start with, such as 'status:4xx since:2h' (tlog help filter)
@@ -146,14 +147,24 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "tlog:", err)
 		return 2
 	}
-	folder := len(o.files) == 0
-	if folder {
-		o.files = []string{logs.DefaultFolder()}
-	} else if len(o.files) == 1 {
-		info, err := os.Stat(o.files[0])
+	// The inputs are found again for r, so that new files (after a rotation) are read too.
+	files := o.files
+	resolve := func() ([]logs.Input, error) { return logs.Inputs(files) }
+	folder := false
+	if len(files) == 0 {
+		path, err := logs.Default()
+		if err != nil {
+			fmt.Fprintln(stderr, "tlog:", err)
+			return 2
+		}
+		resolve = func() ([]logs.Input, error) { return logs.DefaultInputs(path) }
+		info, err := os.Stat(path)
+		folder = err == nil && info.IsDir()
+	} else if len(files) == 1 {
+		info, err := os.Stat(files[0])
 		folder = err == nil && info.IsDir()
 	}
-	if inputs, err := logs.Inputs(o.files); err != nil {
+	if inputs, err := resolve(); err != nil {
 		fmt.Fprintln(stderr, "tlog:", explain(err))
 		return 2
 	} else if stdinCount(inputs) > 1 {
@@ -166,9 +177,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if name == "" {
 			name, _ = os.Hostname()
 		}
-		files := o.files
 		model := ui.New(ui.Config{
-			Inputs: func() ([]logs.Input, error) { return logs.Inputs(files) },
+			Inputs: resolve,
 			Stdin:  stdin, Folder: folder, Home: home, Name: name, Filter: text,
 		})
 		if _, err := tea.NewProgram(model).Run(); err != nil {
@@ -182,7 +192,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	inputs, _ := logs.Inputs(o.files)
+	inputs, _ := resolve()
 	log, err := logs.Read(inputs, stdin, nil)
 	if err != nil {
 		fmt.Fprintln(stderr, "tlog:", explain(err))

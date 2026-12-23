@@ -253,3 +253,55 @@ func TestNginxFolder(t *testing.T) {
 		t.Errorf("raw: %v", data)
 	}
 }
+
+func TestRotated(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"combined.json", "combined.json.1", "combined.json.2.gz", "combined.json.10.gz",
+		"combined.json-20261220.gz", "access.log", "combined.json.bak", "other.json.1"} {
+		os.WriteFile(filepath.Join(dir, name), nil, 0o644)
+	}
+	files, err := Rotated(filepath.Join(dir, "combined.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range files {
+		names = append(names, filepath.Base(f))
+	}
+	want := []string{"combined.json.10.gz", "combined.json.2.gz", "combined.json.1", "combined.json-20261220.gz", "combined.json"}
+	if !slices.Equal(names, want) {
+		t.Errorf("got %v", names)
+	}
+}
+
+func TestDefault(t *testing.T) {
+	dir := t.TempDir()
+	traefik, nginx := filepath.Join(dir, "traefik"), filepath.Join(dir, "nginx", "combined.json")
+	saved := Defaults
+	t.Cleanup(func() { Defaults = saved })
+	Defaults = []string{traefik, nginx}
+	t.Setenv("TLOG_LOGS", "")
+
+	if _, err := Default(); err == nil || !strings.Contains(err.Error(), "TLOG_LOGS") {
+		t.Errorf("nothing there: %v", err)
+	}
+	os.MkdirAll(filepath.Dir(nginx), 0o755)
+	os.WriteFile(nginx, []byte(nginxLine+"\n"), 0o644)
+	os.WriteFile(nginx+".1", []byte(nginxLine+"\n"), 0o644)
+	os.WriteFile(filepath.Join(filepath.Dir(nginx), "access.log"), []byte("not this\n"), 0o644)
+	if path, _ := Default(); path != nginx {
+		t.Errorf("nginx: %s", path)
+	}
+	inputs, err := DefaultInputs(nginx)
+	if err != nil || len(inputs) != 2 || inputs[1].Path != nginx {
+		t.Errorf("nginx inputs: %v %v", inputs, err)
+	}
+	os.MkdirAll(traefik, 0o755)
+	if path, _ := Default(); path != traefik {
+		t.Errorf("Traefik comes first: %s", path)
+	}
+	t.Setenv("TLOG_LOGS", nginx)
+	if path, _ := Default(); path != nginx {
+		t.Errorf("TLOG_LOGS: %s", path)
+	}
+}

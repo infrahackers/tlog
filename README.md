@@ -33,7 +33,7 @@ gzipped or not.
 ## Using it
 
 ```sh
-tlog                                         # today and the rotated days in /var/log/traefik (or TLOG_LOGS)
+tlog                                         # the default log: see below
 tlog /var/log/traefik/access.log             # one file
 tlog /var/log/traefik/access.log*            # files, gzipped or not
 tlog /var/log/nginx                          # nginx's access.log and access.log.1, .2.gz and so on
@@ -45,6 +45,10 @@ tlog summary -f -client:home                 # print the summary
 tlog top network -f status:4xx               # print the requests grouped by a field
 tlog help filter                             # the filter words
 ```
+
+Without files, tlog reads `TLOG_LOGS` (a folder or a file), or else the first of these that exists:
+`/var/log/traefik`, with Traefik's `access.log` and its rotated days, and `/var/log/nginx/combined.json`, an nginx log
+in JSON, with its rotated copies (`combined.json.1`, `combined.json.2.gz` and so on).
 
 Options: `-f`/`--filter` the filter, `--home` your own addresses and networks, comma-separated (or `TLOG_HOME`), for
 `client:home`, and `--name` the name in the top bar (or `TLOG_NAME`; the host name). The log is usually root's, so on
