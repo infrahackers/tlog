@@ -19,9 +19,10 @@ func orDash(s string) string {
 	return ui.Clean(s)
 }
 
-func printList(out io.Writer, requests []*logs.Request) error {
+func printList(out io.Writer, log *logs.Log, view []uint32) error {
 	w := bufio.NewWriter(out)
-	for _, r := range requests {
+	for _, at := range view {
+		r := log.Record(log.At(int(at)))
 		fmt.Fprintf(w, "%s  %-15s %3d %-6s %s  %s  %dms  %s\n", r.When().Format("2006-01-02 15:04:05"), ui.Clean(r.Client),
 			r.Status, ui.Clean(r.Method), orDash(r.Host)+ui.Clean(r.Path), orDash(r.Router), r.Duration.Milliseconds(),
 			orDash(r.Agent))

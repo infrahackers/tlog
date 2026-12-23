@@ -196,7 +196,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	log, err := logs.Read(inputs, stdin, nil)
+	// What's outside the filter's times isn't kept while reading.
+	log, err := logs.Read(inputs, stdin, logs.Options{Since: chosen.Since, Until: chosen.Until})
 	if err != nil {
 		fmt.Fprintln(stderr, "tlog:", explain(err))
 		return 1
@@ -204,20 +205,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	for _, note := range log.Notes {
 		fmt.Fprintln(stderr, "tlog:", note)
 	}
-	var matching []*logs.Request
-	for _, r := range log.Requests {
-		if chosen.Match(r) {
-			matching = append(matching, r)
-		}
-	}
+	matching := chosen.On(log).All()
 	isHome := func(client string) bool { return filter.InNetworks(client, home) }
 	switch o.command {
 	case "list":
-		err = printList(stdout, matching)
+		err = printList(stdout, log, matching)
 	case "summary":
-		err = printSummary(stdout, summary.Make(matching, isHome, 10), log.Routes)
+		err = printSummary(stdout, summary.Make(log, matching, isHome, 10), log.Routes)
 	case "top":
-		rows, count := summary.GroupBy(matching, o.field, 100)
+		rows, count := summary.GroupBy(log, matching, o.field, 100)
 		err = printGroups(stdout, rows, count, o.field)
 	}
 	if err != nil && !errors.Is(err, syscall.EPIPE) {

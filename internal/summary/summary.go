@@ -82,25 +82,77 @@ type Summary struct {
 	Agents      []Count
 }
 
+// classes are the names of the status classes as they're counted: Classes, and 1xx, which isn't shown.
+var classes = [...]string{"2xx", "3xx", "4xx", "5xx", "other", "1xx"}
+
+const errors = 2 // 4xx in classes
+
+// class is the place of a status in classes.
+func class(status uint16) int {
+	switch {
+	case status >= 200 && status <= 599:
+		return int(status/100) - 2
+	case status >= 100 && status < 200:
+		return 5
+	}
+	return 4
+}
+
 // Add counts one more request in the totals (statuses and no route), as when following.
-func (s *Summary) Add(r *logs.Request) {
-	s.Total++
-	s.Statuses[Class(r.Status)]++
+func (s *Summary) Add(r *logs.Request) { s.count(r, 1) }
+
+// Remove takes a request out of the totals again.
+func (s *Summary) Remove(r *logs.Request) { s.count(r, -1) }
+
+func (s *Summary) count(r *logs.Request, n int) {
+	s.Total += n
+	s.Statuses[classes[class(r.Status)]] += n
 	if r.NoRoute() {
-		s.NoRoute++
+		s.NoRoute += n
 	}
 }
 
-// Make sums up requests, oldest first. isHome tells the home addresses; top is how many of each list.
-func Make(requests []*logs.Request, isHome func(string) bool, top int) Summary {
-	s := Summary{Total: len(requests), Bucket: time.Hour, Statuses: map[string]int{}}
+// ranked is a text, by its number, and how often it was seen.
+type ranked struct{ id, n uint32 }
+
+// most gives the n texts that were counted most; equal counts by their text. counts has a place for each number.
+func most(counts []uint32, table *logs.Table, n int) []ranked {
+	if n <= 0 {
+		return nil
+	}
+	best := make([]ranked, 0, n+1)
+	order := func(a, b ranked) int {
+		return cmp.Or(cmp.Compare(b.n, a.n), cmp.Compare(table.Text(a.id), table.Text(b.id)))
+	}
+	for id, count := range counts {
+		if count == 0 {
+			continue
+		}
+		r := ranked{uint32(id), count}
+		if len(best) == n && order(r, best[n-1]) >= 0 {
+			continue
+		}
+		at, _ := slices.BinarySearchFunc(best, r, order)
+		best = slices.Insert(best, at, r)
+		best = best[:min(len(best), n)]
+	}
+	return best
+}
+
+// Make sums up requests of a log: view has their places, oldest first. isHome tells the home addresses; top is
+// how many of each list.
+//
+// It counts per different text, in lists with a place for each of the log's texts, so it takes as long for a
+// million requests of a hundred clients as for those of a hundred thousand.
+func Make(log *logs.Log, view []uint32, isHome func(string) bool, top int) Summary {
+	s := Summary{Total: len(view), Bucket: time.Hour, Statuses: map[string]int{}}
 	for _, class := range Classes {
 		s.Statuses[class] = 0
 	}
-	if len(requests) == 0 {
+	if len(view) == 0 {
 		return s
 	}
-	first, last := requests[0].Time, requests[len(requests)-1].Time
+	first, last := log.At(int(view[0])).Time, log.At(int(view[len(view)-1])).Time
 	s.First, s.Last = time.Unix(0, first), time.Unix(0, last)
 	span := max(time.Duration(last-first), time.Second)
 	s.Bucket = (span/(MaxBuckets*day) + 1) * day
@@ -114,69 +166,68 @@ func Make(requests []*logs.Request, isHome func(string) bool, top int) Summary {
 	start := first - first%bucket
 	s.Timeline = make([]int, (last-start)/bucket+1)
 
-	hosts := map[string]int{}
-	agents := map[string]int{}
-	type counts struct{ requests, errors, noRoute int }
-	clients := map[string]*counts{}
-	errorPaths := map[string]int{}
-	errorClients := map[string]map[string]struct{}{}
-	for _, r := range requests {
+	table := log.Strings
+	size := table.Len()
+	hosts, agents, errorPaths := make([]uint32, size), make([]uint32, size), make([]uint32, size)
+	type counts struct{ requests, errors, noRoute uint32 }
+	clients := make([]counts, size)
+	var statuses [len(classes)]int
+	for _, at := range view {
+		r := log.At(int(at))
 		s.Timeline[(r.Time-start)/bucket]++
-		class := Class(r.Status)
-		s.Statuses[class]++
+		class := class(r.Status)
+		statuses[class]++
 		hosts[r.Host]++
 		agents[r.Agent]++
-		c := clients[r.Client]
-		if c == nil {
-			c = &counts{}
-			clients[r.Client] = c
-		}
+		c := &clients[r.Client]
 		c.requests++
-		if class == "4xx" {
+		if class == errors {
 			c.errors++
 			errorPaths[r.Path]++
-			seen := errorClients[r.Path]
-			if seen == nil {
-				seen = map[string]struct{}{}
-				errorClients[r.Path] = seen
-			}
-			seen[r.Client] = struct{}{}
 		}
 		if r.NoRoute() {
 			c.noRoute++
 			s.NoRoute++
 		}
 	}
-	s.Hosts = Top(hosts, top)
-	s.Agents = Top(agents, top)
-	for _, c := range Top(mapCounts(clients, func(c *counts) int { return c.requests }), top) {
-		n := clients[c.Value]
-		s.Clients = append(s.Clients, Client{c.Value, n.requests, n.errors, n.noRoute, isHome(c.Value)})
+	for i, n := range statuses {
+		if n > 0 {
+			s.Statuses[classes[i]] = n
+		}
 	}
-	for _, p := range Top(errorPaths, top) {
-		s.ErrorPaths = append(s.ErrorPaths, ErrorPath{p.Value, p.N, len(errorClients[p.Value])})
+	for _, h := range most(hosts, table, top) {
+		s.Hosts = append(s.Hosts, Count{table.Text(h.id), int(h.n)})
+	}
+	for _, a := range most(agents, table, top) {
+		s.Agents = append(s.Agents, Count{table.Text(a.id), int(a.n)})
+	}
+	requests := make([]uint32, size)
+	for id := range clients {
+		requests[id] = clients[id].requests
+	}
+	for _, c := range most(requests, table, top) {
+		n, client := clients[c.id], table.Text(c.id)
+		s.Clients = append(s.Clients, Client{client, int(n.requests), int(n.errors), int(n.noRoute), isHome(client)})
+	}
+	// How many clients got a 4xx on a path: only for the paths that are shown, so in a second round.
+	paths := most(errorPaths, table, top)
+	seen := make([]map[uint32]struct{}, len(paths))
+	shown := errorPaths // from here on: which of paths a path is, counted from 1
+	clear(shown)
+	for i, p := range paths {
+		seen[i], shown[p.id] = map[uint32]struct{}{}, uint32(i+1)
+	}
+	if len(paths) > 0 {
+		for _, at := range view {
+			if r := log.At(int(at)); shown[r.Path] != 0 && class(r.Status) == errors {
+				seen[shown[r.Path]-1][r.Client] = struct{}{}
+			}
+		}
+	}
+	for i, p := range paths {
+		s.ErrorPaths = append(s.ErrorPaths, ErrorPath{table.Text(p.id), int(p.n), len(seen[i])})
 	}
 	return s
-}
-
-func mapCounts[T any](m map[string]T, n func(T) int) map[string]int {
-	out := make(map[string]int, len(m))
-	for k, v := range m {
-		out[k] = n(v)
-	}
-	return out
-}
-
-// Top gives the values seen most, at most n; equal counts by value.
-func Top(counts map[string]int, n int) []Count {
-	out := make([]Count, 0, len(counts))
-	for value, count := range counts {
-		out = append(out, Count{value, count})
-	}
-	slices.SortFunc(out, func(a, b Count) int {
-		return cmp.Or(cmp.Compare(b.N, a.N), cmp.Compare(a.Value, b.Value))
-	})
-	return out[:min(n, len(out))]
 }
 
 // BucketName names a bucket size: 5 min, 3 h, day, 4 days.

@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -90,10 +91,13 @@ type (
 		err  error
 	}
 	filteredMsg struct {
-		gen, version int
-		view         []*logs.Request // newest first
-		summary      summary.Summary
-		fits         Fits // the longest client and method in view
+		gen     int
+		log     *logs.Log
+		version int      // of the log, when it was filtered
+		view    []uint32 // the places in the log of what matches, oldest first
+		summary summary.Summary
+		fits    Fits // the longest client and method in view
+		matcher *filter.Matcher
 	}
 	groupedMsg struct {
 		gen   int
@@ -106,7 +110,7 @@ type (
 		ch  chan tea.Msg
 	}
 	rawMsg struct {
-		request *logs.Request
+		request logs.Request
 		data    map[string]any
 	}
 	tickMsg struct{}
@@ -119,13 +123,15 @@ type Model struct {
 	now    func() time.Time
 	every  time.Duration // how often to follow; 0 in the tests, which send the ticks themselves
 
-	log        *logs.Log
-	logVersion int // goes up when the log changes
-	loadID     int
-	loading    bool
-	err        error // a first read that failed: tlog stops with it
-	status     string
-	notice     string // an error to show until the next key
+	log       *logs.Log
+	loadID    int
+	loading   bool
+	loadSince int64              // from when the log that's being read has its requests; 0 for all
+	cancel    context.CancelFunc // stops the reading that's going on
+	read      bool               // a log was read, so a next one that fails doesn't stop tlog
+	err       error              // a first read that failed: tlog stops with it
+	status    string
+	notice    string // an error to show until the next key
 
 	filterText string
 	input      textinput.Model
@@ -133,7 +139,8 @@ type Model struct {
 	rangeIndex int
 	chosen     *filter.Filter
 	gen        int
-	view       []*logs.Request // newest first
+	view       []uint32        // the places in the log of what's in the filter, oldest first
+	matcher    *filter.Matcher // the filter that view was made with, for what's followed
 	summary    summary.Summary
 	fits       Fits // the longest client and method in view, for their columns
 
@@ -199,12 +206,40 @@ func wait(ch chan tea.Msg) tea.Cmd {
 	}
 }
 
-// load reads the inputs in the background, telling how far it is.
+// row is the request on a row of the list: the newest is on the first.
+func (m *Model) row(i int) *logs.Request { return m.log.At(int(m.view[len(m.view)-1-i])) }
+
+// parse reads the filter text, with the time range of t in it.
+func (m *Model) parse() (*filter.Filter, error) {
+	now := m.now()
+	chosen, err := filter.Parse(m.filterText, now, m.cfg.Home)
+	if err == nil && Ranges[m.rangeIndex].Since != "" {
+		since, _ := filter.Moment(Ranges[m.rangeIndex].Since, now)
+		chosen.Since = max(chosen.Since, since.UnixNano())
+	}
+	return chosen, err
+}
+
+// load reads the inputs in the background, telling how far it is. Only the requests from where the filter's
+// times start are read. A log that was read before is let go of first, so that the two don't have to fit in
+// memory together.
 func (m *Model) load() tea.Cmd {
+	if m.cancel != nil {
+		m.cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
 	m.loading = true
 	m.loadID++
 	id := m.loadID
 	m.status = "reading…"
+	m.log, m.view, m.matcher, m.summary, m.fits = nil, nil, nil, summary.Summary{}, Fits{}
+	m.groups, m.groupCount, m.groupsGen = nil, 0, -1
+	m.loadSince = 0
+	if chosen, err := m.parse(); err == nil {
+		m.loadSince = chosen.Since
+	}
+	since := m.loadSince
 	ch := make(chan tea.Msg, 64)
 	resolve, stdin := m.cfg.Inputs, m.cfg.Stdin
 	go func() {
@@ -214,49 +249,56 @@ func (m *Model) load() tea.Cmd {
 			ch <- loadedMsg{load: id, err: err}
 			return
 		}
-		log, err := logs.Read(inputs, stdin, func(done, total, requests int) {
+		if slices.ContainsFunc(inputs, logs.Input.Stdin) {
+			since = 0 // it can't be read again for what's older
+		}
+		log, err := logs.Read(inputs, stdin, logs.Options{Since: since, Context: ctx, Progress: func(done, total, requests int) {
 			select {
 			case ch <- progressMsg{id, fmt.Sprintf("reading: %d of %d files, %s requests", done, total, comma(requests))}:
 			default:
 			}
-		})
+		}})
 		ch <- loadedMsg{load: id, log: log, err: err}
 	}()
 	return wait(ch)
 }
 
-// apply filters the requests again, in the background.
+// apply filters the requests again, in the background. When the filter's times start before those of the
+// requests that were read, the log is read again first.
 func (m *Model) apply() tea.Cmd {
-	now := m.now()
-	chosen, err := filter.Parse(m.filterText, now, m.cfg.Home)
-	if err == nil && Ranges[m.rangeIndex].Since != "" {
-		since, _ := filter.Moment(Ranges[m.rangeIndex].Since, now)
-		chosen.Since = max(chosen.Since, since.UnixNano())
-	}
+	chosen, err := m.parse()
 	if err != nil {
 		m.notice = err.Error()
 		return nil
 	}
 	m.chosen = chosen
-	m.lastRefresh = now
+	m.lastRefresh = m.now()
 	if m.log == nil {
+		if m.loading && m.loadSince != 0 && chosen.Since < m.loadSince {
+			return m.load()
+		}
 		return nil
+	}
+	if m.log.Since != 0 && chosen.Since < m.log.Since {
+		return m.load()
 	}
 	m.gen++
 	m.status = "filtering…"
-	gen, version, requests, isHome := m.gen, m.logVersion, m.log.Requests, m.isHome
+	gen, log, isHome := m.gen, m.log, m.isHome
 	return func() tea.Msg {
-		view := make([]*logs.Request, 0, len(requests)/4)
-		var fits Fits
-		for _, r := range requests {
-			if chosen.Match(r) {
-				view = append(view, r)
+		defer log.Reading()()
+		matcher := chosen.On(log)
+		from, to := matcher.Span()
+		view := make([]uint32, 0, (to-from)/4)
+		fits := fitter{log: log}
+		for i := from; i < to; i++ {
+			if r := log.At(i); matcher.Match(r) {
+				view = append(view, uint32(i))
 				fits.add(r)
 			}
 		}
-		made := summary.Make(view, isHome, SummaryTop)
-		slices.Reverse(view)
-		return filteredMsg{gen, version, view, made, fits}
+		made := summary.Make(log, view, isHome, SummaryTop)
+		return filteredMsg{gen, log, log.Version(), view, made, fits.Fits, matcher}
 	}
 }
 
@@ -264,9 +306,10 @@ func (m *Model) apply() tea.Cmd {
 func (m *Model) makeGroups() tea.Cmd {
 	m.groupsGen = m.gen
 	by := summary.Fields[m.groupField]
-	gen, view := m.gen, m.view
+	gen, log, view := m.gen, m.log, m.view
 	return func() tea.Msg {
-		rows, count := summary.GroupBy(view, by, summary.GroupLimit)
+		defer log.Reading()()
+		rows, count := summary.GroupBy(log, view, by, summary.GroupLimit)
 		return groupedMsg{gen, by, rows, count}
 	}
 }
@@ -361,38 +404,36 @@ func (m *Model) loaded(msg loadedMsg) tea.Cmd {
 	m.loading = false
 	m.status = ""
 	if msg.err != nil {
-		if m.log == nil {
+		if !m.read {
 			m.err = msg.err
 			return tea.Quit
 		}
 		m.notice = msg.err.Error()
 		return nil
 	}
-	m.log = msg.log
-	m.logVersion++
+	m.log, m.read = msg.log, true
 	m.notice = strings.Join(msg.log.Notes, "; ")
 	return m.apply()
 }
 
 func (m *Model) filtered(msg filteredMsg) tea.Cmd {
-	if msg.gen != m.gen {
+	if msg.gen != m.gen || msg.log != m.log {
 		return nil
 	}
-	m.view, m.summary, m.fits = msg.view, msg.summary, msg.fits
+	if msg.version != m.log.Version() {
+		return m.apply() // followed meanwhile: the places are no longer right
+	}
+	m.view, m.summary, m.fits, m.matcher = msg.view, msg.summary, msg.fits, msg.matcher
 	m.status, m.stale = "", false
 	m.requests.cursor = min(m.requests.cursor, max(len(m.view)-1, 0))
 	m.requests.show(len(m.view), m.listHeight())
 	for i := range m.sumRows {
 		m.sumRows[i] = 0
 	}
-	var cmds []tea.Cmd
-	if msg.version != m.logVersion { // followed meanwhile: what was added is missing
-		cmds = append(cmds, m.apply())
-	}
 	if m.tab == tabGroups {
-		cmds = append(cmds, m.makeGroups())
+		return m.makeGroups()
 	}
-	return tea.Batch(cmds...)
+	return nil
 }
 
 // follow reads what was added to the log, and adds what's in the filter on top.
@@ -403,7 +444,12 @@ func (m *Model) follow() tea.Cmd {
 	if m.loading || m.log == nil {
 		return m.tick()
 	}
-	added, err := m.log.Follow()
+	var under logs.Request // the request under the cursor
+	if m.requests.cursor < len(m.view) {
+		under = *m.row(m.requests.cursor)
+	}
+	added := 0
+	err := m.log.Follow(func(from, before int) { added = m.followed(from, under) })
 	if errors.Is(err, logs.ErrRotated) {
 		if slices.ContainsFunc(m.log.Inputs, logs.Input.Stdin) {
 			// Reading again would lose what came from standard input.
@@ -411,45 +457,13 @@ func (m *Model) follow() tea.Cmd {
 			m.notice = "the log was rotated; following stopped, as standard input can't be read again"
 			return nil
 		}
-		m.status = "the log was rotated, reading again…"
 		return tea.Batch(m.load(), m.tick())
 	}
-	if err != nil { // what was read before it failed is in added
+	if err != nil { // what was read before it failed is in the log
 		m.notice = err.Error()
 	}
-	if len(added) == 0 {
+	if added == 0 {
 		return m.tick()
-	}
-	m.logVersion++
-	var matching []*logs.Request
-	for _, r := range added {
-		if m.chosen != nil && m.chosen.Match(r) {
-			matching = append(matching, r)
-		}
-	}
-	if len(matching) == 0 {
-		return m.tick()
-	}
-	slices.Reverse(matching)
-	// Keep the same request under the cursor, unless it's at the top.
-	if m.requests.cursor > 0 && m.requests.cursor < len(m.view) {
-		current := m.view[m.requests.cursor].Time
-		above := 0
-		for _, r := range matching {
-			if r.Time >= current {
-				above++
-			}
-		}
-		m.requests.cursor += above
-		m.requests.top += above
-	}
-	m.view = mergeNewest(m.view, matching)
-	for _, r := range matching {
-		m.fits.add(r)
-	}
-	m.requests.show(len(m.view), m.listHeight())
-	for _, r := range matching {
-		m.summary.Add(r)
 	}
 	if m.tab != tabRequests && m.now().Sub(m.lastRefresh) >= FollowRefresh {
 		return tea.Batch(m.apply(), m.tick())
@@ -458,21 +472,46 @@ func (m *Model) follow() tea.Cmd {
 	return m.tick()
 }
 
-// mergeNewest merges two lists that are newest first into a new one; on equal times, b comes first.
-func mergeNewest(a, b []*logs.Request) []*logs.Request {
-	out := make([]*logs.Request, 0, len(a)+len(b))
-	i, j := 0, 0
-	for i < len(a) && j < len(b) {
-		if b[j].Time >= a[i].Time {
-			out = append(out, b[j])
-			j++
-		} else {
-			out = append(out, a[i])
-			i++
+// followed puts what Follow added to the log in view, and says how many of those are in the filter. The log's
+// requests from the place from on are looked at again: besides the new ones, that's the ones that moved up for
+// a new one that started before them.
+func (m *Model) followed(from int, under logs.Request) int {
+	if m.matcher == nil { // nothing is filtered yet; what's on its way is made again
+		return 0
+	}
+	keep := len(m.view)
+	for keep > 0 && int(m.view[keep-1]) >= from {
+		keep--
+	}
+	cursor := len(m.view) - 1 - m.requests.cursor // where in view the cursor is
+	m.view = m.view[:keep]
+	added, found := 0, -1
+	for i := from; i < m.log.Len(); i++ {
+		r := m.log.At(i)
+		if !m.matcher.Match(r) {
+			continue
+		}
+		if *r == under {
+			found = len(m.view)
+		}
+		m.view = append(m.view, uint32(i))
+		if m.log.Added(r) {
+			added++
+			m.summary.Add(r)
+			m.fits.add(m.log, r)
 		}
 	}
-	out = append(out, a[i:]...)
-	return append(out, b[j:]...)
+	// Keep the same request under the cursor, unless it's at the top.
+	if m.requests.cursor > 0 && cursor >= 0 {
+		if cursor >= keep && found >= 0 {
+			cursor = found
+		}
+		moved := len(m.view) - 1 - cursor - m.requests.cursor
+		m.requests.cursor += moved
+		m.requests.top += moved
+	}
+	m.requests.show(len(m.view), m.listHeight())
+	return added
 }
 
 func (m *Model) toggleFollow() tea.Cmd {
@@ -658,9 +697,9 @@ func (m *Model) openDetails() tea.Cmd {
 	if m.requests.cursor >= len(m.view) || m.log == nil {
 		return nil
 	}
-	r, log := m.view[m.requests.cursor], m.log
-	m.details = &details{request: r, reading: true}
-	return func() tea.Msg { return rawMsg{r, log.Raw(r)} }
+	r, log := *m.row(m.requests.cursor), m.log
+	m.details = &details{request: r, record: log.Record(&r), reading: true}
+	return func() tea.Msg { return rawMsg{r, log.Raw(&r)} }
 }
 
 // Layout: the bar, the filter and the tabs on top, the counts and the keys below.

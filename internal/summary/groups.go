@@ -39,7 +39,8 @@ type Group struct {
 	Statuses    [4]int // 2xx, 3xx, 4xx, 5xx
 	Hosts       int
 	First, Last int64
-	hosts       map[string]struct{}
+	host        uint32              // its first host
+	hosts       map[uint32]struct{} // its hosts, when there's more than one
 }
 
 // Network is the /24 (IPv4) or /48 (IPv6) of an address; anything else stays as it is.
@@ -57,66 +58,116 @@ func Network(client string) string {
 	return prefix.String()
 }
 
-func key(by string) func(*logs.Request) string {
-	switch by {
-	case "client", "network":
-		return func(r *logs.Request) string { return r.Client }
-	case "host":
-		return func(r *logs.Request) string { return r.Host }
-	case "path":
-		return func(r *logs.Request) string { return r.Path }
-	case "route":
-		return func(r *logs.Request) string {
-			if r.Kind != logs.Traefik {
-				return NoRouter
-			}
-			return r.Router
-		}
-	case "agent":
-		return func(r *logs.Request) string { return r.Agent }
-	}
-	return func(r *logs.Request) string { return strconv.Itoa(r.Status) }
+// grouper finds the group of each request. The groups are numbered as they're first seen; which group a text
+// belongs to is found out once for each different text.
+type grouper struct {
+	log    *logs.Log
+	groups []Group
+	byText []uint32          // for a text's number, its group, counted from 1
+	byName map[string]uint32 // for what isn't one of the log's texts (a network, a status), its group
 }
 
-// GroupBy groups the requests by a field: the groups with the most requests first, at most limit, and how many
-// groups there are in all.
-func GroupBy(requests []*logs.Request, by string, limit int) ([]Group, int) {
-	value := key(by)
-	networks := map[string]string{}
-	groups := map[string]*Group{}
-	for _, r := range requests {
-		v := value(r)
-		if by == "network" {
-			n, ok := networks[v]
-			if !ok {
-				n = Network(v)
-				networks[v] = n
+func (g *grouper) named(name string) uint32 {
+	n, ok := g.byName[name]
+	if !ok {
+		g.groups = append(g.groups, Group{Value: name})
+		n = uint32(len(g.groups))
+		g.byName[name] = n
+	}
+	return n
+}
+
+// text is the group of a text: the one with name's answer for it, or with the text itself.
+func (g *grouper) text(id uint32, name func(string) string) *Group {
+	n := g.byText[id]
+	if n == 0 {
+		if name != nil {
+			n = g.named(name(g.log.Text(id)))
+		} else {
+			g.groups = append(g.groups, Group{Value: g.log.Text(id)})
+			n = uint32(len(g.groups))
+		}
+		g.byText[id] = n
+	}
+	return &g.groups[n-1]
+}
+
+// GroupBy groups requests of a log by a field; view has their places. It gives the groups with the most requests
+// first, at most limit, and how many groups there are in all.
+func GroupBy(log *logs.Log, view []uint32, by string, limit int) ([]Group, int) {
+	g := &grouper{log: log, byText: make([]uint32, log.Strings.Len()), byName: map[string]uint32{}}
+	var statuses [600]uint32
+	for _, at := range view {
+		r := log.At(int(at))
+		var group *Group
+		switch by {
+		case "client":
+			group = g.text(r.Client, nil)
+		case "network":
+			group = g.text(r.Client, Network)
+		case "host":
+			group = g.text(r.Host, nil)
+		case "path":
+			group = g.text(r.Path, nil)
+		case "route":
+			if r.Kind != logs.Traefik {
+				group = &g.groups[g.named(NoRouter)-1]
+			} else if r.Router == 0 {
+				group = &g.groups[g.named("")-1]
+			} else {
+				group = g.text(r.Router, nil)
 			}
-			v = n
+		case "agent":
+			group = g.text(r.Agent, nil)
+		default:
+			if int(r.Status) < len(statuses) && statuses[r.Status] != 0 {
+				group = &g.groups[statuses[r.Status]-1]
+				break
+			}
+			n := g.named(strconv.Itoa(int(r.Status)))
+			if int(r.Status) < len(statuses) {
+				statuses[r.Status] = n
+			}
+			group = &g.groups[n-1]
 		}
-		g := groups[v]
-		if g == nil {
-			g = &Group{Value: v, First: r.Time, Last: r.Time, hosts: map[string]struct{}{}}
-			groups[v] = g
+		if group.Requests == 0 {
+			group.First, group.Last, group.host, group.Hosts = r.Time, r.Time, r.Host, 1
 		}
-		g.Requests++
+		group.Requests++
 		if r.Status >= 200 && r.Status < 600 {
-			g.Statuses[r.Status/100-2]++
+			group.Statuses[r.Status/100-2]++
 		}
-		g.hosts[r.Host] = struct{}{}
-		g.First = min(g.First, r.Time)
-		g.Last = max(g.Last, r.Time)
+		if r.Host != group.host {
+			if group.hosts == nil {
+				group.hosts = map[uint32]struct{}{group.host: {}}
+			}
+			group.hosts[r.Host] = struct{}{}
+			group.Hosts = len(group.hosts)
+		}
+		group.First = min(group.First, r.Time)
+		group.Last = max(group.Last, r.Time)
 	}
-	out := make([]Group, 0, len(groups))
-	for _, g := range groups {
-		g.Hosts = len(g.hosts)
-		g.hosts = nil
-		out = append(out, *g)
-	}
-	slices.SortFunc(out, func(a, b Group) int {
+	// The busiest, without sorting them all: there can be as many groups as requests.
+	order := func(a, b *Group) int {
 		return cmp.Or(cmp.Compare(b.Requests, a.Requests), cmp.Compare(a.Value, b.Value))
-	})
-	return out[:min(limit, len(out))], len(out)
+	}
+	limit = max(limit, 0)
+	best := make([]*Group, 0, limit+1)
+	for i := range g.groups {
+		group := &g.groups[i]
+		group.host, group.hosts = 0, nil
+		if len(best) == limit && (limit == 0 || order(group, best[limit-1]) >= 0) {
+			continue
+		}
+		at, _ := slices.BinarySearchFunc(best, group, order)
+		best = slices.Insert(best, at, group)
+		best = best[:min(len(best), limit)]
+	}
+	out := make([]Group, len(best))
+	for i, group := range best {
+		out[i] = *group
+	}
+	return out, len(g.groups)
 }
 
 // Literal turns a value into a wildcard pattern that only matches itself.

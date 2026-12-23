@@ -68,6 +68,13 @@ a word around; values with spaces go in quotes. `f` or `/` edits it, Enter appli
 and `n` switch 4xx, 5xx and no route on and off; `t` goes through the time ranges (all days, last 24 h, last hour,
 today, last 7 days).
 
+Only the requests from `since:` on are read and kept: with `since:24h`, the files that were last written more than a
+day ago aren't opened, and older lines in the others are passed over. That goes for `tlog -f since:24h` as for
+`list`, `summary` and `top` (which pass over what's after `until:` too), and it's what makes a look at the last hours
+of a large log quick and small. When you then take `since:` away, or move it back, the browser reads the log again
+from there; the top bar says from when the requests were read (`read from 12-22 14:00`). In the browser, standard
+input is always read whole.
+
 **Summary** (`s`) shows the requests in the filter over time, by status, and the top hosts, clients, paths with 4xx
 and agents. A client that sent at least 20 requests, nearly all of them 4xx or to a host without a route, is marked as
 a possible scanner. Tab goes to the next list; Enter on a row adds it to the filter and goes back to the requests.
@@ -81,20 +88,25 @@ like `tail -f`. At the top the newest come into view; further down, the cursor s
 following, the summary and the groups are made again at most every 5 seconds. When the log is rotated at midnight,
 tlog reads everything again. Standard input is read to its end and can't be followed.
 
-`r` reads the files again. Lines that aren't JSON requests, such as those from before the log was switched to JSON,
-are skipped and counted; so are a line longer than 1 MiB and a line with a time before 1970 or after 2261. A rotated
-file that's gone by the time it's read, or a gzipped one that's cut short (logrotate at work), is named at the
-bottom and the rest is shown.
+`r` reads the files again, for the times in the filter. While they're read the list is empty: the log that was shown
+is let go of first, so that the two don't have to fit in memory together. Lines that aren't JSON requests, such as
+those from before the log was switched to JSON, are skipped and counted; so are a line longer than 1 MiB and a line
+with a time before 1970 or after 2261. A rotated file that's gone by the time it's read, or a gzipped one that's cut
+short (logrotate at work), is named at the bottom and the rest is shown.
 
 Text from the log is shown with everything escaped that isn't a visible character or a space: control characters,
 so a request can't steer your terminal, and also the characters that turn the writing direction around or have no
 width, so it can't show a path as something else either. That goes for the lists, the details, the raw JSON and
 what `list`, `summary` and `top` print.
 
-A month of a busy server fits: a million requests are read in well under a second, in 250 to 350 MB, depending on
-how many different paths and agents they have. A request keeps only what the lists show, with a path, agent or
-referrer cut at 2 KiB (shown with `…`); its details, with those in full, are read from its line in the file when
-it's opened. Standard input is kept in memory as well, for those details.
+Months of a busy server fit: a million requests are read in a few tenths of a second and take 110 to 160 MB while
+they're read, of which 60 to 100 MB stays in use, depending on how many different paths and agents they have; three
+million take about 260 MB. A request is kept as 56 bytes: its times, its status, and a number for each of its texts
+(the client, the host, the path and so on), which are kept once each. A path, agent or referrer is cut at 2 KiB
+(shown with `…`); the details of a request, with those in full and with its sizes, are read from its line in the
+file when it's opened. Standard input is kept in memory as well, for those details. The filter, the summary and
+the groups ask their questions once for each different text, not for each request, so a regex on the agent is as
+quick as a status.
 
 ## Installing
 

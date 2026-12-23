@@ -159,9 +159,32 @@ const (
 // Fits is how wide the longest client and method in view are.
 type Fits struct{ Client, Method int }
 
-func (f *Fits) add(r *logs.Request) {
-	f.Client = max(f.Client, len(r.Client))
-	f.Method = max(f.Method, len(r.Method))
+func (f *Fits) add(log *logs.Log, r *logs.Request) {
+	f.Client = max(f.Client, len(log.Text(r.Client)))
+	f.Method = max(f.Method, len(log.Text(r.Method)))
+}
+
+// fitter finds the Fits of many requests: it looks at each different client and method once.
+type fitter struct {
+	Fits
+	log  *logs.Log
+	seen [2][]uint64 // for a client's number, and a method's: whether it was looked at
+}
+
+func (f *fitter) add(r *logs.Request) {
+	for i, id := range [2]uint32{r.Client, r.Method} {
+		if f.seen[i] == nil {
+			f.seen[i] = make([]uint64, f.log.Strings.Len()/64+1)
+		}
+		if at, bit := id>>6, uint64(1)<<(id&63); f.seen[i][at]&bit == 0 {
+			f.seen[i][at] |= bit
+			if size := len(f.log.Text(id)); i == 0 {
+				f.Client = max(f.Client, size)
+			} else {
+				f.Method = max(f.Method, size)
+			}
+		}
+	}
 }
 
 // fitMiddle is fit, but cuts text in the middle, as for an address both its start (the network) and its end matter.
@@ -182,6 +205,14 @@ func cell(c column, text string) string {
 	return fit(text, c.width, c.right)
 }
 
+// unread is what to show instead of the log while there's none.
+func (m *Model) unread() string {
+	if m.loading {
+		return m.status
+	}
+	return "The log couldn't be read; r reads it again."
+}
+
 func (m *Model) routes() bool { return m.log != nil && m.log.Routes }
 
 func (m *Model) longTimes() bool {
@@ -189,11 +220,11 @@ func (m *Model) longTimes() bool {
 		return false
 	}
 	now := m.now()
-	oldest := m.view[len(m.view)-1].When()
+	oldest := m.row(len(m.view) - 1).When()
 	return oldest.Year() != now.Year() || oldest.YearDay() != now.YearDay()
 }
 
-func (m *Model) requestLine(r *logs.Request, columns []column, longTimes, selected bool) string {
+func (m *Model) requestLine(r logs.Record, columns []column, longTimes, selected bool) string {
 	layout := "15:04:05"
 	if longTimes {
 		layout = "01-02 15:04:05"
@@ -267,19 +298,26 @@ func (m *Model) View() tea.View {
 func (m *Model) barView() string {
 	parts := []string{"tlog — " + m.cfg.Name}
 	if m.log != nil {
-		n := comma(len(m.log.Requests)) + " requests"
+		n := comma(m.log.Len()) + " requests"
 		inputs := len(m.log.Inputs)
+		read := inputs - m.log.Older // the others are from before the times that were asked for
 		switch {
-		case m.cfg.Folder && inputs == 1:
+		case m.cfg.Folder && read <= 1:
 			n += " today"
 		case m.cfg.Folder:
-			n += fmt.Sprintf(" in today and %d days", inputs-1)
+			n += fmt.Sprintf(" in today and %d days", read-1)
 		case inputs == 1 && m.log.Inputs[0].Stdin():
 			n += " from standard input"
 		case inputs == 1:
 			n += " in " + m.log.Inputs[0].Path
+		case read < inputs:
+			n += fmt.Sprintf(" in %d of %d files", read, inputs)
 		default:
 			n += fmt.Sprintf(" in %d files", inputs)
+		}
+		if m.log.Since != 0 {
+			// Only these were read; a filter or a time range that starts before it reads the log again.
+			n += ", read from " + time.Unix(0, m.log.Since).Format("01-02 15:04")
 		}
 		parts = append(parts, n)
 	}
@@ -359,7 +397,7 @@ func (m *Model) keysView() string {
 
 func (m *Model) requestsView() []string {
 	if m.log == nil {
-		return []string{"", "  " + m.status}
+		return []string{"", "  " + m.unread()}
 	}
 	if len(m.view) == 0 {
 		return []string{"", "  No requests in this filter."}
@@ -373,14 +411,14 @@ func (m *Model) requestsView() []string {
 	lines := []string{bold.Render(strings.Join(titles, " "))}
 	end := min(m.requests.top+m.listHeight(), len(m.view))
 	for i := m.requests.top; i < end; i++ {
-		lines = append(lines, m.requestLine(m.view[i], columns, longTimes, i == m.requests.cursor))
+		lines = append(lines, m.requestLine(m.log.Record(m.row(i)), columns, longTimes, i == m.requests.cursor))
 	}
 	return lines
 }
 
 func (m *Model) groupsView() []string {
 	if m.log == nil {
-		return []string{"", "  " + m.status}
+		return []string{"", "  " + m.unread()}
 	}
 	by := summary.Fields[m.groupField]
 	title := fmt.Sprintf(" Grouped by %s · %s groups", summary.FieldNames[by], comma(m.groupCount))
@@ -620,7 +658,7 @@ func Sparkline(values []int, width, height int) []string {
 
 func (m *Model) summaryView() []string {
 	if m.log == nil {
-		return []string{"", "  " + m.status}
+		return []string{"", "  " + m.unread()}
 	}
 	s := m.summary
 	if s.Total == 0 {

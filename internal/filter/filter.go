@@ -27,32 +27,127 @@ const Help = `The filter: words that all have to match a request.
     other words                                              in the host, path, client or agent, ignoring case
 
 A leading - turns a word around (-client:home, -status:2xx); values with spaces go in quotes (ua:"Mozilla/5.0 (X11").
+
+Only the requests from since: on are read and kept (by list, summary and top: up to until:), and a file that was
+last written before since: isn't opened. The browser reads the log again when the filter then asks for earlier ones.
 `
 
-// Test is one word of a filter.
-type Test func(r *logs.Request) bool
+// rule is one word of a filter. It looks at the request itself (its status, how long it took), or at its texts.
+type rule struct {
+	negate  bool
+	request func(r *logs.Request) bool
+	texts   []look
+}
+
+// look is a question about some of a request's texts: the word matches when one of them does. As the answer for a
+// text is the same for every request that has it, it's asked once for each different text.
+type look struct {
+	fields []logs.Field
+	match  func(string) bool
+}
+
+func texts(match func(string) bool, fields ...logs.Field) rule {
+	return rule{texts: []look{{fields, match}}}
+}
 
 // Filter is a parsed filter. Since and Until are Unix nanoseconds, 0 when not set.
 type Filter struct {
 	Text         string
-	Tests        []Test
 	Since, Until int64
+	words        []rule
 }
 
-// Match reports whether a request matches all words.
-func (f *Filter) Match(r *logs.Request) bool {
+// Matcher is a filter on one log. It remembers what it found out about the log's texts, so it's for one user at
+// a time.
+type Matcher struct {
+	filter *Filter
+	log    *logs.Log
+	asked  [][]answers // for each word, for each of its looks
+}
+
+// answers are the answers for the texts, by their number: whether it's known, and what it is.
+type answers struct{ known, yes []uint64 }
+
+// On makes the filter ready for a log.
+func (f *Filter) On(log *logs.Log) *Matcher {
+	m := &Matcher{filter: f, log: log, asked: make([][]answers, len(f.words))}
+	for i, w := range f.words {
+		m.asked[i] = make([]answers, len(w.texts))
+	}
+	return m
+}
+
+// Span is the part of the log that's in the filter's times: the places from and up to to.
+func (m *Matcher) Span() (from, to int) {
+	to = m.log.Len()
+	if m.filter.Since != 0 {
+		from = m.log.From(m.filter.Since)
+	}
+	if m.filter.Until != 0 {
+		to = m.log.From(m.filter.Until)
+	}
+	return from, max(to, from)
+}
+
+// All gives the places in the log of the requests that match, oldest first.
+func (m *Matcher) All() []uint32 {
+	from, to := m.Span()
+	var places []uint32
+	for i := from; i < to; i++ {
+		if m.Match(m.log.At(i)) {
+			places = append(places, uint32(i))
+		}
+	}
+	return places
+}
+
+// Match reports whether a request of the log matches all words.
+func (m *Matcher) Match(r *logs.Request) bool {
+	f := m.filter
 	if f.Since != 0 && r.Time < f.Since {
 		return false
 	}
 	if f.Until != 0 && r.Time >= f.Until {
 		return false
 	}
-	for _, test := range f.Tests {
-		if !test(r) {
+	for i := range f.words {
+		w := &f.words[i]
+		if m.holds(i, w, r) == w.negate {
 			return false
 		}
 	}
 	return true
+}
+
+func (m *Matcher) holds(i int, w *rule, r *logs.Request) bool {
+	if w.request != nil {
+		return w.request(r)
+	}
+	for j := range w.texts {
+		l := &w.texts[j]
+		for _, field := range l.fields {
+			if m.asked[i][j].is(r.ID(field), l.match, m.log.Strings) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *answers) is(id uint32, match func(string) bool, table *logs.Table) bool {
+	at, bit := int(id>>6), uint64(1)<<(id&63)
+	if at >= len(a.known) {
+		size := max(table.Len()/64+1, at+1)
+		a.known = append(a.known, make([]uint64, size-len(a.known))...)
+		a.yes = append(a.yes, make([]uint64, size-len(a.yes))...)
+	}
+	if a.known[at]&bit == 0 {
+		a.known[at] |= bit
+		if match(table.Text(id)) {
+			a.yes[at] |= bit
+		}
+	}
+	return a.yes[at]&bit != 0
 }
 
 // Error is a filter that can't be used, with why.
@@ -115,35 +210,35 @@ var (
 	agoRE      = regexp.MustCompile(`^(\d+)([mhd])$`)
 )
 
-func statusTest(value string) (Test, error) {
-	type span struct{ low, high int }
+func statusTest(value string) (rule, error) {
+	type span struct{ low, high uint16 }
 	var spans []span
 	for part := range strings.SplitSeq(value, ",") {
 		part = strings.ToLower(strings.TrimSpace(part))
 		switch {
 		case classRE.MatchString(part):
-			low := int(part[0]-'0') * 100
+			low := uint16(part[0]-'0') * 100
 			spans = append(spans, span{low, low + 99})
 		case rangeRE.MatchString(part):
 			m := rangeRE.FindStringSubmatch(part)
 			low, _ := strconv.Atoi(m[1])
 			high, _ := strconv.Atoi(m[2])
-			spans = append(spans, span{low, high})
+			spans = append(spans, span{uint16(low), uint16(high)})
 		case codeRE.MatchString(part):
 			code, _ := strconv.Atoi(part)
-			spans = append(spans, span{code, code})
+			spans = append(spans, span{uint16(code), uint16(code)})
 		default:
-			return nil, errorf("status: %q is not a status, a class such as 4xx or a range such as 400-403", part)
+			return rule{}, errorf("status: %q is not a status, a class such as 4xx or a range such as 400-403", part)
 		}
 	}
-	return func(r *logs.Request) bool {
+	return rule{request: func(r *logs.Request) bool {
 		for _, s := range spans {
 			if s.low <= r.Status && r.Status <= s.high {
 				return true
 			}
 		}
 		return false
-	}, nil
+	}}, nil
 }
 
 // Wildcard turns a pattern with *, ? and [...] (as in a shell) into a regular expression for the whole value.
@@ -193,12 +288,12 @@ func Wildcard(pattern string, ignoreCase bool) (*regexp.Regexp, error) {
 	return regexp.Compile(b.String())
 }
 
-func wildcardTest(field func(*logs.Request) string, pattern string, ignoreCase bool) (Test, error) {
+func wildcardTest(field logs.Field, pattern string, ignoreCase bool) (rule, error) {
 	re, err := Wildcard(pattern, ignoreCase)
 	if err != nil {
-		return nil, errorf("not a pattern: %q", pattern)
+		return rule{}, errorf("not a pattern: %q", pattern)
 	}
-	return func(r *logs.Request) bool { return re.MatchString(field(r)) }, nil
+	return texts(re.MatchString, field), nil
 }
 
 // ContainsFold reports whether sub (in lower case) is in s, ignoring case.
@@ -231,16 +326,16 @@ func ContainsFold(s, lowerSub string) bool {
 	return false
 }
 
-func containsTest(field func(*logs.Request) string, value string) (Test, error) {
+func containsTest(field logs.Field, value string) (rule, error) {
 	if expression, ok := strings.CutPrefix(value, "~"); ok {
 		re, err := regexp.Compile("(?i)" + expression)
 		if err != nil {
-			return nil, errorf("not a regex: %q (%v)", expression, err)
+			return rule{}, errorf("not a regex: %q (%v)", expression, err)
 		}
-		return func(r *logs.Request) bool { return re.MatchString(field(r)) }, nil
+		return texts(re.MatchString, field), nil
 	}
 	needle := strings.ToLower(value)
-	return func(r *logs.Request) bool { return ContainsFold(field(r), needle) }, nil
+	return texts(func(s string) bool { return ContainsFold(s, needle) }, field), nil
 }
 
 // longest is the longest time a filter can name: more is a slip of the keyboard, and wouldn't fit in a duration.
@@ -293,45 +388,33 @@ func Moment(value string, now time.Time) (time.Time, error) {
 	return time.Time{}, errorf("%q is not a time such as 2h, 7d, today, yesterday or 2026-12-22T14:00", value)
 }
 
-func textTest(value string) Test {
+func textTest(value string) rule {
 	needle := strings.ToLower(value)
-	return func(r *logs.Request) bool {
-		return ContainsFold(r.Host, needle) || ContainsFold(r.Path, needle) || strings.Contains(r.Client, needle) ||
-			ContainsFold(r.Agent, needle)
-	}
+	return rule{texts: []look{
+		{[]logs.Field{logs.Host, logs.Path, logs.Agent}, func(s string) bool { return ContainsFold(s, needle) }},
+		{[]logs.Field{logs.Client}, func(s string) bool { return strings.Contains(s, needle) }},
+	}}
 }
 
-func clientTest(value string, home []netip.Prefix) (Test, error) {
+func clientTest(value string, home []netip.Prefix) (rule, error) {
 	networks := home
 	if strings.EqualFold(value, "home") {
 		if len(home) == 0 {
-			return nil, errorf("client:home: no home addresses are set (TLOG_HOME or --home)")
+			return rule{}, errorf("client:home: no home addresses are set (TLOG_HOME or --home)")
 		}
 	} else {
 		network, err := ParseNetwork(value)
 		if err != nil {
-			return nil, errorf("client: %q is not an address or network", value)
+			return rule{}, errorf("client: %q is not an address or network", value)
 		}
 		networks = []netip.Prefix{network}
 	}
-	return func(r *logs.Request) bool { return InNetworks(r.Client, networks) }, nil
+	return texts(func(client string) bool { return InNetworks(client, networks) }, logs.Client), nil
 }
 
-func field(name string) func(*logs.Request) string {
-	switch name {
-	case "host":
-		return func(r *logs.Request) string { return r.Host }
-	case "path":
-		return func(r *logs.Request) string { return r.Path }
-	case "method":
-		return func(r *logs.Request) string { return r.Method }
-	case "route":
-		return func(r *logs.Request) string { return r.Router }
-	case "ua":
-		return func(r *logs.Request) string { return r.Agent }
-	default:
-		return func(r *logs.Request) string { return r.Referrer }
-	}
+var fields = map[string]logs.Field{
+	"host": logs.Host, "path": logs.Path, "method": logs.Method, "route": logs.Router, "ua": logs.Agent,
+	"ref": logs.Referrer,
 }
 
 var keys = map[string]bool{
@@ -339,29 +422,29 @@ var keys = map[string]bool{
 	"ref": true, "slow": true, "since": true, "until": true,
 }
 
-func test(key, value string, home []netip.Prefix) (Test, error) {
+func test(key, value string, home []netip.Prefix) (rule, error) {
 	switch key {
 	case "status":
 		return statusTest(value)
 	case "host", "method":
-		return wildcardTest(field(key), value, true)
+		return wildcardTest(fields[key], value, true)
 	case "path":
-		return wildcardTest(field(key), value, false)
+		return wildcardTest(fields[key], value, false)
 	case "route":
 		if strings.EqualFold(value, "none") {
-			return func(r *logs.Request) bool { return r.NoRoute() }, nil
+			return rule{request: (*logs.Request).NoRoute}, nil
 		}
-		return wildcardTest(field(key), value, true)
+		return wildcardTest(fields[key], value, true)
 	case "client":
 		return clientTest(value, home)
 	case "ua", "ref":
-		return containsTest(field(key), value)
+		return containsTest(fields[key], value)
 	default: // slow
 		threshold, err := DurationOf(value)
 		if err != nil {
-			return nil, err
+			return rule{}, err
 		}
-		return func(r *logs.Request) bool { return r.Duration >= threshold }, nil
+		return rule{request: func(r *logs.Request) bool { return r.Duration >= threshold }}, nil
 	}
 }
 
@@ -379,7 +462,7 @@ func Parse(text string, now time.Time, home []netip.Prefix) (*Filter, error) {
 		}
 		key, value, colon := strings.Cut(word, ":")
 		key = strings.ToLower(key)
-		var t Test
+		var t rule
 		switch {
 		case !colon || !keys[key]:
 			t = textTest(word)
@@ -404,11 +487,8 @@ func Parse(text string, now time.Time, home []netip.Prefix) (*Filter, error) {
 				return nil, err
 			}
 		}
-		if negate {
-			inner := t
-			t = func(r *logs.Request) bool { return !inner(r) }
-		}
-		result.Tests = append(result.Tests, t)
+		t.negate = negate
+		result.words = append(result.words, t)
 	}
 	return result, nil
 }

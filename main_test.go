@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,4 +218,37 @@ func TestNotes(t *testing.T) {
 	if code != 0 || !strings.Contains(errOut, "access.log-20200101.gz") || !strings.Contains(out, " requests, ") {
 		t.Errorf("%d %q", code, errOut)
 	}
+}
+
+// With since: and until:, list, summary and top read only those times, and print what they'd print of everything.
+func TestTimesWhileReading(t *testing.T) {
+	dir := folder(t)
+	_, everything, _ := runMain("", "list", dir)
+	lines := strings.Split(strings.TrimSpace(everything), "\n")
+	from, to := lines[len(lines)/3][:19], lines[2*len(lines)/3][:19]
+	var want []string
+	for _, line := range lines {
+		if line[:19] >= from && line[:19] < to {
+			want = append(want, line)
+		}
+	}
+	since, until := "since:"+strings.Replace(from, " ", "T", 1), "until:"+strings.Replace(to, " ", "T", 1)
+	code, out, stderr := runMain("", "list", "-f", since+" "+until, dir)
+	if code != 0 || out != strings.Join(want, "\n")+"\n" || len(want) == 0 {
+		t.Errorf("%d: %d lines of %d\n%s", code, strings.Count(out, "\n"), len(want), stderr)
+	}
+	if _, out, _ := runMain("", "summary", "-f", since+" status:4xx", dir); !strings.HasPrefix(out, countOf(lines, from)) {
+		t.Errorf("summary: %s", strings.SplitN(out, "\n", 2)[0])
+	}
+}
+
+// countOf counts the lines with a 4xx from a time on.
+func countOf(lines []string, from string) string {
+	n := 0
+	for _, line := range lines {
+		if fields := strings.Fields(line); line[:19] >= from && len(fields) > 3 && strings.HasPrefix(fields[3], "4") {
+			n++
+		}
+	}
+	return fmt.Sprint(n, " requests")
 }

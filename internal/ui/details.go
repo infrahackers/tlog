@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,7 +16,8 @@ import (
 
 // details is one request with all its fields.
 type details struct {
-	request *logs.Request
+	request logs.Request // which one it is
+	record  logs.Record
 	data    map[string]any // nil when its line is no longer in the files
 	reading bool           // its line is being read
 	raw     bool
@@ -48,12 +50,12 @@ func text(v any) string {
 }
 
 // DetailRows are what the details show, from the request and, when its line could be read again, all its fields.
-func DetailRows(r *logs.Request, data map[string]any) [][2]string {
+func DetailRows(r *logs.Record, data map[string]any) [][2]string {
 	return detailRows(r, data, data == nil)
 }
 
 // detailRows are the details; gone says that the request's line couldn't be read again.
-func detailRows(r *logs.Request, data map[string]any, gone bool) [][2]string {
+func detailRows(r *logs.Record, data map[string]any, gone bool) [][2]string {
 	d := data
 	if d == nil {
 		d = map[string]any{}
@@ -100,11 +102,14 @@ func detailRows(r *logs.Request, data map[string]any, gone bool) [][2]string {
 		duration += fmt.Sprintf("  (the app %.1f ms, Traefik %.1f ms)", origin/1e6, overhead/1e6)
 	}
 	rows = append(rows, [2]string{"duration", duration})
-	size := fmt.Sprintf("response %s B", comma(int(r.Size)))
-	if n, ok := number(d["RequestContentSize"]); ok && n > 0 {
-		size = fmt.Sprintf("request %s B · ", comma(int(n))) + size
+	// The sizes aren't kept with the request: they're the line's.
+	if response, ok := number(d["DownstreamContentSize"]); ok || data != nil {
+		size := fmt.Sprintf("response %s B", comma(int(response)))
+		if n, ok := number(d["RequestContentSize"]); ok && n > 0 {
+			size = fmt.Sprintf("request %s B · ", comma(int(n))) + size
+		}
+		rows = append(rows, [2]string{"size", size})
 	}
-	rows = append(rows, [2]string{"size", size})
 	if tls := text(d["TLSVersion"]); tls != "" {
 		rows = append(rows, [2]string{"tls", strings.TrimSpace(tls + " " + text(d["TLSCipher"]))})
 	}
@@ -123,7 +128,7 @@ func detailRows(r *logs.Request, data map[string]any, gone bool) [][2]string {
 }
 
 // nginxRows are the details of a request from nginx's log.
-func nginxRows(r *logs.Request, d map[string]any, gone bool) [][2]string {
+func nginxRows(r *logs.Record, d map[string]any, gone bool) [][2]string {
 	when := r.When()
 	rows := [][2]string{{"time", when.Local().Format("2006-01-02 15:04:05") + "  (" + when.UTC().Format("15:04:05") +
 		" UTC, when it ended)"}}
@@ -143,9 +148,13 @@ func nginxRows(r *logs.Request, d map[string]any, gone bool) [][2]string {
 	if limit := text(d["limit_req_status"]); limit != "" {
 		rows = append(rows, [2]string{"rate limit", limit})
 	}
+	rows = append(rows, [2]string{"duration", fmt.Sprintf("%.0f ms", float64(r.Duration)/float64(time.Millisecond))})
+	if len(d) > 0 {
+		// nginx writes the size as a number or as a text, as its log_format has it.
+		size, _ := strconv.ParseInt(text(d["bytes"]), 10, 64)
+		rows = append(rows, [2]string{"size", fmt.Sprintf("response %s B", comma(int(size)))})
+	}
 	rows = append(rows,
-		[2]string{"duration", fmt.Sprintf("%.0f ms", float64(r.Duration)/float64(time.Millisecond))},
-		[2]string{"size", fmt.Sprintf("response %s B", comma(int(r.Size)))},
 		[2]string{"agent", orDash(whole(r.Agent, text(d["user_agent"])))},
 		[2]string{"referrer", orDash(whole(r.Referrer, text(d["referer"])))})
 	if gone {
@@ -156,7 +165,7 @@ func nginxRows(r *logs.Request, d map[string]any, gone bool) [][2]string {
 
 func (m *Model) detailsKey(k string) tea.Cmd {
 	d := m.details
-	r := d.request
+	r := &d.record
 	switch k {
 	case "esc", "enter", "q":
 		m.details = nil
@@ -195,7 +204,7 @@ func (m *Model) detailsView() []string {
 			lines[i] = Clean(line)
 		}
 	} else {
-		for _, row := range detailRows(d.request, d.data, d.data == nil && !d.reading) {
+		for _, row := range detailRows(&d.record, d.data, d.data == nil && !d.reading) {
 			label := fit(row[0], 12, false)
 			value := []rune(Clean(row[1]))
 			first := true

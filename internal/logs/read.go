@@ -1,0 +1,461 @@
+package logs
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"compress/gzip"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// spool keeps standard input as it's read, in pieces, to find a request's line again.
+type spool struct {
+	pieces [][]byte
+	size   int64
+}
+
+const spoolPiece = 4 << 20
+
+func (s *spool) Write(b []byte) (int, error) {
+	for rest := b; len(rest) > 0; {
+		if len(s.pieces) == 0 || len(s.pieces[len(s.pieces)-1]) == spoolPiece {
+			s.pieces = append(s.pieces, make([]byte, 0, spoolPiece))
+		}
+		last := &s.pieces[len(s.pieces)-1]
+		n := copy((*last)[len(*last):spoolPiece], rest)
+		*last = (*last)[:len(*last)+n]
+		rest = rest[n:]
+	}
+	s.size += int64(len(b))
+	return len(b), nil
+}
+
+// line is the line that starts at offset, without its newline; nil when there's none, or it's longer than MaxLine.
+func (s *spool) line(offset int64) []byte {
+	if s == nil || offset < 0 || offset >= s.size {
+		return nil
+	}
+	var line []byte
+	for i, at := int(offset/spoolPiece), int(offset%spoolPiece); i < len(s.pieces); i, at = i+1, 0 {
+		piece := s.pieces[i][at:]
+		if end := bytes.IndexByte(piece, '\n'); end >= 0 {
+			piece = piece[:end]
+			i = len(s.pieces)
+		}
+		if line = append(line, piece...); len(line) > MaxLine {
+			return nil
+		}
+	}
+	return line
+}
+
+// list is requests in pieces of pieceLen, which only the last one may not fill.
+type list struct {
+	pieces [][]Request
+	n      int
+}
+
+func (l *list) add(requests ...Request) {
+	for len(requests) > 0 {
+		at := l.n & (pieceLen - 1)
+		if at == 0 && l.n>>pieceBits == len(l.pieces) {
+			l.pieces = append(l.pieces, make([]Request, pieceLen))
+		}
+		n := copy(l.pieces[l.n>>pieceBits][at:], requests)
+		l.n += n
+		requests = requests[n:]
+	}
+}
+
+// take adds another list's requests, without copying more than it takes to leave no gaps: its pieces become
+// this list's.
+func (l *list) take(other *list) {
+	for i, piece := range other.pieces {
+		piece = piece[:min(other.n-i<<pieceBits, pieceLen)]
+		if at := l.n & (pieceLen - 1); at != 0 {
+			n := copy(l.pieces[len(l.pieces)-1][at:], piece)
+			l.n += n
+			piece = piece[:copy(piece, piece[n:])]
+		}
+		if len(piece) > 0 {
+			l.pieces = append(l.pieces, piece[:pieceLen])
+			l.n += len(piece)
+		}
+	}
+	*other = list{}
+}
+
+// blockSize is about how much of an input is handed to a reader at a time: whole lines.
+const blockSize = 256 << 10
+
+var (
+	blocks  = sync.Pool{New: func() any { b := make([]byte, 0, blockSize); return &b }}
+	batches = sync.Pool{New: func() any { b := make([]Request, 0, blockSize/256); return &b }}
+)
+
+// fileRead is how much is read at a time where that's up to tlog.
+const fileRead = 64 << 10
+
+// cut reads from a reader, which is at offset base of its input, and hands out what it reads in blocks of whole
+// lines; only the very last line may be without its end. A line that doesn't fit in MaxLine and a block is not
+// handed out but skipped: skipped counts those, and past is where the last of them ended. When reading fails,
+// what was read until then is handed out first.
+func cut(reader io.Reader, base int64, emit func(base int64, data []byte) error) (past int64, skipped int, err error) {
+	data := (*blocks.Get().(*[]byte))[:0]
+	for {
+		// Fill the block; when it has no end of a line by then, go on in small steps until there's one.
+		var failed error
+		found := false
+		for failed == nil && !found {
+			to, known := blockSize, 0
+			if len(data) >= blockSize {
+				if len(data) >= MaxLine+blockSize {
+					break
+				}
+				to, known = min(len(data)+fileRead, MaxLine+blockSize), len(data) // no end of a line in what's there
+				data = slices.Grow(data, to-len(data))
+			}
+			var n int
+			n, failed = reader.Read(data[len(data):to])
+			data = data[:len(data)+n]
+			found = len(data) >= blockSize && bytes.IndexByte(data[known:], '\n') >= 0
+		}
+		if failed != nil {
+			if len(data) > 0 {
+				if err := emit(base, data); err != nil {
+					return past, skipped, err
+				}
+			}
+			if failed == io.EOF {
+				failed = nil
+			}
+			return past, skipped, failed
+		}
+		if !found {
+			// A line that's too long: leave it out, up to its end. What's read after its end is less than a
+			// block, as what the next block starts with has to be.
+			skipped++
+			for {
+				base += int64(len(data))
+				n, err := reader.Read(data[:fileRead])
+				data = data[:n]
+				if i := bytes.IndexByte(data, '\n'); i >= 0 {
+					base += int64(i + 1)
+					past = base
+					data = data[:copy(data, data[i+1:])]
+					break
+				}
+				if err != nil {
+					base += int64(n)
+					if err == io.EOF {
+						err = nil
+					}
+					return base, skipped, err
+				}
+			}
+			continue
+		}
+		end := bytes.LastIndexByte(data, '\n') + 1
+		next := (*blocks.Get().(*[]byte))[:0]
+		next = append(next, data[end:]...)
+		if err := emit(base, data[:end]); err != nil {
+			return past, skipped, err
+		}
+		base += int64(end)
+		data = next
+	}
+}
+
+// recycle gives a block back when it's of the usual size.
+func recycle(data []byte) {
+	if cap(data) == blockSize {
+		data = data[:0]
+		blocks.Put(&data)
+	}
+}
+
+// read is what a block of lines held.
+type read struct {
+	requests []Request
+	end      int64 // where its last whole line ends
+	skipped  int
+	traefik  bool
+}
+
+// lines reads the lines of a block that starts at base of its input. A line longer than MaxLine is skipped, and
+// counted. A last line without a newline is read when it's a whole request already, or when the input can't grow;
+// otherwise it's left for later.
+func (p *parser) lines(data []byte, source int, base int64, growing bool, out []Request) read {
+	result := read{requests: out}
+	offset := base
+	for len(data) > 0 {
+		line, whole := data, false
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			line, whole = data[:i+1], true
+		}
+		data = data[len(line):]
+		if len(line) > MaxLine {
+			result.skipped++
+			offset += int64(len(line))
+			continue
+		}
+		var r Request
+		switch ok, kept := p.parse(line, place(source, offset), &r); {
+		case kept:
+			result.requests = append(result.requests, r)
+			result.traefik = result.traefik || r.Kind == Traefik
+		case ok:
+		case !whole && growing:
+			result.end = offset // not whole yet
+			return result
+		case len(bytes.TrimSpace(line)) > 0:
+			result.skipped++
+		}
+		offset += int64(len(line))
+	}
+	result.end = offset
+	return result
+}
+
+// source is one input while it's read: its blocks are read by whoever is free, and put back in their order here.
+type source struct {
+	index   int
+	growing bool // a file that isn't gzipped: its last line may not be whole yet
+
+	mu      sync.Mutex
+	next    int
+	waiting map[int]read
+	list
+	end     int64
+	skipped int
+	traefik bool
+
+	// What its reader found.
+	stdin *spool
+	file  os.FileInfo
+	note  string
+	err   error
+	older bool
+}
+
+// done takes what a block held; the blocks before it may still be busy.
+func (s *source) done(seq int, result read) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.waiting == nil {
+		s.waiting = map[int]read{}
+	}
+	s.waiting[seq] = result
+	for {
+		result, ok := s.waiting[s.next]
+		if !ok {
+			return
+		}
+		delete(s.waiting, s.next)
+		s.next++
+		s.add(result.requests...)
+		s.end = max(s.end, result.end)
+		s.skipped += result.skipped
+		s.traefik = s.traefik || result.traefik
+		requests := result.requests[:0]
+		batches.Put(&requests)
+	}
+}
+
+// Progress is told how many inputs are read and how many requests were found so far.
+type Progress func(done, inputs, requests int)
+
+// Options are what Read can be asked.
+type Options struct {
+	// Since and Until leave out the requests that started before Since, or at or after Until (Unix nanoseconds,
+	// 0 for no limit), while reading, so that they take no memory. A file that was last written before Since
+	// isn't read at all: a line is written when its request ends, so none of its requests started later.
+	Since, Until int64
+	Progress     Progress
+	Context      context.Context // to stop reading; nil for none
+}
+
+// margin is how much older than Since a file's last write has to be for the file to be left out: file systems
+// keep that time less exactly than the log does.
+const margin = time.Minute
+
+type block struct {
+	source *source
+	seq    int
+	base   int64
+	data   []byte
+}
+
+// Read reads the inputs into one log. The inputs are read several at a time, in blocks of lines that as many
+// readers as there are processors turn into requests. A file from a folder that's gone by the time it's read
+// (rotated away) and a gzipped file that's cut short don't stop it: they're in the log's Notes.
+func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
+	if len(inputs) > maxInputs {
+		return nil, fmt.Errorf("%d files are more than can be read at once (%d)", len(inputs), maxInputs)
+	}
+	ctx := options.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	log := &Log{Strings: newTable(), Inputs: slices.Clone(inputs), Since: options.Since, Until: options.Until}
+	procs := max(runtime.GOMAXPROCS(0), 1)
+	work := make(chan block, procs)
+	var total atomic.Int64
+	var workers sync.WaitGroup
+	for range procs {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			p := &parser{cache: &cache{table: log.Strings}, since: options.Since, until: options.Until}
+			for b := range work {
+				out := *batches.Get().(*[]Request)
+				result := p.lines(b.data, b.source.index, b.base, b.source.growing, out[:0])
+				recycle(b.data)
+				total.Add(int64(len(result.requests)))
+				b.source.done(b.seq, result)
+			}
+		}()
+	}
+
+	sources := make([]*source, len(inputs))
+	var readers sync.WaitGroup
+	var mu sync.Mutex
+	done := 0
+	limit := make(chan struct{}, procs)
+	for i, in := range inputs {
+		sources[i] = &source{index: i, growing: !in.Stdin() && !in.gzipped()}
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			limit <- struct{}{}
+			defer func() { <-limit }()
+			sources[i].read(ctx, in, stdin, options.Since, work)
+			if options.Progress != nil {
+				mu.Lock()
+				done++
+				options.Progress(done, len(inputs), int(total.Load()))
+				mu.Unlock()
+			}
+		}()
+	}
+	readers.Wait()
+	close(work)
+	workers.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	for i, s := range sources {
+		if s.err != nil {
+			return nil, s.err
+		}
+		log.Skipped += s.skipped
+		log.Routes = log.Routes || s.traefik
+		if s.older {
+			log.Older++
+		}
+		if s.file != nil {
+			log.tails = append(log.tails, tail{source: i, offset: s.end, file: s.file})
+		}
+		if s.note != "" {
+			log.Notes = append(log.Notes, s.note)
+		}
+		log.Inputs[i].stdin = s.stdin
+	}
+	// The inputs one after another, the one that starts first in front: whatever order they were given in, that's
+	// nearly the order of time.
+	inOrder := slices.DeleteFunc(slices.Clone(sources), func(s *source) bool { return s.n == 0 })
+	slices.SortStableFunc(inOrder, func(a, b *source) int {
+		return cmp.Compare(a.pieces[0][0].Time, b.pieces[0][0].Time)
+	})
+	for _, s := range inOrder {
+		log.take(&s.list)
+	}
+	log.order(0)
+	return log, nil
+}
+
+// read reads one input, handing its blocks to the readers.
+func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int64, work chan<- block) {
+	name := in.Path
+	var reader io.Reader
+	var file *os.File
+	if in.Stdin() {
+		name = "standard input"
+		s.stdin = &spool{}
+		reader = io.TeeReader(stdin, s.stdin)
+	} else {
+		if since != 0 {
+			stat := os.Stat
+			if in.listed {
+				stat = os.Lstat
+			}
+			info, err := stat(in.Path)
+			if err == nil && info.Mode().IsRegular() && info.ModTime().Add(margin).UnixNano() < since {
+				s.older = true
+				if s.growing {
+					s.file, s.end = info, info.Size() // followed from here on
+				}
+				return
+			}
+		}
+		f, err := in.open()
+		if err != nil && in.listed && !errors.Is(err, os.ErrPermission) {
+			// Rotated away or replaced between listing the folder and reading it.
+			s.note = err.Error()
+			return
+		}
+		if err != nil {
+			s.err = err
+			return
+		}
+		defer f.Close()
+		file, reader = f, f
+		if in.gzipped() {
+			z, err := gzip.NewReader(bufio.NewReaderSize(f, fileRead))
+			if err != nil {
+				s.note = fmt.Sprintf("%s: %v", name, err)
+				return
+			}
+			defer z.Close()
+			reader = z
+		}
+	}
+	seq := 0
+	past, skipped, err := cut(reader, 0, func(base int64, data []byte) error {
+		select {
+		case work <- block{s, seq, base, data}:
+			seq++
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	s.mu.Lock()
+	s.end = max(s.end, past)
+	s.skipped += skipped
+	s.mu.Unlock()
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return
+	case err != nil && in.gzipped():
+		// Cut short or damaged, as while logrotate is still writing it: what could be read is kept.
+		s.note = fmt.Sprintf("%s: %v (read up to there)", name, err)
+	case err != nil:
+		s.err = fmt.Errorf("%s: %w", name, err)
+	}
+	if file != nil && s.growing {
+		if info, err := file.Stat(); err == nil {
+			s.file = info
+		}
+	}
+}

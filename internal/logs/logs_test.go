@@ -1,7 +1,6 @@
 package logs
 
 import (
-	"cmp"
 	"compress/gzip"
 	"os"
 	"path/filepath"
@@ -18,22 +17,22 @@ const line = `{"ClientHost":"203.0.113.7","DownstreamContentSize":19,"Downstream
 	`"StartUTC":"2026-12-23T11:23:35.123456789Z","request_User-Agent":"curl/8.0","level":"info"}`
 
 func TestParse(t *testing.T) {
-	r := Parse([]byte(line), 2, 40)
+	r := parse(line)
 	if r == nil {
 		t.Fatal("not parsed")
 	}
 	want := time.Date(2026, 12, 23, 11, 23, 35, 123456789, time.UTC).UnixNano()
 	if r.Time != want || r.Client != "203.0.113.7" || r.Status != 404 || r.Router != "site-1" ||
-		r.Duration != 1203456 || r.Agent != "curl/8.0" || r.Size != 19 || r.Source != 2 || r.Offset != 40 {
+		r.Duration != 1203456 || r.Agent != "curl/8.0" {
 		t.Errorf("got %+v", r)
 	}
-	noRoute := Parse([]byte(strings.Replace(line, `"RouterName":"site-1@file",`, "", 1)), 0, 0)
+	noRoute := parse(strings.Replace(line, `"RouterName":"site-1@file",`, "", 1))
 	if noRoute.Router != "" || noRoute.Referrer != "" {
 		t.Errorf("no route: %+v", noRoute)
 	}
 	for _, bad := range []string{"", "   ", sample.OldLine, "[1,2]", "{not json", `{"ClientHost":"x"}`,
 		`{"StartUTC":"yesterday"}`, `{"StartUTC":"2026-12-23T11:23:35Z","DownstreamStatus":"x"}`} {
-		if Parse([]byte(bad), 0, 0) != nil {
+		if parse(bad) != nil {
 			t.Errorf("parsed %q", bad)
 		}
 	}
@@ -68,15 +67,11 @@ func readFolder(t *testing.T, dir string) *Log {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := Read(inputs, nil, nil)
+	log, err := Read(inputs, nil, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return log
-}
-
-func sorted(log *Log) bool {
-	return slices.IsSortedFunc(log.Requests, func(a, b *Request) int { return cmp.Compare(a.Time, b.Time) })
 }
 
 func TestReadAndRaw(t *testing.T) {
@@ -85,12 +80,13 @@ func TestReadAndRaw(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := readFolder(t, dir)
-	if len(log.Requests) != 150 || log.Skipped != 3 || !sorted(log) {
-		t.Fatalf("%d requests, %d skipped, sorted %v", len(log.Requests), log.Skipped, sorted(log))
+	if log.Len() != 150 || log.Skipped != 3 || !sorted(log) {
+		t.Fatalf("%d requests, %d skipped, sorted %v", log.Len(), log.Skipped, sorted(log))
 	}
-	for _, r := range []*Request{log.Requests[0], log.Requests[75], log.Requests[149]} {
+	for _, r := range []*Request{log.At(0), log.At(75), log.At(149)} {
 		data := log.Raw(r)
-		if data == nil || data["ClientHost"] != r.Client || data["RequestPath"] != r.Path || data["RequestProtocol"] != "HTTP/2.0" {
+		if data == nil || data["ClientHost"] != log.Text(r.Client) || data["RequestPath"] != log.Text(r.Path) ||
+			data["RequestProtocol"] != "HTTP/2.0" {
 			t.Errorf("raw of %+v: %v", r, data)
 		}
 	}
@@ -98,21 +94,21 @@ func TestReadAndRaw(t *testing.T) {
 		t.Error("access.log and yesterday's file can grow")
 	}
 	os.Remove(filepath.Join(dir, "access.log"))
-	if log.Raw(log.Requests[149]) != nil {
+	if log.Raw(log.At(149)) != nil {
 		t.Error("a line that's gone should give nil")
 	}
 }
 
 func TestStdin(t *testing.T) {
 	text := sample.OldLine + "\n" + line + "\n" + strings.Replace(line, "11:23:35", "11:23:30", 1)
-	log, err := Read([]Input{{Path: "-"}}, strings.NewReader(text), nil)
-	if err != nil || len(log.Requests) != 2 || log.Skipped != 1 || log.Followable() {
+	log, err := Read([]Input{{Path: "-"}}, strings.NewReader(text), Options{})
+	if err != nil || log.Len() != 2 || log.Skipped != 1 || log.Followable() {
 		t.Fatalf("%v %+v", err, log)
 	}
-	if data := log.Raw(log.Requests[1]); data == nil || data["RequestPath"] != "/.env" {
+	if data := log.Raw(log.At(1)); data == nil || data["RequestPath"] != "/.env" {
 		t.Errorf("raw: %v", data)
 	}
-	if data := log.Raw(log.Requests[0]); data == nil || !strings.HasPrefix(data["StartUTC"].(string), "2026-12-23T11:23:30") {
+	if data := log.Raw(log.At(0)); data == nil || !strings.HasPrefix(data["StartUTC"].(string), "2026-12-23T11:23:30") {
 		t.Errorf("raw of a last line without newline: %v", data)
 	}
 }
@@ -125,8 +121,8 @@ func TestUnreadableBytes(t *testing.T) {
 	z.Close()
 	f.Close()
 	log := readFolder(t, dir)
-	if len(log.Requests) != 1 || !strings.Contains(log.Requests[0].Agent, "\ufffd") {
-		t.Errorf("%+v", log.Requests)
+	if log.Len() != 1 || !strings.Contains(log.Text(log.At(0).Agent), "\ufffd") {
+		t.Errorf("%+v", records(log))
 	}
 }
 
@@ -135,37 +131,39 @@ func TestFollow(t *testing.T) {
 	path := filepath.Join(dir, "access.log")
 	os.WriteFile(path, []byte(line+"\n"+line[:40]), 0o644) // a line still being written
 	log := readFolder(t, dir)
-	if len(log.Requests) != 1 {
-		t.Fatalf("%d requests", len(log.Requests))
+	if log.Len() != 1 {
+		t.Fatalf("%d requests", log.Len())
 	}
-	if added, err := log.Follow(); err != nil || len(added) != 0 {
+	if added, err := follow(log); err != nil || added != 0 {
 		t.Fatalf("%v %v", added, err)
 	}
-	before := log.Requests
 	later := strings.Replace(line, "11:23:35", "11:23:40", 1)
 	earlier := strings.Replace(line, "11:23:35", "11:23:30", 1)
 	appendTo(t, path, line[40:]+"\nnot json\n"+later+"\n"+earlier)
-	added, err := log.Follow()
-	if err != nil || len(added) != 3 || log.Skipped != 1 { // "earlier" is whole, but for its newline
-		t.Fatalf("%d added, %v, %d skipped", len(added), err, log.Skipped)
+	var from, before int
+	err := log.Follow(func(f, b int) { from, before = f, b })
+	if err != nil || log.Len() != 4 || log.Skipped != 1 { // "earlier" is whole, but for its newline
+		t.Fatalf("%d requests, %v, %d skipped", log.Len(), err, log.Skipped)
+	}
+	// "earlier" started before the request that was there, which moved up for it.
+	if from != 0 || before != 1 || !log.Added(log.At(0)) || log.Added(log.At(1)) || !log.Added(log.At(2)) || log.Version() != 1 {
+		t.Errorf("changed from %d, %d before; added: %v %v %v", from, before, log.Added(log.At(0)), log.Added(log.At(1)),
+			log.Added(log.At(2)))
 	}
 	appendTo(t, path, "\n"+later[:50])
-	if added, _ := log.Follow(); len(added) != 0 || !sorted(log) || len(log.Requests) != 4 || log.Skipped != 1 {
-		t.Fatalf("%d added, %d requests, sorted %v, %d skipped", len(added), len(log.Requests), sorted(log), log.Skipped)
+	if added, _ := follow(log); added != 0 || !sorted(log) || log.Len() != 4 || log.Skipped != 1 {
+		t.Fatalf("%d added, %d requests, sorted %v, %d skipped", added, log.Len(), sorted(log), log.Skipped)
 	}
 	appendTo(t, path, later[50:]+"\n")
-	if added, _ := log.Follow(); len(added) != 1 || !sorted(log) || len(log.Requests) != 5 {
-		t.Fatalf("%d added, %d requests, sorted %v", len(added), len(log.Requests), sorted(log))
+	if added, _ := follow(log); added != 1 || !sorted(log) || log.Len() != 5 {
+		t.Fatalf("%d added, %d requests, sorted %v", added, log.Len(), sorted(log))
 	}
-	if len(before) != 1 {
-		t.Error("the list from before changed")
-	}
-	if data := log.Raw(log.Requests[0]); !strings.HasPrefix(data["StartUTC"].(string), "2026-12-23T11:23:30") {
+	if data := log.Raw(log.At(0)); !strings.HasPrefix(data["StartUTC"].(string), "2026-12-23T11:23:30") {
 		t.Errorf("raw: %v", data)
 	}
 	os.Rename(path, filepath.Join(dir, "access.log-20261223")) // rotated
 	os.WriteFile(path, []byte(line+"\n"), 0o644)
-	if _, err := log.Follow(); err != ErrRotated {
+	if _, err := follow(log); err != ErrRotated {
 		t.Errorf("rotation: %v", err)
 	}
 }
@@ -180,24 +178,6 @@ func appendTo(t *testing.T, path, text string) {
 	f.Close()
 }
 
-func TestMerge(t *testing.T) {
-	at := func(times ...int64) []*Request {
-		var out []*Request
-		for _, n := range times {
-			out = append(out, &Request{Time: n})
-		}
-		return out
-	}
-	got := Merge(at(1, 3, 5, 7), at(2, 5, 8))
-	var times []int64
-	for _, r := range got {
-		times = append(times, r.Time)
-	}
-	if !slices.Equal(times, []int64{1, 2, 3, 5, 5, 7, 8}) {
-		t.Errorf("got %v", times)
-	}
-}
-
 // An nginx line in JSON, with made-up addresses and hosts.
 const nginxLine = `{"time":"2026-12-23T00:29:55+01:00","srcip":"2001:db8::c01","proxy_srcip":"::ffff:10.0.0.8",` +
 	`"xff":"2001:db8::c01, 192.0.2.250","host":"www.example.org","method":"POST","uri":"/index.php","args":"a=1",` +
@@ -205,20 +185,20 @@ const nginxLine = `{"time":"2026-12-23T00:29:55+01:00","srcip":"2001:db8::c01","
 	`"referer":"https://www.example.org/my/signin","user_agent":"Mozilla/5.0 (X11; Linux x86_64)"}`
 
 func TestParseNginx(t *testing.T) {
-	r := Parse([]byte(nginxLine), 1, 7)
+	r := parse(nginxLine)
 	if r == nil {
 		t.Fatal("not parsed")
 	}
 	want := time.Date(2026, 12, 22, 23, 29, 55, 0, time.UTC).UnixNano()
 	if r.Time != want || r.Client != "2001:db8::c01" || r.Status != 200 || r.Method != "POST" ||
-		r.Host != "www.example.org" || r.Path != "/index.php?a=1" || r.Size != 1003 ||
+		r.Host != "www.example.org" || r.Path != "/index.php?a=1" ||
 		r.Duration != 219*time.Millisecond || r.Referrer != "https://www.example.org/my/signin" ||
 		r.Agent != "Mozilla/5.0 (X11; Linux x86_64)" || r.Kind != Nginx || r.Router != "" || r.NoRoute() {
 		t.Errorf("got %+v", r)
 	}
 	numbers := strings.NewReplacer(`"status":"200"`, `"status":404`, `"bytes":"1003"`, `"bytes":0`,
 		`"request_time":"0.219"`, `"request_time":1.5`).Replace(nginxLine)
-	if r := Parse([]byte(numbers), 0, 0); r == nil || r.Status != 404 || r.Duration != 1500*time.Millisecond {
+	if r := parse(numbers); r == nil || r.Status != 404 || r.Duration != 1500*time.Millisecond {
 		t.Errorf("numbers: %+v", r)
 	}
 	for _, bad := range []string{
@@ -226,11 +206,11 @@ func TestParseNginx(t *testing.T) {
 		strings.Replace(nginxLine, `"time":"2026-12-23T00:29:55+01:00"`, `"time":"23/Dec/2026:00:29:55 +0100"`, 1),
 		`{"time":"2026-12-23T00:29:55+01:00","msg":"not a request"}`,
 	} {
-		if Parse([]byte(bad), 0, 0) != nil {
+		if parse(bad) != nil {
 			t.Errorf("parsed %q", bad)
 		}
 	}
-	traefik := Parse([]byte(strings.Replace(line, `"RouterName":"site-1@file",`, "", 1)), 0, 0)
+	traefik := parse(strings.Replace(line, `"RouterName":"site-1@file",`, "", 1))
 	if !traefik.NoRoute() {
 		t.Error("a Traefik request without a router has no route")
 	}
@@ -251,10 +231,10 @@ func TestNginxFolder(t *testing.T) {
 		t.Errorf("order: %v", names)
 	}
 	log := readFolder(t, dir)
-	if len(log.Requests) != 160 || log.Skipped != 0 || log.Routes || !sorted(log) {
-		t.Fatalf("%d requests, %d skipped, routes %v", len(log.Requests), log.Skipped, log.Routes)
+	if log.Len() != 160 || log.Skipped != 0 || log.Routes || !sorted(log) {
+		t.Fatalf("%d requests, %d skipped, routes %v", log.Len(), log.Skipped, log.Routes)
 	}
-	if data := log.Raw(log.Requests[0]); data == nil || data["limit_req_status"] == nil {
+	if data := log.Raw(log.At(0)); data == nil || data["limit_req_status"] == nil {
 		t.Errorf("raw: %v", data)
 	}
 }

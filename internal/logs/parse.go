@@ -1,0 +1,224 @@
+package logs
+
+import (
+	"bytes"
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// entry is the part of a line that's kept: Traefik's fields, and nginx's.
+type entry struct {
+	StartUTC         string
+	ClientHost       string
+	DownstreamStatus int64
+	RequestMethod    string
+	RequestHost      string
+	RequestPath      string
+	RouterName       string
+	Duration         int64
+	Size             int64  `json:"DownstreamContentSize"` // only read to be as strict about it as before
+	Agent            string `json:"request_User-Agent"`
+	Referrer         string `json:"request_Referer"`
+
+	Time        string `json:"time"`
+	SourceIP    string `json:"srcip"`
+	Host        string `json:"host"`
+	Method      string `json:"method"`
+	URI         string `json:"uri"`
+	Args        string `json:"args"`
+	Status      loose  `json:"status"`
+	RequestTime loose  `json:"request_time"`
+	Referer     string `json:"referer"`
+	UserAgent   string `json:"user_agent"`
+}
+
+// loose is a value that may be written as a string or as a number, as nginx's log_format leaves to its writer.
+type loose string
+
+func (l *loose) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		var s string
+		err := json.Unmarshal(data, &s)
+		*l = loose(s)
+		return err
+	}
+	*l = loose(data)
+	return nil
+}
+
+// found is what a line says about its request, with the texts as they are in the line.
+type found struct {
+	time     int64
+	duration time.Duration
+	status   uint16
+	kind     Kind
+	texts    [fields][]byte
+}
+
+// parser turns lines into requests; each reader has its own.
+type parser struct {
+	cache  *cache // nil to read a line without keeping its texts
+	values [slots]value
+	buf    []byte
+	path   []byte
+	// Requests that started before since, or at or after until, aren't kept; 0 for no limit.
+	since, until int64
+}
+
+// read finds the request in a line; false when it isn't a JSON request of Traefik or nginx.
+func (p *parser) read(line []byte, f *found) bool {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 || line[0] != '{' {
+		return false
+	}
+	ok, sure := p.quick(line, f)
+	if !sure {
+		ok = p.slow(line, f)
+	}
+	if !ok {
+		return false
+	}
+	for _, field := range [...]Field{Path, Agent, Referrer} {
+		// These can be as long as their sender likes.
+		if b := f.texts[field]; len(b) > MaxText {
+			n := MaxText
+			for n > 0 && !utf8.RuneStart(b[n]) {
+				n--
+			}
+			f.texts[field] = append(b[:n:n], Cut...)
+		}
+	}
+	return true
+}
+
+// parse reads a line into a request. ok is false when the line isn't a request, kept when it is one but outside
+// the times that are read: its texts don't get a number then.
+func (p *parser) parse(line []byte, where uint64, r *Request) (ok, kept bool) {
+	var f found
+	if !p.read(line, &f) {
+		return false, false
+	}
+	if p.since != 0 && f.time < p.since || p.until != 0 && f.time >= p.until {
+		return true, false
+	}
+	*r = Request{
+		Time: f.time, place: where, Duration: f.duration, Status: f.status, Kind: f.kind,
+		Client: p.cache.id(f.texts[Client]), Method: p.cache.id(f.texts[Method]), Host: p.cache.id(f.texts[Host]),
+		Path: p.cache.id(f.texts[Path]), Router: p.cache.id(f.texts[Router]), Agent: p.cache.id(f.texts[Agent]),
+		Referrer: p.cache.id(f.texts[Referrer]),
+	}
+	return true, true
+}
+
+// The slots that hold a text.
+var texts = [...]int{sStartUTC, sClientHost, sMethod, sHost, sPath, sRouter, sAgent, sReferrer, nTime, nSrcIP, nHost,
+	nMethod, nURI, nArgs, nReferer, nUserAgent}
+
+// quick reads a line with scan. sure is false for a line that's unusual in any way; slow reads that one.
+func (p *parser) quick(line []byte, f *found) (ok, sure bool) {
+	v := &p.values
+	if cap(p.buf) < len(line) {
+		p.buf = make([]byte, 0, 2*len(line)) // room for every decoded text, so that decode never moves it
+	}
+	if !scan(line, v) || !decode(v, p.buf) {
+		return false, false
+	}
+	for _, s := range texts {
+		if v[s].kind == 'n' {
+			return false, false
+		}
+	}
+	code, ok1 := v[sStatus].integer()
+	duration, ok2 := v[sDuration].integer()
+	_, ok3 := v[sSize].integer()
+	if !ok1 || !ok2 || !ok3 {
+		return false, false
+	}
+	if len(v[sStartUTC].raw) > 0 {
+		start, ok := when(v[sStartUTC].raw)
+		if !ok {
+			return false, true
+		}
+		*f = found{time: start, duration: time.Duration(duration), status: status(code), texts: [fields][]byte{
+			Client: v[sClientHost].raw, Method: v[sMethod].raw, Host: v[sHost].raw, Path: v[sPath].raw,
+			Router: bytes.TrimSuffix(v[sRouter].raw, []byte("@file")), Agent: v[sAgent].raw, Referrer: v[sReferrer].raw,
+		}}
+		return true, true
+	}
+	if len(v[nTime].raw) == 0 || len(v[nSrcIP].raw) == 0 || len(v[nURI].raw) == 0 {
+		return false, true
+	}
+	end, ok := when(v[nTime].raw)
+	if !ok {
+		return false, true
+	}
+	number, err := strconv.Atoi(string(v[nStatus].raw))
+	if err != nil {
+		return false, true
+	}
+	seconds, _ := strconv.ParseFloat(string(v[nRequestTime].raw), 64)
+	path := v[nURI].raw
+	if len(v[nArgs].raw) > 0 {
+		p.path = append(append(append(p.path[:0], path...), '?'), v[nArgs].raw...)
+		path = p.path
+	}
+	*f = found{time: end, duration: took(seconds), status: status(int64(number)), kind: Nginx, texts: [fields][]byte{
+		Client: v[nSrcIP].raw, Method: v[nMethod].raw, Host: v[nHost].raw, Path: path, Agent: v[nUserAgent].raw,
+		Referrer: v[nReferer].raw,
+	}}
+	return true, true
+}
+
+// slow reads a line with encoding/json.
+func (p *parser) slow(line []byte, f *found) bool {
+	var e entry
+	if json.Unmarshal(line, &e) != nil {
+		return false
+	}
+	switch {
+	case e.StartUTC != "":
+		start, ok := when([]byte(e.StartUTC))
+		if !ok {
+			return false
+		}
+		*f = found{time: start, duration: time.Duration(e.Duration), status: status(e.DownstreamStatus), texts: [fields][]byte{
+			Client: []byte(e.ClientHost), Method: []byte(e.RequestMethod), Host: []byte(e.RequestHost),
+			Path: []byte(e.RequestPath), Router: []byte(strings.TrimSuffix(e.RouterName, "@file")), Agent: []byte(e.Agent),
+			Referrer: []byte(e.Referrer),
+		}}
+		return true
+	case e.Time != "" && e.SourceIP != "" && e.URI != "":
+		// nginx: time is when the request ended ($time_iso8601), in whole seconds; it's taken as its start, which
+		// it is for all but slow requests.
+		end, ok := when([]byte(e.Time))
+		if !ok {
+			return false
+		}
+		number, err := strconv.Atoi(string(e.Status))
+		if err != nil {
+			return false
+		}
+		seconds, _ := strconv.ParseFloat(string(e.RequestTime), 64)
+		path := e.URI
+		if e.Args != "" {
+			path += "?" + e.Args
+		}
+		*f = found{time: end, duration: took(seconds), status: status(int64(number)), kind: Nginx, texts: [fields][]byte{
+			Client: []byte(e.SourceIP), Method: []byte(e.Method), Host: []byte(e.Host), Path: []byte(path),
+			Agent: []byte(e.UserAgent), Referrer: []byte(e.Referer),
+		}}
+		return true
+	}
+	return false
+}
+
+// took turns nginx's request_time, in seconds, into a duration; a number that can't be one counts as none.
+func took(seconds float64) time.Duration {
+	if !(seconds >= 0 && seconds < 1e9) {
+		return 0
+	}
+	return time.Duration(seconds * float64(time.Second))
+}

@@ -2,6 +2,7 @@ package filter
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -21,11 +22,11 @@ func must[T any](v T, err error) T {
 	return v
 }
 
-func request(change func(r *logs.Request)) *logs.Request {
-	r := &logs.Request{
+func request(change func(r *logs.Record)) *logs.Record {
+	r := &logs.Record{
 		Time: now.Add(-10 * time.Minute).UnixNano(), Client: "192.0.2.1", Status: 200, Method: "GET",
 		Host: "shop.example.org", Path: "/cart", Router: "shop-1", Duration: 12 * time.Millisecond,
-		Agent: "Mozilla/5.0 (X11)", Size: 10,
+		Agent: "Mozilla/5.0 (X11)",
 	}
 	if change != nil {
 		change(r)
@@ -33,26 +34,27 @@ func request(change func(r *logs.Request)) *logs.Request {
 	return r
 }
 
-func check(t *testing.T, text string, want bool, change func(r *logs.Request)) {
+func check(t *testing.T, text string, want bool, change func(r *logs.Record)) {
 	t.Helper()
 	f, err := Parse(text, now, home)
 	if err != nil {
 		t.Fatalf("%q: %v", text, err)
 	}
-	if got := f.Match(request(change)); got != want {
+	log := logs.Of(*request(change))
+	if got := f.On(log).Match(log.At(0)); got != want {
 		t.Errorf("%q: got %v, want %v", text, got, want)
 	}
 }
 
-func status(n int) func(*logs.Request)         { return func(r *logs.Request) { r.Status = n } }
-func path(p string) func(*logs.Request)        { return func(r *logs.Request) { r.Path = p } }
-func client(c string) func(*logs.Request)      { return func(r *logs.Request) { r.Client = c } }
-func took(d time.Duration) func(*logs.Request) { return func(r *logs.Request) { r.Duration = d } }
-func ago(d time.Duration) func(*logs.Request) {
-	return func(r *logs.Request) { r.Time = now.Add(-d).UnixNano() }
+func status(n int) func(*logs.Record)         { return func(r *logs.Record) { r.Status = n } }
+func path(p string) func(*logs.Record)        { return func(r *logs.Record) { r.Path = p } }
+func client(c string) func(*logs.Record)      { return func(r *logs.Record) { r.Client = c } }
+func took(d time.Duration) func(*logs.Record) { return func(r *logs.Record) { r.Duration = d } }
+func ago(d time.Duration) func(*logs.Record) {
+	return func(r *logs.Record) { r.Time = now.Add(-d).UnixNano() }
 }
-func noRouter() func(*logs.Request)         { return func(r *logs.Request) { r.Router = "" } }
-func referrer(s string) func(*logs.Request) { return func(r *logs.Request) { r.Referrer = s } }
+func noRouter() func(*logs.Record)         { return func(r *logs.Record) { r.Router = "" } }
+func referrer(s string) func(*logs.Record) { return func(r *logs.Record) { r.Referrer = s } }
 
 func TestStatus(t *testing.T) {
 	check(t, "", true, nil)
@@ -106,7 +108,7 @@ func TestAgentAndReferrer(t *testing.T) {
 	check(t, "ua:~bot$", false, nil)
 	check(t, `ua:"Mozilla/5.0 (X11"`, true, nil)
 	check(t, "ref:search", true, referrer("https://search.example.com/"))
-	check(t, "ua:é", true, func(r *logs.Request) { r.Agent = "CAFÉ" })
+	check(t, "ua:é", true, func(r *logs.Record) { r.Agent = "CAFÉ" })
 }
 
 func TestSlow(t *testing.T) {
@@ -133,7 +135,7 @@ func TestWords(t *testing.T) {
 	check(t, "wp-login", false, nil)
 	check(t, "-wp-login", true, nil)
 	check(t, "cart status:2xx -client:home", true, nil)
-	check(t, "-", true, func(r *logs.Request) { r.Path = "/a-b" })
+	check(t, "-", true, func(r *logs.Record) { r.Path = "/a-b" })
 }
 
 func TestErrors(t *testing.T) {
@@ -190,5 +192,74 @@ func TestToggleAndAdd(t *testing.T) {
 	}
 	if got := Add("host:x", "host:x", "status:4xx"); got != "host:x status:4xx" {
 		t.Errorf("Add: %q", got)
+	}
+}
+
+// many are requests whose texts come back, also as another field of another request.
+func many() []logs.Record {
+	texts := []string{"", "192.0.2.1", "198.51.100.200", "2001:db8:1::7", "shop.example.org", "SHOP.example.org", "/cart", "/Cart",
+		"GET", "get", "bot", "Bot/1.0", "/192.0.2.1", "shop-1", "curl/8.0 (bot)"}
+	var records []logs.Record
+	for i := range 600 {
+		pick := func(n int) string { return texts[(i*n+i/7)%len(texts)] }
+		records = append(records, logs.Record{
+			Time: now.Add(time.Duration(i-600) * time.Minute).UnixNano(), Client: pick(1), Method: pick(2), Host: pick(3),
+			Path: pick(5), Router: pick(7), Agent: pick(11), Referrer: pick(13), Status: 200 + 100*(i%4) + i%3,
+			Duration: time.Duration(i) * time.Millisecond, Kind: logs.Kind(i / 400),
+		})
+	}
+	return records
+}
+
+// A filter on a log, which asks about each different text once, matches the requests that match on their own.
+func TestOnALog(t *testing.T) {
+	records := many()
+	log := logs.Of(records...)
+	for _, text := range []string{"", "bot", "-bot", "192.0.2.1", "shop", "GET", "ua:bot", "ua:~^bot", "-ua:~(?-i)Bot", "ref:shop",
+		"client:192.0.2.0/24", "-client:home", "client:home status:4xx", "host:shop.*", "-host:SHOP.*", "path:/cart", "path:/[cC]art",
+		"method:get", "route:none", "-route:none", "route:shop-?", "route:", "status:200-302 slow:100ms", "since:5h", "until:2h",
+		"since:8h until:1h -status:2xx bot", "since:2026-12-23T13:00 -path:/cart get", "until:2020-01-01", "since:2030-01-01"} {
+		f, err := Parse(text, now, home)
+		if err != nil {
+			if text != "route:" {
+				t.Errorf("%q: %v", text, err)
+			}
+			continue
+		}
+		var want []uint32
+		for i, record := range records {
+			if one := logs.Of(record); f.On(one).Match(one.At(0)) {
+				want = append(want, uint32(i))
+			}
+		}
+		matcher := f.On(log)
+		if got := matcher.All(); !slices.Equal(got, want) {
+			t.Errorf("%q: %d requests match, %d on their own", text, len(got), len(want))
+		}
+		if got := matcher.All(); !slices.Equal(got, want) {
+			t.Errorf("%q: another answer the second time", text)
+		}
+		if from, to := matcher.Span(); from > to || len(want) > 0 && (from > int(want[0]) || to <= int(want[len(want)-1])) {
+			t.Errorf("%q: looks at %d to %d", text, from, to)
+		}
+	}
+}
+
+func BenchmarkMatch(b *testing.B) {
+	var records []logs.Record
+	for i := range 200000 {
+		records = append(records, logs.Record{
+			Time: int64(i), Client: fmt.Sprint("192.0.2.", i%250), Host: "www.example.org", Path: fmt.Sprint("/page/", i%5000),
+			Agent: fmt.Sprint("Mozilla/5.0 (X11; Linux x86_64) Firefox/", i%60), Status: 200, Kind: logs.Traefik,
+		})
+	}
+	log := logs.Of(records...)
+	for _, text := range []string{"status:2xx", "ua:~fire.*4", "-client:192.0.2.0/25 path:/page/1*", "page"} {
+		f := must(Parse(text, now, nil))
+		b.Run(text, func(b *testing.B) {
+			for b.Loop() {
+				f.On(log).All()
+			}
+		})
 	}
 }
