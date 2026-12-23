@@ -61,6 +61,10 @@ jobs:
       # The Go version of go.mod.
       image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
     timeout-minutes: 10
+    env:
+      # Where the cache below expects it: in a container job, GitHub sets HOME to /github/home, so Go's own default
+      # would be somewhere else.
+      GOCACHE: /root/.cache/go-build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
