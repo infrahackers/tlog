@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/patterns"
 	"github.com/infrahackers/tlog/internal/summary"
 	"github.com/infrahackers/tlog/internal/ui"
 )
@@ -122,4 +124,27 @@ func countryName(countries *geo.Countries, code string) string {
 		return geo.None
 	}
 	return strings.TrimSpace(code + "  " + ui.Clean(countries.Name(code)))
+}
+
+// printPatterns prints the findings with at least a score, a line each: the score, the kind, who, the country
+// (when there's a country database: credit is whose data that is), when it was last seen, and why.
+func printPatterns(out io.Writer, found []patterns.Finding, least float64, credit string) error {
+	w := bufio.NewWriter(out)
+	found = slices.DeleteFunc(slices.Clone(found), func(f patterns.Finding) bool { return f.Score < least })
+	width := 0
+	for _, f := range found {
+		width = max(width, len(ui.Clean(f.Who)))
+	}
+	for _, f := range found {
+		country := ""
+		if credit != "" {
+			country = fmt.Sprintf("  %-2s", ui.Clean(f.Country))
+		}
+		fmt.Fprintf(w, "%5.1f  %-14s  %-*s%s  %s  %s\n", f.Score, f.Kind, width, ui.Clean(f.Who), country,
+			time.Unix(0, f.Last).Format("2006-01-02 15:04"), ui.Clean(f.Reason))
+	}
+	if credit != "" && len(found) > 0 {
+		fmt.Fprintln(w, credit)
+	}
+	return w.Flush()
 }

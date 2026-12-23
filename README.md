@@ -44,6 +44,7 @@ tlog list -f route:none                      # print the requests, oldest first
 tlog summary -f -client:home                 # print the summary
 tlog top network -f status:4xx               # print the requests grouped by a field
 tlog top country -f status:4xx               # with a country database: see Countries
+tlog patterns -f since:3d --min-score 20     # print what stands out: see Patterns
 tlog help filter                             # the filter words
 ```
 
@@ -52,9 +53,10 @@ Without files, tlog reads `TLOG_LOGS` (a folder or a file), or else the first of
 in JSON, with its rotated copies (`combined.json.1`, `combined.json.2.gz` and so on).
 
 Options: `-f`/`--filter` the filter, `--home` your own addresses and networks, comma-separated (or `TLOG_HOME`), for
-`client:home`, `--name` the name in the top bar (or `TLOG_NAME`; the host name), and `--geoip` a country database (or
-`TLOG_GEOIP`; see [Countries](#countries)). The log is usually root's, so on a server: `sudo tlog`. sudo doesn't pass
-the environment on, so there the options are what works.
+`client:home`, `--name` the name in the top bar (or `TLOG_NAME`; the host name), `--geoip` a country database (or
+`TLOG_GEOIP`; see [Countries](#countries)), and for `tlog patterns`, `--min-score` the least score to print. The log
+is usually root's, so on a server: `sudo tlog`. sudo doesn't pass the environment on, so there the options are what
+works.
 
 **Requests** are newest first, a line each: the status in colour (4xx yellow, 5xx red), requests that matched no route
 in grey, a duration of a second or more in red, and your own addresses greyed out. ↑ ↓, Page up/down, Home (newest)
@@ -86,9 +88,9 @@ to the filter and goes back to the requests.
 (with a country database), host, path, route, agent or status, with their statuses, how many hosts and the first and
 last time; `g` again goes to the next field. Enter on a row filters on it.
 
-**Patterns** (`p`) lists what stands out in the requests in the filter: scanners, login attempts, crawlers and odd
-requests, the most unusual first. Enter on a finding shows its requests; `?` explains the kinds. See
-[Patterns](#patterns).
+**Patterns** (`p`) lists what stands out in the requests in the filter: scanners, login attempts, scrapers, crawlers,
+bursts, hosts that are overloaded or quiet, and odd requests, the most unusual first. Enter on a finding shows its
+requests; `?` explains the kinds. See [Patterns](#patterns).
 
 **Follow** (`F`) reads the new lines of the files that aren't gzipped every second and puts those in the filter on
 top, like `tail -f`. At the top the newest come into view; further down, the cursor stays on the request it was on.
@@ -118,21 +120,30 @@ quick as a status.
 ## Patterns
 
 The Patterns tab (`p`) looks through the requests in the filter, so `since:24h` or a host limits it, for traffic that
-stands out. Each finding is a line: a score, the kind, who (a client, a network, or the name an agent gives itself;
-with the country when there's a country database), when it was last seen, and why, in numbers:
+stands out. Each finding is a line: a score, the kind, who (a client, a network, a host, or the name an agent gives
+itself; with the country when there's a country database), when it was last seen, and why, in numbers:
 
 ```
  Score Kind           Who             CC Last        Why
   34.8 scanner        198.51.100.0/24 NL 12-23 14:47 5 addresses: 4 paths, 20 × 4xx, 4 attack paths, in 12 min
+  29.0 overload       api.example.net    12-23 15:59 14× its usual at 15:00 (420 requests, usually 30), 5xx 14 %
   27.9 scanner        203.0.113.7     DE 12-23 13:38 38 paths, 38 × 4xx, 8 attack paths, in 3 min
   25.0 login attempts 203.0.113.80    DE 12-23 15:36 60 POSTs to a login page, 60 failed, in 118 s
+  24.3 scraper        2001:db8:30::1  FR 12-23 14:37 300 pages, 0 assets, no referrer, 1 per 2 s, for 9 min
+  20.3 burst          2001:db8:31::1  FR 12-23 16:17 240 requests in 1 min, 240× its usual (1 per min)
+  18.9 quiet          blog.example.net   12-23 16:59 11 requests at 16:00, usually 150
   13.5 AI crawler     ExampleBot         12-23 17:53 240 requests from 12 addresses, to 4 hosts
    8.9 odd method     PROPFIND           12-23 17:39 6 requests from 1 address
 ```
 
 Enter adds the filter words that show the requests behind a finding (`client:203.0.113.7`, `ua:ExampleBot`,
-`client:203.0.113.80 method:POST`) and goes to the requests; `p` again brings the findings of what's left. Your home
-addresses are left out.
+`client:203.0.113.80 method:POST`; for a burst or a host, with the minute or the hour as `since:` and `until:`) and
+goes to the requests; `p` again brings the findings of what's left. Your home addresses are left out.
+
+`tlog patterns` prints the same findings, a line each, for cron and scripts: the score, the kind, who, the country
+(with a country database), when it was last seen and why. `--min-score 20` leaves out what scores less. It prints
+nothing when nothing stands out, and ends with 0 either way. Give it a few days (`-f since:3d`), so that it knows
+what's usual for a host.
 
 The kinds:
 
@@ -144,6 +155,20 @@ The kinds:
 - **login attempts**: 10 or more POSTs to a login page (`/login`, `/wp-login.php`, `/xmlrpc.php`, `/api/auth` and so
   on) of which 70 % failed: a 401, 403 or 429, or a 200 after which the client asked for nothing else. A login that
   works is followed by the next page.
+- **overload**: a host with 300 or more requests in an hour and 5 times what's usual for it; or with 20 or more 5xx
+  answers that are 5 % of the hour's requests and 5 times the usual share; or the same for slow answers (a second or
+  more). The hour with the highest score is the finding. **quiet**: an hour with a tenth or less of the usual, on a
+  host that usually has 50 or more in it: it may have been down. See below for what's usual.
+- **scraper**: a client that reads 100 or more different pages, with next to none of the assets a browser loads with
+  them (at most 5 %) and a referrer on at most 20 % of them, for 5 minutes or more, at a steady pace: the spread of
+  the time between two pages is no more than its average, where a person reads in fits and starts. Breaks of over 10
+  minutes don't count. Three or more addresses of a network that each read 20 pages or more this way are one scraper.
+  A client that names itself as a crawler isn't listed again as a scraper: it has its own line.
+- **burst**: a client with 60 or more requests in one minute, and 10 times its average in its other minutes (it needs
+  5 of those). A client that's only there for a moment is compared with the others: 20 times the busiest minute of the
+  client in the middle, when there are 20 clients with 10 requests or more. The same for the addresses of a network
+  together, three or more in that minute, when none of them is a burst alone; against the others, each of them 5
+  times.
 - **scan tool**, **script**, **no agent**, **old browser**: by the user agent: a program that's made to scan, a
   library or command-line tool (which honest scripts use too), none at all, or a browser from years ago.
 - **AI crawler**, **search crawler**, **SEO crawler**, **other bot**: agents that name themselves, counted per name
@@ -157,10 +182,23 @@ The kinds:
 When three or more addresses of one network (a /24, or a /48 for IPv6) each scan or try logins, the network is the
 finding, with their numbers added up.
 
-The score is the weight of the kind (10 for a scanner, 9 for login attempts, down to 2 for a search crawler) times
-one more than the number of digits of how much there is of it: the misses of a scanner, the failed logins, the
-requests of a crawler. Ten times as much adds the weight once more; a network scores a fifth more. It ranks, and
-means nothing else.
+Pages, assets and data are told apart by the path. An asset has the extension of a style sheet, a script, a picture,
+a font or a video, or is in a folder such as `/static/` or `/assets/`. Data is what programs ask for: `/api/`,
+`/graphql`, `/v1/`, a feed, or a `.json`, `.xml` or `.txt`. A page is any other path that was asked for with GET and
+got a 2xx or 3xx. So an API client reads no pages, and a site that's only an API has no scrapers.
+
+What's usual for a host in an hour is the median of that hour on the other days that are in the filter, when there
+are two or more of them. With fewer, it's the host's median hour, when six or more whole hours are there, and the
+finding says "its median hour"; quiet hours aren't looked for then, as a night would be one. With less than that,
+nothing is said about the host. The first and the last hour of what's in the filter aren't whole and aren't used as
+usual. So `since:2h` leaves no overload to find, and `since:3d` does. Hours are those of the clock in UTC, shown in
+local time.
+
+The score is the weight of the kind (10 for a scanner, 9 for login attempts, 8 for an overload, 7 for a scraper, 6 for
+a burst or a quiet host, down to 2 for a search crawler) times one more than the number of digits of how much there is
+of it: the misses of a scanner, the failed logins, the pages of a scraper, the requests in a burst's minute or an
+overloaded hour (or its 5xx), the requests a quiet host is short of, the requests of a crawler. Ten times as much adds
+the weight once more; a network scores a fifth more. It ranks, and means nothing else.
 
 These are rules of thumb on what's in the log, and they can be wrong both ways:
 
@@ -172,9 +210,17 @@ These are rules of thumb on what's in the log, and they can be wrong both ways:
   (`path:/.env`) or **Group by** network finds those.
 - A site that answers every path with a 200 hides the probes for software it doesn't have; one that answers a wrong
   password with a 302 hides failed logins.
-- Scrapers and overload, which take knowing what's usual for a site, aren't looked for yet.
+- A scraper that takes its time between pages as a person does, loads the assets, or sends a referrer isn't found; one
+  that names itself as a known crawler is listed as that. A person who pages steadily through a site whose assets are
+  on another server (a CDN) can look like one.
+- A burst can be a page with many assets, a download manager or a monitoring check; an overload can be a newsletter.
+  They say that it was busy, not that it was meant badly.
+- What's usual comes from what's loaded and in the filter. A week that was all busy has no overload in it, and a host
+  that's new has nothing to compare with. A host that's quiet up to the end of the log is only seen while other hosts
+  still get requests.
 
-The lists are in `internal/patterns`: `agents.go` for the agents and `paths.go` for the paths, a line each.
+The lists are in `internal/patterns`: `agents.go` for the agents and `paths.go` for the paths, a line each. The
+thresholds are constants in `patterns.go` and `rates.go`.
 
 ## Countries
 

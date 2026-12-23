@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/patterns"
 	"github.com/infrahackers/tlog/internal/summary"
 	"github.com/infrahackers/tlog/internal/ui"
 )
@@ -30,6 +32,8 @@ with escape=json).
     tlog summary [OPTIONS] [FILE...]      print the summary
     tlog top FIELD [OPTIONS] [FILE...]    print the requests grouped by client, network, country, host, path,
                                           route, agent or status
+    tlog patterns [OPTIONS] [FILE...]     print what stands out: scanners, scrapers, crawlers, login attempts,
+                                          bursts and hosts that are overloaded or quiet, a line each
     tlog help [filter]                    this, or the filter words
 
 FILE is an access log, gzipped or not, a folder with access.log and its rotated days (its regular files, never a
@@ -50,7 +54,14 @@ Options:
                         /var/lib/tlog/country.mmdb when it's there): DB-IP's free "IP to Country Lite" in MMDB
                         format, or another MMDB file with country.iso_code. tlog reads it and never downloads it;
                         without one, everything but the countries works.
+    --min-score N       for patterns: only the findings with a score of N or more
     -v, --version       the version
+
+tlog patterns prints the score, the kind, who, the country (with a country database), when it was last seen and
+why, the most unusual first; nothing when nothing stands out. It ends with 0 either way, so it fits in cron. What's
+usual for a host is taken from the days in the filter, so give it a few:
+
+    tlog patterns -f since:3d --min-score 20
 `
 
 type options struct {
@@ -61,13 +72,15 @@ type options struct {
 	name    string
 	geoip   string
 	files   []string
+	// minScore is the least score of the findings that patterns prints.
+	minScore float64
 }
 
 func parseArgs(args []string) (options, error) {
 	o := options{home: os.Getenv("TLOG_HOME"), name: os.Getenv("TLOG_NAME"), geoip: os.Getenv("TLOG_GEOIP")}
 	if len(args) > 0 {
 		switch args[0] {
-		case "list", "summary", "top", "help":
+		case "list", "summary", "top", "patterns", "help":
 			o.command, args = args[0], args[1:]
 		}
 	}
@@ -109,6 +122,13 @@ func parseArgs(args []string) (options, error) {
 		case name == "--geoip":
 			if o.geoip, err = value(); err == nil && o.geoip == "" {
 				err = fmt.Errorf("--geoip needs a file")
+			}
+		case name == "--min-score":
+			var v string
+			if v, err = value(); err == nil {
+				if o.minScore, err = strconv.ParseFloat(v, 64); err != nil || o.command != "patterns" {
+					err = fmt.Errorf("--min-score needs a number, and is for tlog patterns")
+				}
 			}
 		case arg == "-v" || arg == "--version":
 			o.command = "version"
@@ -247,6 +267,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "top":
 		rows, count := summary.GroupBy(log, matching, o.field, 100)
 		err = printGroups(stdout, rows, count, o.field, countries, credit)
+	case "patterns":
+		err = printPatterns(stdout, patterns.Find(log, matching, isHome), o.minScore, credit)
 	}
 	if err != nil && !errors.Is(err, syscall.EPIPE) {
 		fmt.Fprintln(stderr, "tlog:", err)
