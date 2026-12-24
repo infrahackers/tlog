@@ -478,6 +478,12 @@ The details per kind:
   always count. Many different paths that aren't there are only those
   with a 404, a 410 or no route: a 403, a 429 or nginx's 444 says that the request was refused, not that the path
   is missing.
+- **small scans.** A server on the internet gets thousands of small scanners, and each would be a line of its own
+  that hides those that matter. A scanner that scores by less than 100 (its misses plus three for each attack
+  path: a score of 30 at most) and got no 2xx for an attack path is a small one. When there are 10 or more, they
+  are one scanner line: `2,380 addresses  small scans, nothing answered with a 2xx: 2,104 scanners, 31,977
+  requests`. It scores as the largest of them, and Enter does nothing on it: no filter can name thousands of
+  addresses. A filter such as `status:4xx` or `path:/.env` finds their requests among the others.
 - **refused.** Rate limits (429) and blocks (403, 444) make a crawler look like a scanner: nearly all its requests
   get a 4xx. A client that isn't a scanner, with 15 or more requests refused that are more than half of its
   requests, is counted in one refused finding: how many addresses, their requests, and the refused ones by status.

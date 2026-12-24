@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/logs"
@@ -249,5 +250,39 @@ func TestServed(t *testing.T) {
 	// A redirect isn't an answer.
 	if got := find(Scanner, kit("192.0.2.30", 301)...); len(got) != 1 || strings.Contains(got[0].Reason, "2xx") {
 		t.Errorf("a redirect: %+v", got)
+	}
+}
+
+// Small scanners, when there are many, are one finding: each is the same line, and they hide what matters.
+func TestSmallScans(t *testing.T) {
+	small := func(n int) (out []logs.Record) {
+		for i := range n {
+			for j, path := range []string{"/.env", "/.git/config", "/.aws/credentials"} {
+				out = append(out, request(i*10+j, fmt.Sprintf("3fff:%x::1", i+1), "GET", path, 404, browser))
+			}
+		}
+		return out
+	}
+	if got := find(Scanner, small(SmallScans-1)...); len(got) != SmallScans-1 {
+		t.Errorf("a few small ones: %d findings", len(got))
+	}
+	records := small(SmallScans + 2)
+	got := find(Scanner, records...)
+	if len(got) != 1 || got[0].Who != "12 addresses" || got[0].Addresses != 12 || got[0].Requests != 36 ||
+		got[0].Reason != "small scans, nothing answered with a 2xx: 12 scanners, 36 requests" ||
+		got[0].Score != score(Scanner, 3+3*3, false) || got[0].Filter != "" || got[0].First != noon.UnixNano() ||
+		got[0].Last != noon.Add(112*time.Second).UnixNano() {
+		t.Fatalf("many small ones: %+v", got)
+	}
+	// One that got an answer, and one that isn't small, stay findings of their own.
+	records = append(records, request(200, "192.0.2.40", "GET", "/.env", 200, browser), request(201, "192.0.2.40", "GET", "/.git/config", 404, browser),
+		request(202, "192.0.2.40", "GET", "/.aws/credentials", 404, browser))
+	for i := range SmallScan {
+		records = append(records, request(300+i, "192.0.2.41", "GET", fmt.Sprintf("/old-%d", i), 404, browser))
+	}
+	got = find(Scanner, records...)
+	if whos := whos(got); len(got) != 3 || whos[0] != "12 addresses: small scans, nothing answered with a 2xx: 12 scanners, 36 requests" ||
+		!strings.HasPrefix(whos[1], "192.0.2.40: ") || !strings.HasPrefix(whos[2], "192.0.2.41: ") {
+		t.Errorf("beside a big one and an answered one: %q", whos)
 	}
 }

@@ -119,6 +119,12 @@ const (
 	AgentRequests  = 5
 	LongRequests   = 3  // this many very long URLs from one client
 	AddressHostMin = 10 // this many requests to one address as host
+	// A small scanner is one with less than SmallScan (its misses plus three for each hit: what it scores by), and
+	// nothing answered with a 2xx. When there are SmallScans or more, they're one finding together: a server on
+	// the internet gets thousands, and each of them is the same one line that hides those that matter. Below
+	// SmallScan a scanner scores 30 at most, 36 as a network.
+	SmallScan  = 100
+	SmallScans = 10
 	// TogetherBonus is how much more a finding about a network scores than one about a single address.
 	TogetherBonus = 1.2
 	// ServedBonus is how many times a scanner scores when a host answered one of its attack paths with a 2xx (and
@@ -670,6 +676,8 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		return first, last
 	}
 	together := func(a *actor) string { return a.acting() }
+	var small []Finding // the small scanners
+	smallest := 0       // the most of those: what the one line for them scores
 	var refusals struct {
 		addresses, requests int
 		refused             [3]int
@@ -708,11 +716,32 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 			reason += fmt.Sprintf(", %s answered with a 2xx", comma(a.served))
 			s = math.Round(s*ServedBonus*10) / 10
 		}
-		found = append(found, Finding{
+		f := Finding{
 			Kind: Scanner, Who: name, Country: country(a.members), Reason: reason + ", in " + Took(last-first),
 			Score: s, Requests: all, Addresses: len(a.members),
 			First: first, Last: last, Filter: word,
-		})
+		}
+		if a.served == 0 && misses+3*hits < SmallScan {
+			small = append(small, f)
+			smallest = max(smallest, misses+3*hits)
+		} else {
+			found = append(found, f)
+		}
+	}
+	if len(small) < SmallScans {
+		found = append(found, small...)
+	} else {
+		// One line for all of them.
+		f := Finding{Kind: Scanner, Score: score(Scanner, smallest, false), First: small[0].First, Last: small[0].Last}
+		for _, s := range small {
+			f.Requests += s.Requests
+			f.Addresses += s.Addresses
+			f.First, f.Last = min(f.First, s.First), max(f.Last, s.Last)
+		}
+		f.Who = plural(f.Addresses, "address")
+		f.Reason = fmt.Sprintf("small scans, nothing answered with a 2xx: %s, %s", plural(len(small), "scanner"),
+			plural(f.Requests, "request"))
+		found = append(found, f)
 	}
 	if refusals.addresses > 0 {
 		n, counts := 0, ""
