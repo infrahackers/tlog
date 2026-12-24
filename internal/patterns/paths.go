@@ -29,13 +29,59 @@ var AttackPaths = []string{
 // ProbePaths are parts of a URL that belong to software a site may or may not run: its login, its admin pages,
 // its status pages. On a site that has it they're ordinary (a WordPress site gets real requests for
 // wp-login.php), so one of these only makes a request a probe when the site answered that it isn't there or isn't
-// allowed: a 4xx, or no route.
+// allowed: a 4xx (not one of those that say nothing about the path, see missing), or no route. And not on a host
+// that answered paths of the same software with a 2xx: that host has it, and a 404 there is a page or a plugin
+// that's gone, not a probe. Mail clients ask for /autodiscover/autodiscover.xml all day, so that one is no probe.
 var ProbePaths = []string{
 	"/wp-login.php", "/wp-admin", "/xmlrpc.php", "/wp-includes/", "/wp-content/plugins/", "/wlwmanifest.xml",
 	"/phpmyadmin", "/pma/", "/myadmin", "/adminer", "/phpinfo", "/info.php", "/administrator/", "/cgi-bin/",
 	"/server-status", "/server-info", "/actuator/", "/manager/html", "/solr/", "/jenkins/", "/telescope/",
 	"/owa/", "/ecp/", "/autodiscover/", "/remote/login", "/console/", "/debug/", "/config.php", "/setup.php",
 	"/install.php", "/api/v1/pods", "/v2/_catalog",
+}
+
+// Software is the probe paths that belong to one program, where that's more than one path: a host that answered
+// one of them has the program, and the others aren't probes there either. Every other probe path is a program of
+// its own.
+var Software = [][]string{
+	{"/wp-login.php", "/wp-admin", "/xmlrpc.php", "/wp-includes/", "/wp-content/plugins/", "/wlwmanifest.xml"},
+	{"/phpmyadmin", "/pma/", "/myadmin"},
+	{"/phpinfo", "/info.php"},
+	{"/server-status", "/server-info"},
+	{"/owa/", "/ecp/", "/autodiscover/"},
+}
+
+// mailDiscovery is the probe path that mail clients ask for, on any host whose name they're set up with.
+const mailDiscovery = "/autodiscover/autodiscover.xml"
+
+// softwareBits has the bit of the program of each probe path.
+var softwareBits = func() map[string]uint32 {
+	bits := map[string]uint32{}
+	next := uint32(1)
+	for _, program := range Software {
+		for _, path := range program {
+			bits[path] = next
+		}
+		next <<= 1
+	}
+	for _, path := range ProbePaths {
+		if bits[path] == 0 {
+			bits[path] = next
+			next <<= 1
+		}
+	}
+	return bits
+}()
+
+// software gives the programs that a path's probe paths belong to, as bits: see Software.
+func software(path string) (programs uint32) {
+	bare, _, _ := strings.Cut(strings.ToLower(path), "?")
+	for _, probe := range ProbePaths {
+		if strings.Contains(bare, probe) {
+			programs |= softwareBits[probe]
+		}
+	}
+	return programs
 }
 
 // LoginPaths are where people log in: a path (without its query) that is one of these or ends with it. A POST to
@@ -149,7 +195,7 @@ func classify(path string) uint8 {
 			}
 		}
 	}
-	if class&pathAttack != 0 {
+	if class&pathAttack != 0 || strings.HasSuffix(bare, mailDiscovery) {
 		class &^= pathProbe
 	}
 	class |= shape(bare)

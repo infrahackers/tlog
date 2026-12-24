@@ -462,8 +462,16 @@ The details per kind:
 
 - **scanner.** Attack paths are paths nobody asks for by accident: `/.env`, `/.git/`, `../`, `${jndi:`,
   `union select` and the like. Paths of software that a site may or may not run (`wp-login.php`, `/wp-admin`,
-  `/phpmyadmin`, `/cgi-bin/`, `/server-status`) only count when the answer was a 4xx or there was no route. So a
-  site that is WordPress isn't full of scanners.
+  `/phpmyadmin`, `/cgi-bin/`, `/server-status`) are probe paths. They only count when the answer was a 4xx or
+  there was no route, and not:
+  - on a host that answered paths of the same software with a 2xx. That host has it, and a 404 for a plugin that
+    was removed is no attack. Except on a host that seems to answer everything with a 2xx: 4 or more requests for
+    attack paths of which half or more got a 2xx, or a 2xx for the paths of 5 or more programs;
+  - when the client names itself as a crawler or a bot: crawlers follow old links. Its attack paths still count;
+  - for `/autodiscover/autodiscover.xml`, which mail clients ask for all day.
+
+  401 and 407 (log in first), 408 and 499 (the client went away) and 429 (slow down) never say that a path isn't
+  there. So a site that is WordPress isn't full of scanners.
 - **login attempts.** Login pages are paths such as `/login`, `/wp-login.php`, `/xmlrpc.php` and `/api/auth`. A POST
   failed when it got a 401, 403 or 429, or a 200 after which the client asked for nothing else: a login that works
   is followed by the next page.
@@ -536,9 +544,10 @@ The score is the weight of the kind, times one more than the base-10 logarithm o
 times as much adds the weight once more. A network scores a fifth more. The score ranks the findings, and means
 nothing else.
 
-"How much" is: for a scanner its 4xx and no-route requests, plus three for each request for an attack path; the
-failed logins; the pages of a scraper; the requests in a burst's minute or an overloaded hour (or its 5xx or slow
-answers); the requests a quiet host is short of; the different agents of many agents; the requests of the others.
+"How much" is: for a scanner its 4xx (but 401, 407, 408, 429 and 499) and no-route requests, plus three for each
+request for an attack path or a probe path that counts; the failed logins; the pages of a scraper; the requests in a
+burst's minute or an overloaded hour (or its 5xx or slow answers); the requests a quiet host is short of; the
+different agents of many agents; the requests of the others.
 
 ### Rules of thumb
 

@@ -150,8 +150,8 @@ type client struct {
 	requests    uint32
 	errors      uint32 // 4xx
 	noRoute     uint32
-	missed      uint32 // 4xx or no route
-	attacks     uint32 // requests for attack paths, and for probe paths that missed
+	missed      uint32 // no route, or a 4xx that can say that a path isn't there: see missing
+	attacks     uint32 // requests for attack paths, and for probe paths that missed: a first count, see actor.hits
 	posts       uint32 // POSTs to a login page that's there
 	failed      uint32 // of those
 	long        uint32
@@ -199,8 +199,82 @@ type actor struct {
 	together    // its network, when it's one
 	members     []*client
 	paths       int // different paths
-	attackPaths int // different ones of those that are attack or probe paths
+	attackPaths int // different ones of those that are hits
 	agents      int // different agents, for one client that changes them
+	hits        int // requests for attack paths, and for probe paths that missed and count: see hit
+}
+
+// answers is what a host answered to attack and probe paths: what software it has, and whether it answers
+// everything.
+type answers struct {
+	attacks, served uint32 // requests for attack paths, and of those the ones answered with a 2xx
+	has             uint32 // the programs of the probe paths it answered with a 2xx: see Software
+}
+
+// What says that a host answers every path with a 2xx, as a site that is one page of script does: then a 2xx says
+// nothing about what it has. With fewer requests for attack paths than AnswersAttacks, a 2xx is taken as it is.
+const (
+	AnswersAttacks  = 4 // this many requests for attack paths, and half of them or more got a 2xx
+	AnswersPrograms = 5 // or a 2xx for the probe paths of this many programs
+)
+
+// hostAnswers keeps answers by host.
+type hostAnswers struct {
+	table    *logs.Table
+	by       map[uint32]*answers
+	programs map[uint32]uint32 // of a path, by its text
+}
+
+func (h *hostAnswers) add(r *logs.Request, class uint8) {
+	a := h.by[r.Host]
+	if a == nil {
+		a = &answers{}
+		h.by[r.Host] = a
+	}
+	served := r.Status >= 200 && r.Status < 300
+	switch {
+	case class&pathAttack != 0:
+		a.attacks++
+		if served {
+			a.served++
+		}
+	case served:
+		a.has |= h.of(r.Path)
+	}
+}
+
+// of gives the programs of a path's probe paths.
+func (h *hostAnswers) of(path uint32) uint32 {
+	p, ok := h.programs[path]
+	if !ok {
+		p = software(h.table.Text(path))
+		h.programs[path] = p
+	}
+	return p
+}
+
+// everything reports whether a host answers every path with a 2xx, as far as can be told.
+func (h *hostAnswers) everything(host uint32) bool {
+	a := h.by[host]
+	return a != nil && (a.attacks >= AnswersAttacks && 2*a.served >= a.attacks || bits.OnesCount32(a.has) >= AnswersPrograms)
+}
+
+// has reports whether a host has the software of a probe path: it answered a path of it with a 2xx, and it doesn't
+// answer everything.
+func (h *hostAnswers) has(host, path uint32) bool {
+	a := h.by[host]
+	return a != nil && a.has&h.of(path) != 0 && !h.everything(host)
+}
+
+// missing reports whether a 4xx can say that what was asked for isn't there, or isn't allowed. 401 and 407 ask to
+// log in, 408 and 499 are a client that went away, and 429 one that has to slow down: none of them says that the
+// path isn't there.
+func missing(status uint16) bool {
+	switch status {
+	case 401, 407, 408, 429, 499:
+		return false
+	}
+	return status >= 400 && status < 500
 }
 
 // Find looks for what stands out in requests of a log: view has their places, oldest first. isHome tells the home
@@ -275,6 +349,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 	asHost := map[uint32]*few{}      // by host that's an address
 	noRoute := few{}
 	noRouteHosts := map[uint32]int{}
+	hosts := &hostAnswers{table: table, by: map[uint32]*answers{}, programs: map[uint32]uint32{}}
 
 	p.start(0)
 	for i, at := range view {
@@ -308,7 +383,10 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		missed := r.NoRoute()
 		if r.Status >= 400 && r.Status < 500 {
 			c.errors++
-			missed = true
+			missed = missed || missing(r.Status)
+		}
+		if path&(pathAttack|pathProbe) != 0 && !r.NoRoute() {
+			hosts.add(r, path)
 		}
 		if missed {
 			c.missed++
@@ -485,7 +563,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 	}
 	if len(counted) > 0 || len(changing) > 0 {
 		// Each pair of who and what once: the pairs are sorted, which is quicker than keeping a set of them.
-		var pairs, agentPairs []uint64
+		var pairs, hitPairs, agentPairs []uint64
 		p.start(1)
 		for i, at := range view {
 			if i&(progressStep-1) == 0 {
@@ -494,7 +572,12 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 			r := log.At(int(at))
 			c := &clients[index[r.Client]-1]
 			if c.actor != 0 {
-				pairs = append(pairs, uint64(c.actor)<<32|uint64(r.Path))
+				pair := uint64(c.actor)<<32 | uint64(r.Path)
+				pairs = append(pairs, pair)
+				if class := paths[r.Path]; class&(pathAttack|pathProbe) != 0 && hit(r, class, c, hosts) {
+					counted[c.actor-1].hits++
+					hitPairs = append(hitPairs, pair)
+				}
 			}
 			if c.changing {
 				agentPairs = append(agentPairs, uint64(index[r.Client])<<32|uint64(r.Agent))
@@ -502,13 +585,14 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		}
 		slices.Sort(pairs)
 		for i, pair := range pairs {
-			if i > 0 && pair == pairs[i-1] {
-				continue
+			if i == 0 || pair != pairs[i-1] {
+				counted[pair>>32-1].paths++
 			}
-			a := counted[pair>>32-1]
-			a.paths++
-			if paths[uint32(pair)]&(pathAttack|pathProbe) != 0 {
-				a.attackPaths++
+		}
+		slices.Sort(hitPairs)
+		for i, pair := range hitPairs {
+			if i == 0 || pair != hitPairs[i-1] {
+				counted[pair>>32-1].attackPaths++
 			}
 		}
 		byClient := map[uint32]*actor{}
@@ -539,7 +623,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 	}
 	together := func(a *actor) string { return a.acting() }
 	for _, a := range counted {
-		hits, misses, all := sum(a, attacks), sum(a, missed), sum(a, requests)
+		hits, misses, all := a.hits, sum(a, missed), sum(a, requests)
 		if hits < ScanAttacks && (a.paths < ScanPaths || float64(misses) < ScanShare*float64(all)) {
 			continue
 		}
@@ -663,6 +747,19 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 			cmp.Compare(a.Who, b.Who))
 	})
 	return found
+}
+
+// hit reports whether a request for an attack or a probe path counts for a scanner. An attack path always does,
+// whatever the answer. A probe path does when it missed (see missing), but not on a host that has that software,
+// and not when the client names itself as a crawler: a crawler follows old links to plugins that are gone.
+func hit(r *logs.Request, class uint8, c *client, hosts *hostAnswers) bool {
+	if class&pathAttack != 0 {
+		return true
+	}
+	if !r.NoRoute() && !missing(r.Status) || c.crawler {
+		return false
+	}
+	return r.NoRoute() || !hosts.has(r.Host, r.Path)
 }
 
 // methodKind is 2 for POST, 1 for the other methods that sites use, and 3 for the rest.

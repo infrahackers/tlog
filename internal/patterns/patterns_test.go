@@ -188,6 +188,8 @@ func TestPaths(t *testing.T) {
 		"/cgi-bin/test.cgi":                  "probe",
 		"/server-status":                     "probe",
 		"/actuator/health":                   "probe",
+		"/autodiscover/autodiscover.xml":     "",
+		"/autodiscover/x.php":                "probe",
 		"/login":                             "login",
 		"/Login/":                            "login",
 		"/user/login?next=/":                 "login",
