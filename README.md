@@ -13,13 +13,15 @@ goaccess, for one server at a time.
 - **A browser and commands**: the same filter works in the terminal browser and in `tlog list`, `summary`, `top` and
   `patterns`, which print text for scripts and cron.
 - **Reads what logrotate leaves**: today's file, the rotated days, gzipped or not.
+- **Quick the next time**: what was read of each file is kept in a cache, so starting it again on the same logs
+  only reads what's new. See [The cache](#the-cache).
 - **Finds what stands out**: scanners, login attempts, scrapers, crawlers, bursts, and hosts that are overloaded or
   quiet. See [Patterns](#patterns).
 - **Countries**, when you give it a country database. See [Countries](#countries).
 
 Contents: [Installing](#installing) · [Quick start](#quick-start) · [The browser](#the-browser) ·
 [The filter](#the-filter) · [Patterns](#patterns) · [Countries](#countries) · [Commands](#commands) ·
-[Memory](#memory) · [Log formats](#log-formats) · [Good to know](#good-to-know) · [Development](#development) ·
+[The cache](#the-cache) · [Memory](#memory) · [Log formats](#log-formats) · [Good to know](#good-to-know) · [Development](#development) ·
 [Releases](#releases) · [License](#license)
 
 ## Installing
@@ -258,8 +260,11 @@ title bar or the dock) shows how far it is.
 - The summary, the groups and the patterns are made again at most every 5 seconds.
 - When the log is rotated, tlog reads everything again.
 - Gzipped files and standard input can't be followed.
+- What follow reads isn't put in the cache: the next time tlog starts, it reads what was added since the cache was
+  written.
 
-**Reload** (`r`) reads the files again, for the times in the filter. While they are read the list is empty: the log
+**Reload** (`r`) reads the files again, for the times in the filter; what didn't change since comes from [the
+cache](#the-cache). While they are read the list is empty: the log
 that was shown is let go of first, so that the two don't have to fit in memory together. Standard input can't be read
 again.
 
@@ -689,6 +694,9 @@ Debian's default), with or without `.gz`.
 | `--min-score N` | | For `tlog patterns`: only the findings with a score of N or more. |
 | `--limit N` | | For `tlog patterns`: at most N findings, the highest scores; 0 for all of them. 500 without it. |
 | `--max-memory SIZE` | `TLOG_MAX_MEMORY` | How much memory tlog, the whole process, may take before it asks: `512M`, `2G`, `1.5G`, or bytes; `0` for no limit. See [Memory](#memory). |
+| `--no-cache` | `TLOG_CACHE=off` | Leave the cache alone: every file is read from the log, and nothing is kept. See [The cache](#the-cache). |
+| | `TLOG_CACHE` | The cache's folder, instead of the usual one. |
+| | `TLOG_CACHE_SIZE` | The most that the cache takes: `1G` without it, `0` for no limit. |
 | `-v`, `--version` | | Print the version. |
 | `-h`, `--help` | | Print the short help. |
 
@@ -765,6 +773,53 @@ Good to know for scripts:
   with looking. Only when that is a terminal and it takes longer than a moment. It is cleared before the output
   starts, and never goes into a file or a pipe.
 
+## The cache
+
+tlog keeps what it read of each log file in a cache, so that starting it again on the same files is quick: a file
+that didn't change is loaded from there, without reading or parsing its JSON, and of a file that grew only what was
+added is read. It's on by default.
+
+**Where it is:**
+
+| tlog runs as | The cache is in |
+| --- | --- |
+| root | `/var/cache/tlog` |
+| another user, on Linux | `$XDG_CACHE_HOME/tlog`, or `~/.cache/tlog` without it |
+| another user, on macOS | `~/Library/Caches/tlog` |
+| anyone, with `TLOG_CACHE=DIR` | `DIR` |
+
+**It holds log data**: the requests of the logs that were read, with their addresses, hosts, paths, agents and
+referrers. Its folder is made readable for its owner only (`0700`, the files `0600`), and tlog only uses a folder
+that belongs to the user it runs as and that nobody else can write in. Keep that in mind when the logs themselves
+may only be kept for a while: the cache keeps their requests until it's cleared, or until their file is gone.
+
+**Clearing it:** remove the folder, `sudo rm -r /var/cache/tlog` (or `rm -r ~/.cache/tlog`). tlog makes it again the
+next time.
+
+**Its size:** at most 1 GB together, or `TLOG_CACHE_SIZE` (`2G`, `500M`; `0` for no limit). After writing to it, tlog
+removes what's there of log files that are gone, and then what was used longest ago, until it's within that. It
+takes 48 bytes for each request, and each different text once for each file: 48 to 76 bytes a request in the logs it
+was measured on, so 300 to 480 MB for a log of 6.3 million requests.
+
+**Without it:** `--no-cache` or `TLOG_CACHE=off` leave it alone, for that run: nothing is read from it or written to
+it. When the folder can't be made or written, tlog says so once and goes on without it.
+
+Good to know:
+
+- One cache serves every filter and command: it has all requests of a file, and the filter (also `since:` and
+  `until:`) is applied while loading. So `tlog summary` after `tlog patterns -f status:4xx` loads from the cache too.
+- A file counts as the same when its device, inode, size, modification time and its first 4 KB are; it grew when
+  it's the same file, larger, and starts the same. Anything else (rotated, truncated, written over, replaced) is read
+  in full and written to the cache anew. A gzipped file is only ever the same or another one.
+- A cache file that's damaged, cut short or of another version of tlog is read from the log and written anew.
+- Standard input is never cached.
+- Two tlogs at once don't get in each other's way: a cache file is written in full under another name, and then
+  put in place.
+- The details of a request (`enter`, `r` for the raw line) are still read from the log file itself, also of a
+  gzipped one, so they show what's there now: when the file was rotated away, they're gone.
+- The memory that reading will take is estimated by what the cache knows: of a file it has, how many requests there
+  are, instead of how long its lines are.
+
 ## Memory
 
 tlog keeps the requests in memory, and a log server often has little to spare. So there is a limit, and tlog asks
@@ -782,7 +837,8 @@ memory that the tlog process takes, not only the requests it keeps.
 
 **Before reading**, tlog estimates the most that the process will take from the sizes of the files: of a gzipped
 file what it unpacks to, and not the files that `since:` leaves out. It counts how long the lines are in the start
-of the newest file, and takes about 100 bytes of memory for each request, plus 16 MB. That is an estimate: in the
+of the newest file, and takes about 100 bytes of memory for each request, plus 16 MB. Of a file that's in the
+[cache](#the-cache), the cache says how many requests it has. That is an estimate: in the
 logs it was measured on, what the process really took was between a fifth less and a third more. It is the most
 for a filter with other words than `since:`: how many requests those leave out isn't known before reading, so tlog
 may ask about a log that then takes far less. While reading it goes by what is really in use. When the estimate is
