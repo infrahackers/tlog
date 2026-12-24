@@ -12,7 +12,10 @@ func TestProgress(t *testing.T) {
 	view := all(log)
 	want, wantAll := FindKinds(log, view, nobody, nil)
 
-	// As it is: a quick round only tells that it's done.
+	// As it is: a round within ProgressEvery only tells that it's done. The interval is long here, because a
+	// slow machine under -race can take more than 100 ms.
+	progressEvery = time.Hour
+	defer func() { progressEvery = ProgressEvery }()
 	var reports []Progress
 	found, n := FindReporting(log, view, nobody, nil, func(p Progress) { reports = append(reports, p) })
 	if !reflect.DeepEqual(found, want) || n != wantAll {
@@ -24,7 +27,6 @@ func TestProgress(t *testing.T) {
 
 	// With every step told.
 	progressEvery = 0
-	defer func() { progressEvery = ProgressEvery }()
 	reports = nil
 	found, _ = FindReporting(log, view, nobody, nil, func(p Progress) { reports = append(reports, p) })
 	if !reflect.DeepEqual(found, want) {
