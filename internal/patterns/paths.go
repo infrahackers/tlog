@@ -213,10 +213,11 @@ func classify(path string) uint8 {
 	if traversal(lower) {
 		class |= pathAttack
 	}
-	for i := 0; i < len(lower) && class&pathAttack == 0; i++ {
+	for i := 0; i+1 < len(lower) && class&pathAttack == 0; i++ {
+		next := lower[i+1] // every part has three characters or more: the second one first, which is quicker
 		for _, p := range parts[lower[i]] {
 			// A probe path is one in the path itself, not in its query.
-			if strings.HasPrefix(lower[i:], p.text) && (p.class == pathAttack || i+len(p.text) <= len(bare)) {
+			if p.text[1] == next && strings.HasPrefix(lower[i:], p.text) && (p.class == pathAttack || i+len(p.text) <= len(bare)) {
 				class |= p.class
 			}
 		}

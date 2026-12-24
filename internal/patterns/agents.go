@@ -196,8 +196,6 @@ const OldBrowser = `MSIE ([1-9]|10)\.|Windows NT [1-5]\.|Windows 9[58]|Chrome/[1
 const NoAgent = `^-?$`
 
 var (
-	// oldBrowser is OldBrowser for an agent in lower case, which is much quicker than ignoring case.
-	oldBrowser = regexp.MustCompile(strings.ToLower(OldBrowser))
 	// selfNamed finds the name of something that calls itself a bot, a crawler or a spider.
 	selfNamed  = regexp.MustCompile(`(?i)[a-z0-9_.-]*(bot|crawl|spider|scrape)[a-z0-9_-]*`)
 	selfNaming = []string{"bot", "crawl", "spider", "scrape"}
@@ -247,8 +245,43 @@ func Recognise(agent string) (kind Kind, name, word string, ok bool) {
 			return OtherBot, name, name, true
 		}
 	}
-	if oldBrowser.MatchString(lower) {
+	if oldBrowser(lower) {
 		return OldBrowserKind, "old browsers", "~" + OldBrowser, true
 	}
 	return 0, "", "", false
+}
+
+// oldBrowser is OldBrowser for an agent in lower case, by hand: a regular expression over every different agent of
+// a log took a tenth of the time of Patterns. A test holds it to the regular expression.
+func oldBrowser(lower string) bool {
+	return after(lower, "msie ", func(s string) bool { return digitDot(s, '1', '9') || strings.HasPrefix(s, "10.") }) ||
+		after(lower, "windows nt ", func(s string) bool { return digitDot(s, '1', '5') }) ||
+		after(lower, "windows 9", func(s string) bool { return s != "" && (s[0] == '5' || s[0] == '8') }) ||
+		after(lower, "chrome/", func(s string) bool { return upTo(s, '7') }) ||
+		after(lower, "firefox/", func(s string) bool { return upTo(s, '5') }) ||
+		after(lower, "opera/", func(s string) bool { return digitDot(s, '1', '9') })
+}
+
+// after reports whether what follows word, at one of the places it's in, fits.
+func after(s, word string, fits func(rest string) bool) bool {
+	for {
+		i := strings.Index(s, word)
+		if i < 0 {
+			return false
+		}
+		s = s[i+len(word):]
+		if fits(s) {
+			return true
+		}
+	}
+}
+
+// digitDot reports whether s starts with a digit from low to high and a dot.
+func digitDot(s string, low, high byte) bool {
+	return len(s) >= 2 && s[0] >= low && s[0] <= high && s[1] == '.'
+}
+
+// upTo reports whether s starts with a number below (tens+1)*10, and a dot: [1-tens]?[0-9]\.
+func upTo(s string, tens byte) bool {
+	return digitDot(s, '0', '9') || len(s) >= 3 && s[0] >= '1' && s[0] <= tens && s[1] >= '0' && s[1] <= '9' && s[2] == '.'
 }
