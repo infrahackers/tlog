@@ -103,7 +103,17 @@ func (m *Model) patternsView() []string {
 			case scoreBar:
 				cells[j] = m.look.kind(f.Kind).Bold(false).Reverse(selected).Render(text)
 				if selected {
-					cells[j] = plain.Render(text) // a reversed bar is a hole in the row
+					// Reversed, a block would be a hole in the row. Reversed spaces in the kind's colour are a
+					// bar again, in whole cells.
+					filled := 0
+					for _, r := range text {
+						if r == '█' || r >= '▌' && r <= '▉' {
+							filled++
+						}
+					}
+					filled = max(filled, 1)
+					cells[j] = m.look.kind(f.Kind).Bold(false).Reverse(true).Render(strings.Repeat(" ", filled)) +
+						plain.Render(strings.Repeat(" ", c.width-filled))
 				}
 			case "Score":
 				cells[j] = quiet.Render(text)

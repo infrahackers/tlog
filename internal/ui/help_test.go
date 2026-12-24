@@ -176,12 +176,21 @@ func TestFindingsInFull(t *testing.T) {
 	lines := strings.Split(m.View().Content, "\n")
 	first := m.found[0]
 	// The first has the highest score, so a whole bar; the cursor is on it, and its kind keeps its colour.
-	if got := ansi.Strip(lines[5]); !strings.HasPrefix(got, "  "+fit(f1(first.Score), 4, true)+" █████ "+first.Kind.String()) {
+	if got := ansi.Strip(lines[5]); !strings.HasPrefix(got, "  "+fit(f1(first.Score), 4, true)+"       "+first.Kind.String()) {
 		t.Errorf("the first finding: %q", got)
 	}
-	if !strings.Contains(lines[5], m.look.kind(first.Kind).Reverse(true).Render(first.Kind.String())) {
-		t.Errorf("the kind on the cursor's row: %q", lines[5])
+	if !strings.Contains(lines[5], m.look.kind(first.Kind).Reverse(true).Render(first.Kind.String())) ||
+		!strings.Contains(lines[5], m.look.kind(first.Kind).Bold(false).Reverse(true).Render("     ")) {
+		t.Errorf("the kind and the bar on the cursor's row: %q", lines[5])
 	}
+	// Off the cursor's row the bar is of blocks.
+	press(m, "down")
+	lines = strings.Split(m.View().Content, "\n")
+	if got := ansi.Strip(lines[5]); !strings.HasPrefix(got, "  "+fit(f1(first.Score), 4, true)+" █████ "+first.Kind.String()) {
+		t.Errorf("the first finding, off the cursor: %q", got)
+	}
+	press(m, "up")
+	lines = strings.Split(m.View().Content, "\n")
 	if second := m.found[1]; !strings.Contains(lines[6], m.look.kind(second.Kind).Bold(false).Render(shareBar(int(second.Score*10), int(first.Score*10), scoreWidth))) ||
 		!strings.Contains(lines[6], muted.Render(fit(f1(second.Score), 5, true))) {
 		t.Errorf("the second finding: %q", lines[6])
