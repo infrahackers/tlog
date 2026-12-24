@@ -47,7 +47,7 @@ func putRecord(b []byte, when int64, took uint32, status uint16, kind Kind, offs
 type recorder struct {
 	texts *numbering
 	slots [1 << recorderBits]struct {
-		text string
+		hash [2]uint64
 		id   uint32
 	}
 	out []byte
@@ -61,13 +61,13 @@ func (rec *recorder) id(b []byte) uint32 {
 	if len(b) == 0 {
 		return 0
 	}
-	hash := maphash.Bytes(rec.texts.seeds[0], b)
-	slot := &rec.slots[hash&(1<<recorderBits-1)]
-	if slot.text == string(b) {
+	hash := rec.texts.hash(b)
+	slot := &rec.slots[hash[0]&(1<<recorderBits-1)]
+	if slot.id != 0 && slot.hash == hash {
 		return slot.id
 	}
 	id := rec.texts.id(b, hash)
-	slot.text, slot.id = string(b), id
+	slot.hash, slot.id = hash, id
 	return id
 }
 
@@ -97,9 +97,13 @@ type numbering struct {
 	err     error
 }
 
-// id is the number of a text; hash is its first hash.
-func (n *numbering) id(b []byte, hash uint64) uint32 {
-	key := [2]uint64{hash, maphash.Bytes(n.seeds[1], b)}
+// hash is what a text is known by.
+func (n *numbering) hash(b []byte) [2]uint64 {
+	return [2]uint64{maphash.Bytes(n.seeds[0], b), maphash.Bytes(n.seeds[1], b)}
+}
+
+// id is the number of a text, by its hash.
+func (n *numbering) id(b []byte, key [2]uint64) uint32 {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if id, ok := n.ids[key]; ok {
@@ -163,7 +167,7 @@ func (c *Cache) newBuilder(path string, id identity, gzipped, numbered bool) *bu
 func (b *builder) seed(cf *cached) {
 	for i := range uint32(cf.h.texts) {
 		text := cf.text(i + 1)
-		if b.texts.id(text, maphash.Bytes(b.texts.seeds[0], text)) != i+1 {
+		if b.texts.id(text, b.texts.hash(text)) != i+1 {
 			b.fail(errBadCache) // two texts the same: it wasn't written by tlog
 			return
 		}
@@ -334,9 +338,16 @@ func (b *builder) saveList(l *Log, requests *list, stamp uint32, local, seen []u
 		lengths[i] = uint32(len(l.Text(id)))
 	}
 	b.commit(end, skipped, lengths, func(write func([]byte)) {
+		buf = buf[:0]
 		for _, id := range texts {
-			write([]byte(l.Text(id)))
+			if text := l.Text(id); len(buf)+len(text) <= cap(buf) {
+				buf = append(buf, text...)
+			} else {
+				write(buf)
+				buf = append(buf[:0], text...)
+			}
 		}
+		write(buf)
 	})
 }
 
