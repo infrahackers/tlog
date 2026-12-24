@@ -282,7 +282,7 @@ A filter is a row of words. A request is shown when **all** words match it.
 | `path:` | The path, with wildcards. Case matters. | `path:/wp-*` `path:/.env` |
 | `method:` | The method, ignoring case. | `method:POST` |
 | `route:` | The router's name, with wildcards; `none` for requests that matched no route. | `route:shop-1` `route:none` |
-| `client:` | An address, a network, or `home` for your own addresses (`--home`). | `client:203.0.113.7` `client:203.0.113.0/24` `client:home` |
+| `client:` | An address, a network, or `home` for your own addresses (`--home`). An IPv4 address written as IPv6 is the IPv4 address, in the filter, in `--home` and in the log: `client:::ffff:203.0.113.7` is `client:203.0.113.7`, `::ffff:203.0.113.0/120` is `203.0.113.0/24`. | `client:203.0.113.7` `client:203.0.113.0/24` `client:home` |
 | `country:` | The client's country, one or several; `none` for an address without one. Needs a [country database](#countries). | `country:NL` `country:NL,DE` `country:none` |
 | `ua:` | Text in the user agent, ignoring case; `~` for a regular expression. | `ua:bot` `ua:~^python` |
 | `ref:` | Text in the referrer, ignoring case. | `ref:search` |

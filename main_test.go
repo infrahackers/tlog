@@ -85,6 +85,11 @@ func TestSummary(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
 	}
+	// The home address written as IPv6 is the same address.
+	_, mapped, _ := runMain("", "summary", "--home", "::ffff:"+sample.Home)
+	if mapped != out {
+		t.Errorf("with --home ::ffff:%s:\n%s", sample.Home, mapped)
+	}
 	_, out, _ = runMain("", "summary", "--filter=status:599")
 	if !strings.Contains(out, "No requests.") {
 		t.Error(out)

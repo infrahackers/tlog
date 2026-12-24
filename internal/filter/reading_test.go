@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/sample"
@@ -153,5 +154,49 @@ func TestWithin(t *testing.T) {
 	}
 	if got := must(Parse(`since:2h  Status:4xx kind:"AI crawler" -ua:"a b" until:1h x`, now, home)).ReadingWords(); got != `Status:4xx '-ua:a b' x` {
 		t.Errorf("%q", got)
+	}
+}
+
+// An IPv4 address written as IPv6, in the filter or in the log, is the IPv4 address, also while reading and while
+// loading from the cache.
+func TestReadingMapped(t *testing.T) {
+	t.Parallel()
+	day := now.AddDate(0, 0, -1)
+	rng := rand.New(rand.NewPCG(5, 5))
+	var lines []string
+	for i, c := range []string{"203.0.113.7", "::ffff:203.0.113.7", "203.0.113.9", "::ffff:203.0.113.200", "198.51.100.1", "2001:db8::7"} {
+		for j := range i + 1 {
+			lines = append(lines, sample.Line(day.Add(time.Duration(10*i+j)*time.Second), c, "www.example.org", "web1", "GET", "/", 200,
+				"Mozilla/5.0", "", rng))
+		}
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "access.log")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache := logs.NewCache(filepath.Join(dir, "cache"), 0)
+	for text, want := range map[string]int{
+		"client:203.0.113.7": 3, "client:::ffff:203.0.113.7": 3, "client:::ffff:203.0.113.0/120": 10,
+		"client:203.0.113.0/24": 10, "-client:::ffff:203.0.113.7": 18, "-client:::ffff:203.0.113.0/120": 11,
+		"client:home": 3, "-client:home": 18,
+	} {
+		f, err := Parse(text, now, must(ParseNetworks("::ffff:203.0.113.7")))
+		if err != nil {
+			t.Fatalf("%q: %v", text, err)
+		}
+		for _, round := range []string{"without the cache", "into the cache", "from the cache"} {
+			options := logs.Options{Keep: f.Reading(nil), Kept: f.ReadingWords()}
+			if round != "without the cache" {
+				options.Cache = cache
+			}
+			log, err := logs.Read([]logs.Input{{Path: path}}, nil, options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if log.Len() != want || len(f.On(log).All()) != want {
+				t.Errorf("%q, %s: %d requests read, %d match, not %d", text, round, log.Len(), len(f.On(log).All()), want)
+			}
+		}
 	}
 }
