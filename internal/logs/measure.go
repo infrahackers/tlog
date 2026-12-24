@@ -17,6 +17,9 @@ type Sizes struct {
 	Line int64
 	// Unknown means standard input is among them, whose size nobody knows.
 	Unknown bool
+	// Requests is how many requests the cache has of them, and Cached how many of the Bytes those are: what's
+	// cached is counted by its requests, the rest by its size.
+	Requests, Cached int64
 }
 
 const (
@@ -38,7 +41,7 @@ func (s Sizes) Memory() int64 {
 	if line <= 0 {
 		line = usualLine
 	}
-	return BaseBytes + s.Bytes/line*RequestBytes
+	return BaseBytes + (s.Requests+max(s.Bytes-s.Cached, 0)/line)*RequestBytes
 }
 
 // Measure looks at how much there is to read in inputs, without reading them: the sizes of the files, and of
@@ -48,7 +51,10 @@ func (s Sizes) Memory() int64 {
 // A gzipped file says its unpacked size modulo 4 GB. Which multiple of 4 GB to add is taken from what a log
 // usually unpacks to (gzFactor times its size), so a file that unpacks to more than 4 GB is counted as about
 // that, and a small one as exactly what it says.
-func Measure(inputs []Input, since int64) Sizes {
+func Measure(inputs []Input, since int64) Sizes { return MeasureWith(inputs, since, nil) }
+
+// MeasureWith is Measure, with what the cache knows: of a file that it has, how many requests it has of it.
+func MeasureWith(inputs []Input, since int64, cache *Cache) Sizes {
 	var sizes Sizes
 	sample := -1
 	for i, in := range inputs {
@@ -73,6 +79,13 @@ func Measure(inputs []Input, since int64) Sizes {
 		}
 		sizes.Files++
 		sizes.Bytes += size
+		if records, end, ok := cache.known(in, info); ok {
+			if in.gzipped() {
+				end = size // all of it
+			}
+			sizes.Requests += records
+			sizes.Cached += end
+		}
 		// The newest file that isn't gzipped is the best one to count lines in; the inputs are oldest first.
 		if size > 0 && (sample < 0 || !in.gzipped() || inputs[sample].gzipped()) {
 			sample = i

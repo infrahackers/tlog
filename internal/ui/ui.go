@@ -58,6 +58,8 @@ type Config struct {
 	Notice    string
 	// Memory is how much memory may be used before the browser asks; no Bytes for no limit.
 	Memory memory.Limit
+	// Cache keeps what was read of the files for the next time; nil for none.
+	Cache *logs.Cache
 }
 
 type tab int
@@ -319,7 +321,7 @@ func (m *Model) load() tea.Cmd {
 	applyLimit(m.cfg.Memory) // again, after a round that was let past it
 	ch := make(chan tea.Msg, 64)
 	watch := &guard{limit: m.cfg.Memory, load: id, ch: ch, ctx: ctx}
-	resolve, stdin := m.cfg.Inputs, m.cfg.Stdin
+	resolve, stdin, cache := m.cfg.Inputs, m.cfg.Stdin, m.cfg.Cache
 	go func() {
 		defer close(ch)
 		inputs, err := resolve()
@@ -332,10 +334,10 @@ func (m *Model) load() tea.Cmd {
 			since, keep, kept = 0, nil, ""
 			ch <- pipedMsg{id}
 		}
-		if !watch.before(inputs, since) {
+		if !watch.before(inputs, since, cache) {
 			return // another round reads less, or tlog ends
 		}
-		options := logs.Options{Since: since, Keep: keep, Kept: kept, Context: ctx, Country: country, Progress: func(p logs.Progress) {
+		options := logs.Options{Since: since, Keep: keep, Kept: kept, Context: ctx, Country: country, Cache: cache, Progress: func(p logs.Progress) {
 			select {
 			case ch <- progressMsg{id, Reading(p), ReadShare(p)}:
 			default:
@@ -598,6 +600,9 @@ func (m *Model) loaded(msg loadedMsg) tea.Cmd {
 	}
 	m.log, m.read, m.unlimited = msg.log, true, msg.free
 	notes := msg.log.Notes
+	if warning := m.cfg.Cache.Warning(); warning != "" {
+		notes = append(slices.Clone(notes), warning)
+	}
 	if m.cfg.Notice != "" {
 		notes = append(slices.Clone(notes), m.cfg.Notice)
 		m.cfg.Notice = "" // said once

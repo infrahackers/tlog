@@ -2,6 +2,7 @@ package patterns
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -480,6 +481,25 @@ func TestAgentsAndOddRequests(t *testing.T) {
 	}
 	if got := find(ManyAgents, rotating[1:]...); got != nil {
 		t.Errorf("one fewer: %+v", got)
+	}
+	// Whatever numbers the texts got, which depends on the order they were first seen in (another order of
+	// reading, or a cache), the same is found: also when their numbers would give them few bits.
+	byNumber := func(id uint32) uint64 { return uint64(id) * 0x9e3779b97f4a7c15 >> 58 }
+	var placed []logs.Record
+	few := map[uint64]bool{}
+	for _, r := range rotating {
+		for k := 0; ; k++ {
+			try := append(slices.Clone(placed), r)
+			if bit := byNumber(logs.Of(try...).Strings.ID(r.Agent)); few[bit] || len(few) < 5 {
+				few[bit], placed = true, try
+				break
+			}
+			// Another text first, so that the agent gets the next number.
+			placed = append(placed, request(1000+len(placed), "198.51.100.1", "GET", fmt.Sprintf("/page/%d", len(placed)), 200, browser))
+		}
+	}
+	if got := find(ManyAgents, placed...); len(few) >= AgentCount*6/10 || len(got) != 1 || got[0].Who != "203.0.113.5" {
+		t.Errorf("agents with %d bits by their numbers: %+v", len(few), got)
 	}
 	// Methods: the usual ones aren't odd, in any case.
 	var methods []logs.Record

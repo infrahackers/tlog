@@ -189,6 +189,7 @@ type read struct {
 	end      int64 // where its last whole line ends
 	skipped  int
 	traefik  bool
+	records  []byte // all of its requests, for the cache file that's made of the input; nil when none is
 }
 
 // lines reads the lines of a block that starts at base of its input. A line longer than MaxLine is skipped, and
@@ -252,6 +253,21 @@ type source struct {
 	note  string
 	err   error
 	older bool
+
+	// The cache: save is set when a cache file is to be written of it, path is its absolute path and ident what
+	// it was when reading started. build, when not nil, makes that file as it's read; without one, it's made
+	// from its list after reading. loaded is the cache file it was loaded from, "" for none, and bad is set
+	// when a request in it turned out to be wrong. loads is held while a cache file's texts are read and its
+	// requests handed out: they're in memory until the readers are done with them, so one file at a time, which
+	// keeps all readers busy all the same.
+	cache  *Cache
+	save   bool
+	path   string
+	ident  identity
+	build  *builder
+	loaded string
+	bad    atomic.Bool
+	loads  chan struct{}
 }
 
 // done takes what a block held; the blocks before it may still be busy.
@@ -270,6 +286,13 @@ func (s *source) done(seq int, result read) {
 		delete(s.waiting, s.next)
 		s.next++
 		s.add(result.requests...)
+		if result.records != nil {
+			if s.build != nil {
+				s.build.write(result.records)
+			}
+			records := result.records[:0]
+			recordBuffers.Put(&records)
+		}
 		s.end = max(s.end, result.end)
 		s.skipped += result.skipped
 		s.traefik = s.traefik || result.traefik
@@ -313,6 +336,8 @@ type Options struct {
 	// goroutine.
 	Over func() bool
 	Ask  func(Progress) Decision
+	// Cache, when not nil, keeps what's read of each file, to be loaded from there the next time: see Cache.
+	Cache *Cache
 }
 
 // Decision is what to do when reading takes more memory than it may.
@@ -339,6 +364,8 @@ type block struct {
 	seq    int
 	base   int64
 	data   []byte
+	// loading, when not nil, is the cache file whose requests data is; else data is lines.
+	loading *loading
 }
 
 // Read reads the inputs into one log. The inputs are read several at a time, in blocks of lines that as many
@@ -374,10 +401,31 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 			if options.Keep != nil {
 				p.keep = options.Keep()
 			}
+			recorders := map[*builder]*recorder{} // of the cache files being made, each with what this reader saw
 			for b := range work {
 				out := *batches.Get().(*[]Request)
-				result := p.lines(b.data, b.source.index, b.base, b.source.growing, out[:0])
-				recycle(b.data)
+				var result read
+				if b.loading != nil {
+					result = p.records(b.data, b.source.index, b.loading, out[:0])
+					recycleLoad(b.data)
+				} else {
+					p.rec = nil
+					if bl := b.source.build; bl != nil {
+						if p.rec = recorders[bl]; p.rec == nil {
+							if len(recorders) >= 2*procs {
+								clear(recorders) // of files that are done by now, mostly
+							}
+							p.rec = &recorder{texts: bl.texts}
+							recorders[bl] = p.rec
+						}
+						p.rec.out = (*recordBuffers.Get().(*[]byte))[:0]
+					}
+					result = p.lines(b.data, b.source.index, b.base, b.source.growing, out[:0])
+					if p.rec != nil {
+						result.records, p.rec.out = p.rec.out, nil
+					}
+					recycle(b.data)
+				}
 				total.Add(int64(len(result.requests)))
 				b.source.done(b.seq, result)
 			}
@@ -434,8 +482,26 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 		}
 	}
 	limit := make(chan struct{}, procs)
+	// Without anything left out while reading, a file's cache file is made from its list afterwards; else as it's
+	// read, with every request.
+	whole := options.Since == 0 && options.Until == 0 && options.Keep == nil
+	cache := options.Cache
+	if !cache.ready() {
+		cache = nil
+	}
+	loads := make(chan struct{}, 1)
+	defer func() {
+		for _, s := range sources {
+			if s != nil && s.build != nil {
+				s.build.discard()
+			}
+		}
+	}()
 	for i, in := range inputs {
 		sources[i] = &source{index: i, growing: !in.Stdin() && !in.gzipped(), gate: &gate, handed: handed}
+		if !in.Stdin() {
+			sources[i].cache, sources[i].loads = cache, loads
+		}
 		if options.Progress != nil || watched {
 			sources[i].counted = &bytesRead
 		}
@@ -444,7 +510,7 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 			defer readers.Done()
 			limit <- struct{}{}
 			defer func() { <-limit }()
-			sources[i].read(ctx, in, stdin, options.Since, work)
+			sources[i].read(ctx, in, stdin, options.Since, whole, work)
 			if options.Progress != nil || watched {
 				// What wasn't read of it (left out for since:, gone, cut short) counts as done.
 				bytesRead.Add(max(sizes[i]-sources[i].bytes, 0))
@@ -483,16 +549,28 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 	workers.Wait()
 	beforeDone()
 	ticking()
+	if options.Progress != nil && outer.Err() == nil {
+		// Once more, with all requests: the readers can still be busy when the last input is told to be done,
+		// which loading from the cache nearly always is.
+		mu.Lock()
+		report()
+		mu.Unlock()
+	}
 	if err := outer.Err(); err != nil {
 		return nil, err
 	}
 	// Stopped is a log that misses something: when the answer came after the last line was read, it's whole.
 	log.Stopped = stoppedEarly.Load() && slices.ContainsFunc(sources, func(s *source) bool { return s.cut })
 
-	for i, s := range sources {
+	for _, s := range sources {
 		if s.err != nil {
 			return nil, s.err
 		}
+	}
+	if cache != nil && !log.Stopped {
+		saveCaches(log, sources, whole, cache)
+	}
+	for i, s := range sources {
 		log.Skipped += s.skipped
 		log.Routes = log.Routes || s.traefik
 		if s.older {
@@ -524,8 +602,9 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 	return log, nil
 }
 
-// read reads one input, handing its blocks to the readers.
-func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int64, work chan<- block) {
+// read reads one input, handing its blocks to the readers: from its cache file, as far as that has it, and the
+// rest from the input.
+func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int64, whole bool, work chan<- block) {
 	if ctx.Err() != nil {
 		s.cut = true
 		return
@@ -533,6 +612,8 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 	name := in.Path
 	var reader io.Reader
 	var file *os.File
+	seq := 0
+	start := int64(0) // where reading starts: after what the cache file had
 	if in.Stdin() {
 		name = "standard input"
 		s.stdin = &spool{}
@@ -564,6 +645,18 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 		}
 		defer f.Close()
 		file, reader = f, f
+		if s.cache != nil {
+			var done bool
+			if start, done = s.fromCache(ctx, f, in, whole, work, &seq); done {
+				return
+			}
+			if start > 0 {
+				if _, err := f.Seek(start, io.SeekStart); err != nil {
+					s.err = fmt.Errorf("%s: %w", name, err)
+					return
+				}
+			}
+		}
 		if s.counted != nil {
 			reader = &counter{r: f, source: s}
 		}
@@ -577,8 +670,7 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 			reader = z
 		}
 	}
-	seq := 0
-	past, skipped, err := cut(reader, 0, func(base int64, data []byte) error {
+	past, skipped, err := cut(reader, start, func(base int64, data []byte) error {
 		if base+int64(len(data)) > maxSize {
 			return errTooLarge
 		}
@@ -589,7 +681,7 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 			return err
 		}
 		select {
-		case work <- block{s, seq, base, data}:
+		case work <- block{source: s, seq: seq, base: base, data: data}:
 			seq++
 			return nil
 		case <-ctx.Done():

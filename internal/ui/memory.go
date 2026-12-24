@@ -97,12 +97,13 @@ func (g *guard) ask(during bool, text string) (answer, bool) {
 	}
 }
 
-// before asks, when reading the inputs would take more than the limit, whether to read them; false for no.
-func (g *guard) before(inputs []logs.Input, since int64) bool {
+// before asks, when reading the inputs would take more than the limit, whether to read them; false for no. What
+// the cache has of them is counted by its requests.
+func (g *guard) before(inputs []logs.Input, since int64, cache *logs.Cache) bool {
 	if g.limit.Bytes <= 0 {
 		return true
 	}
-	sizes := logs.Measure(inputs, since)
+	sizes := logs.MeasureWith(inputs, since, cache)
 	if sizes.Files == 0 || !g.limit.Over(sizes.Memory()) {
 		return true
 	}

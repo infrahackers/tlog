@@ -19,11 +19,14 @@ import (
 	"github.com/infrahackers/tlog/internal/sample"
 )
 
-// The tests don't depend on a country database that the machine they run on may have.
+// The tests don't depend on a country database that the machine they run on may have, or on a cache.
 func TestMain(m *testing.M) {
 	geo.DefaultPath = ""
 	os.Unsetenv("TLOG_GEOIP")
 	os.Unsetenv("TLOG_MAX_MEMORY")
+	// Never the user's own cache: the tests that are about it have one of their own.
+	os.Setenv("TLOG_CACHE", "off")
+	os.Unsetenv("TLOG_CACHE_SIZE")
 	applyLimit = func(memory.Limit) {} // the limit of a test isn't one for the tests themselves
 	liftLimit = func() {}
 	console = nobody // not the terminal that the tests are run from
