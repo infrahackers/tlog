@@ -362,6 +362,7 @@ func (m *Model) View() tea.View {
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	v.WindowTitle = "tlog — " + m.cfg.Name
+	v.ProgressBar = m.progressBar()
 	return v
 }
 

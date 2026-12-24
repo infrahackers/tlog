@@ -100,8 +100,9 @@ func (l *list) show(rows, height int) {
 type (
 	pipedMsg    struct{ load int } // standard input is among what's read
 	progressMsg struct {
-		load int
-		text string
+		load  int
+		text  string
+		share int // how much is read, in percents, or unknown
 	}
 	loadedMsg struct {
 		load int
@@ -127,6 +128,7 @@ type (
 	lookingMsg struct { // how far looking for patterns is
 		gen, find int
 		text      string
+		share     int // how much is done, in percents, or unknown
 	}
 	patternsMsg struct {
 		gen   int
@@ -200,6 +202,8 @@ type Model struct {
 	foundOf    int    // the filter that the findings that show were found for, counted from 1
 	findID     int    // the round of looking for patterns that's the newest
 	looking    string // how far that round is, once it takes long enough to tell
+	lookShare  int    // and in percents, or unknown
+	readShare  int    // how much of the log is read, in percents, or unknown
 	foundList  list
 	foundAll   int  // how many findings there are of every kind, where kind: words show some
 	help       bool // the help shows, in place of the lists
@@ -295,7 +299,7 @@ func (m *Model) load() tea.Cmd {
 	m.loading = true
 	m.loadID++
 	id := m.loadID
-	m.status = "reading…"
+	m.status, m.readShare = "reading…", unknown
 	m.log, m.view, m.matcher, m.summary, m.fits = nil, nil, nil, summary.Summary{}, Fits{}
 	m.groups, m.groupCount, m.groupsGen = nil, 0, -1
 	m.loadSince, m.loadKept = 0, ""
@@ -331,7 +335,7 @@ func (m *Model) load() tea.Cmd {
 		}
 		options := logs.Options{Since: since, Keep: keep, Kept: kept, Context: ctx, Country: country, Progress: func(p logs.Progress) {
 			select {
-			case ch <- progressMsg{id, Reading(p)}:
+			case ch <- progressMsg{id, Reading(p), ReadShare(p)}:
 			default:
 			}
 		}}
@@ -403,7 +407,7 @@ func (m *Model) findPatterns() tea.Cmd {
 		defer log.Reading()()
 		found, all := findKinds(log, view, isHome, chosen, func(p patterns.Progress) {
 			select { // how far it is can be missed, what's found can't
-			case ch <- lookingMsg{gen, id, Looking(p)}:
+			case ch <- lookingMsg{gen, id, Looking(p), LookShare(p)}:
 			default:
 			}
 		})
@@ -496,7 +500,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case progressMsg:
 		if msg.load == m.loadID && m.ask == nil {
-			m.status = msg.text
+			m.status, m.readShare = msg.text, msg.share
 		}
 		return m, nil
 	case askMsg:
@@ -526,7 +530,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case lookingMsg:
 		if msg.gen == m.gen && msg.find == m.findID {
-			m.looking = msg.text
+			m.looking, m.lookShare = msg.text, msg.share
 		}
 		return m, nil
 	case patternsMsg:
