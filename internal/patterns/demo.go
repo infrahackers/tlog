@@ -192,3 +192,25 @@ func Demo(until time.Time, seed uint64) []string {
 	}
 	return lines
 }
+
+// Scanners is made-up requests, oldest first, of n scanners that have nothing to do with each other, and of one
+// address that tries a login: n+1 findings, for trying out what happens with more of them than are shown. Each
+// scanner has a /32 of its own in 3fff::/20, the IPv6 documentation range that has that many.
+func Scanners(until time.Time, n int) []string {
+	rng := rand.New(rand.NewPCG(1, 1))
+	shop, browser := sample.Hosts[0], sample.Agents[0]
+	start := until.Add(-time.Duration(n+20) * time.Second)
+	var out []string
+	for i := range n {
+		// The first asks for the most, so that the order of their scores is known.
+		for j := range 3 + (n-i)/100 {
+			when := start.Add(time.Duration(i)*time.Second + time.Duration(j)*time.Millisecond)
+			out = append(out, sample.Line(when, fmt.Sprintf("3fff:%x::1", i+1), shop[0], shop[1], "GET", "/.env", 404, browser, "", rng))
+		}
+	}
+	for i := range 12 {
+		when := start.Add(time.Duration(n)*time.Second + time.Duration(i)*time.Second)
+		out = append(out, sample.Line(when, "203.0.113.80", shop[0], shop[1], "POST", "/login", 401, browser, "", rng))
+	}
+	return out
+}

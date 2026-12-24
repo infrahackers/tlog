@@ -113,7 +113,7 @@ const (
 	AddressHostMin = 10 // this many requests to one address as host
 	// TogetherBonus is how much more a finding about a network scores than one about a single address.
 	TogetherBonus = 1.2
-	// Limit is how many findings are kept at most.
+	// Limit is how many findings are given at most, the highest scores, unless another number is asked for.
 	Limit = 500
 )
 
@@ -214,7 +214,7 @@ func Find(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
 }
 
 // FindKinds is Find for the kinds that a filter's kind: words leave in. all is how many findings there are of
-// every kind.
+// every kind, also when that's more than are given.
 func FindKinds(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter) (found []Finding, all int) {
 	return FindReporting(log, view, isHome, chosen, nil)
 }
@@ -223,14 +223,32 @@ func FindKinds(log *logs.Log, view []uint32, isHome func(string) bool, chosen *f
 // the goroutine it's called in, and once more when it's done. A nil report is told nothing.
 func FindReporting(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter,
 	report func(Progress)) (found []Finding, all int) {
+	found, counts := FindUpTo(log, view, isHome, chosen, Limit, report)
+	return found, counts.All
+}
+
+// Counts is how many findings there are, whatever number of them is given.
+type Counts struct {
+	All    int // of every kind
+	Chosen int // of the kinds that the filter's kind: words leave in; all of them without such words
+}
+
+// FindUpTo is FindReporting that gives at most limit findings, the highest scores; all of them with a limit of 0.
+// The counts are of all there are, so that leaving some out is never silent.
+func FindUpTo(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter, limit int,
+	report func(Progress)) (found []Finding, counts Counts) {
 	p := newProgress(report, len(view))
 	defer p.end()
 	found = findAll(log, view, isHome, p)
-	all = min(len(found), Limit)
+	counts.All = len(found)
 	if chosen != nil && chosen.HasKinds() {
 		found = slices.DeleteFunc(found, func(f Finding) bool { return !chosen.Kind(f.Kind.String()) })
 	}
-	return found[:min(len(found), Limit)], all
+	counts.Chosen = len(found)
+	if limit > 0 {
+		found = found[:min(len(found), limit)]
+	}
+	return found, counts
 }
 
 func init() {

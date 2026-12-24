@@ -132,10 +132,14 @@ func countryName(countries *geo.Countries, code string) string {
 }
 
 // printPatterns prints the findings with at least a score, a line each: the score, the kind, who, the country
-// (when there's a country database: credit is whose data that is), when it was last seen, and why.
-func printPatterns(out io.Writer, found []patterns.Finding, least float64, credit string) error {
+// (when there's a country database: credit is whose data that is), when it was last seen, and why. At most limit
+// of them, the highest scores, and all with a limit of 0: left is how many that leaves out.
+func printPatterns(out io.Writer, found []patterns.Finding, least float64, limit int, credit string) (left int, err error) {
 	w := bufio.NewWriter(out)
 	found = slices.DeleteFunc(slices.Clone(found), func(f patterns.Finding) bool { return f.Score < least })
+	if limit > 0 && len(found) > limit {
+		left, found = len(found)-limit, found[:limit]
+	}
 	width := 0
 	for _, f := range found {
 		width = max(width, len(ui.Clean(f.Who)))
@@ -151,5 +155,5 @@ func printPatterns(out io.Writer, found []patterns.Finding, least float64, credi
 	if credit != "" && len(found) > 0 {
 		fmt.Fprintln(w, credit)
 	}
-	return w.Flush()
+	return left, w.Flush()
 }

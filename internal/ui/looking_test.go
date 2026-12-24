@@ -30,7 +30,7 @@ func slowFind(t *testing.T) (started, release chan struct{}) {
 	started, release = make(chan struct{}, 8), make(chan struct{})
 	real := findKinds
 	findKinds = func(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter,
-		report func(patterns.Progress)) ([]patterns.Finding, int) {
+		report func(patterns.Progress)) ([]patterns.Finding, patterns.Counts) {
 		report(patterns.Progress{Done: 42, Total: 100, Pass: "rates of hosts and clients"})
 		started <- struct{}{}
 		<-release

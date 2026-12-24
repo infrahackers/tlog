@@ -593,3 +593,51 @@ func TestPatternsOfAKind(t *testing.T) {
 		t.Error(out)
 	}
 }
+
+// More findings than patterns prints: it says so, beside the findings, and --limit chooses how many.
+func TestPatternsLimit(t *testing.T) {
+	dir := t.TempDir()
+	lines := patterns.Scanners(time.Date(2026, 12, 23, 12, 17, 0, 0, time.UTC), 600)
+	if err := os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args  []string
+		lines int
+		note  string
+	}{
+		{nil, 500, "tlog: the 500 findings with the highest scores, of 601: --limit 0 prints them all\n"},
+		{[]string{"--limit", "0"}, 601, ""},
+		{[]string{"--limit=10"}, 10, "tlog: the 10 findings with the highest scores, of 601: --limit 0 prints them all\n"},
+		{[]string{"--limit", "601"}, 601, ""},
+		{[]string{"--limit", "5000"}, 601, ""},
+		// With --min-score: of the findings that score that much.
+		{[]string{"--limit", "10", "--min-score", "25"}, 10, "tlog: the 10 findings with the highest scores, of 101: --limit 0 prints them all\n"},
+		{[]string{"--min-score", "25"}, 101, ""},
+		{[]string{"--limit", "0", "--min-score", "25"}, 101, ""},
+		// With kind: words: of the findings of those kinds.
+		{[]string{"-f", "kind:scanner"}, 500, "tlog: the 500 findings with the highest scores, of 600: --limit 0 prints them all\n"},
+		{[]string{"-f", "kind:login-attempts", "--limit", "1"}, 1, ""},
+		{[]string{"-f", "kind:scanner,login-attempts", "--limit", "600"}, 600, "tlog: the 600 findings with the highest scores, of 601: --limit 0 prints them all\n"},
+	} {
+		code, out, errOut := runMain("", append(append([]string{"patterns"}, c.args...), dir)...)
+		if n := strings.Count(out, "\n"); code != 0 || n != c.lines || errOut != c.note {
+			t.Errorf("%v: %d, %d findings, %q", c.args, code, n, errOut)
+		}
+		// Every line is a finding, the highest score first: the note isn't among them.
+		for i, line := range strings.Split(strings.TrimSpace(out), "\n") {
+			if fields := strings.Fields(line); len(fields) < 5 || fields[1] != "scanner" && fields[1] != "login" {
+				t.Fatalf("%v: line %d: %q", c.args, i, line)
+			}
+		}
+		if !strings.HasPrefix(out, " 25.6  scanner         3fff:1::1 ") && c.args[len(c.args)-1] != "1" {
+			t.Errorf("%v: the first is %q", c.args, strings.SplitN(out, "\n", 2)[0])
+		}
+	}
+	for _, args := range [][]string{{"patterns", "--limit", "-1"}, {"patterns", "--limit", "many"}, {"patterns", "--limit"},
+		{"summary", "--limit", "5"}, {"--limit", "5"}} {
+		if code, _, errOut := runMain("", append(args, dir)...); code != 2 || !strings.Contains(errOut, "--limit") {
+			t.Errorf("%v: %d %q", args, code, errOut)
+		}
+	}
+}

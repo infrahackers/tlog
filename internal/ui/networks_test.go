@@ -1,9 +1,14 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/infrahackers/tlog/internal/patterns"
 
 	"github.com/infrahackers/tlog/internal/summary"
 )
@@ -95,3 +100,47 @@ func TestWiderNetworks(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// More findings than the list holds: the title says how many there are, also of the kinds that are asked for.
+func TestMoreFindingsThanShown(t *testing.T) {
+	t.Parallel()
+	many := func(folder string, _, _ int, today time.Time, _ uint64) error {
+		lines := patterns.Scanners(today, patterns.Limit+100)
+		return os.WriteFile(filepath.Join(folder, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+	}
+	m, _ := browserOn(t, "", many)
+	press(m, "p")
+	title := func() string { return strings.Split(screen(m), "\n")[3] }
+	if got := title(); len(m.found) != patterns.Limit || m.foundChosen != patterns.Limit+101 ||
+		!strings.HasPrefix(got, " Patterns · 500 of 601 findings, the highest scores · ") {
+		t.Errorf("%d of %d: %q", len(m.found), m.foundChosen, got)
+	}
+	// The last of the list is the last of those that are shown.
+	press(m, "end")
+	if m.foundList.cursor != patterns.Limit-1 {
+		t.Errorf("the cursor is at %d", m.foundList.cursor)
+	}
+	// With kind: words it's of what those leave: one of the 601 is a login attempt.
+	press(m, "f")
+	typeText(m, "kind:scanner")
+	press(m, "enter")
+	run(m, nil)
+	if m.tab != tabPatterns {
+		press(m, "p")
+	}
+	if got := title(); len(m.found) != patterns.Limit || m.foundChosen != patterns.Limit+100 || m.foundAll != patterns.Limit+101 ||
+		!strings.HasPrefix(got, " Patterns · 500 of 600 findings of kind:scanner, the highest scores") {
+		t.Errorf("%d of %d of %d: %q", len(m.found), m.foundChosen, m.foundAll, got)
+	}
+	// Kinds that fit: the title as it always was.
+	press(m, "x", "f")
+	typeText(m, "kind:login-attempts")
+	press(m, "enter")
+	run(m, nil)
+	if m.tab != tabPatterns {
+		press(m, "p")
+	}
+	if got := title(); len(m.found) != 1 || !strings.HasPrefix(got, " Patterns · 1 of 601 findings, kind:login-attempts") {
+		t.Errorf("%d: %q", len(m.found), got)
+	}
+}

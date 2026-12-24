@@ -223,3 +223,47 @@ func TestRangesAreLookedUpOnce(t *testing.T) {
 		t.Errorf("nobody: %+v", got)
 	}
 }
+
+// More findings than are given: how many there are is told, of every kind and of the kinds that were asked for.
+func TestMoreThanTheLimit(t *testing.T) {
+	log := logOf(t, Scanners(noon, Limit+100))
+	view := all(log)
+	if found := Find(log, view, nobody); len(found) != Limit || found[0].Kind != Scanner || found[0].Who != "3fff:1::1" {
+		t.Errorf("Find: %d findings, the first %+v", len(found), found[0])
+	}
+	if found, n := FindKinds(log, view, nobody, nil); len(found) != Limit || n != Limit+101 {
+		t.Errorf("FindKinds: %d of %d", len(found), n)
+	}
+	scanners, err := filter.Parse("kind:scanner", noon, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logins, _ := filter.Parse("kind:login-attempts", noon, nil)
+	for _, c := range []struct {
+		chosen *filter.Filter
+		limit  int
+		found  int
+		counts Counts
+	}{
+		{nil, 0, Limit + 101, Counts{Limit + 101, Limit + 101}}, {nil, Limit, Limit, Counts{Limit + 101, Limit + 101}},
+		{nil, 10, 10, Counts{Limit + 101, Limit + 101}}, {nil, 5000, Limit + 101, Counts{Limit + 101, Limit + 101}},
+		{scanners, 0, Limit + 100, Counts{Limit + 101, Limit + 100}}, {scanners, Limit, Limit, Counts{Limit + 101, Limit + 100}},
+		{logins, 10, 1, Counts{Limit + 101, 1}}, {logins, 0, 1, Counts{Limit + 101, 1}},
+	} {
+		found, counts := FindUpTo(log, view, nobody, c.chosen, c.limit, nil)
+		if len(found) != c.found || counts != c.counts {
+			t.Errorf("limit %d: %d findings, %+v", c.limit, len(found), counts)
+		}
+		for i := range found {
+			if i > 0 && found[i].Score > found[i-1].Score {
+				t.Fatalf("limit %d: finding %d scores more than the one before", c.limit, i)
+			}
+		}
+	}
+	// Each scanner is by itself: they're a /32 apart.
+	for _, f := range Find(log, view, nobody) {
+		if f.Addresses != 1 {
+			t.Fatalf("%+v", f)
+		}
+	}
+}
