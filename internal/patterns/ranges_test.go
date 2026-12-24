@@ -27,9 +27,12 @@ func visits(seconds int, client string, n int) (out []logs.Record) {
 	return out
 }
 
-func together4(clients ...string) (out []logs.Record) {
+func together4(clients ...string) []logs.Record { return apart(10, clients...) }
+
+// apart is clients that each probe a little, the one this many seconds after the other.
+func apart(seconds int, clients ...string) (out []logs.Record) {
 	for i, client := range clients {
-		out = append(out, probes(i*10, client)...)
+		out = append(out, probes(i*seconds, client)...)
 	}
 	return out
 }
@@ -53,8 +56,10 @@ func TestWiderRanges(t *testing.T) {
 		"a /24": {together4("198.18.1.1", "198.18.1.2", "198.18.1.3"),
 			[]string{"198.18.1.0/24: 3 addresses: " + fmt.Sprintf(why, 6, "21 s")}},
 		// One in each /24 of a /20: that /20, and not the /16 it's in.
-		"a /20": {together4("198.18.1.1", "198.18.2.1", "198.18.15.1"),
-			[]string{"198.18.0.0/20: 3 networks, 3 addresses: " + fmt.Sprintf(why, 6, "21 s")}},
+		"a /20": {together4("198.18.1.1", "198.18.2.1", "198.18.15.1", "198.18.9.1"),
+			[]string{"198.18.0.0/20: 4 networks, 4 addresses: " + fmt.Sprintf(why, 8, "31 s")}},
+		// A wider range takes four: three are easily found in a provider's range.
+		"three in a /20": {together4("198.18.1.1", "198.18.2.1", "198.18.15.1"), nil},
 		// All over a /16.
 		"a /16": {together4("198.18.1.1", "198.18.40.1", "198.18.77.1", "198.18.201.9"),
 			[]string{"198.18.0.0/16: 4 networks, 4 addresses: " + fmt.Sprintf(why, 8, "31 s")}},
@@ -62,20 +67,20 @@ func TestWiderRanges(t *testing.T) {
 		"networks in a /16": {together4("198.18.1.1", "198.18.1.2", "198.18.1.3", "198.18.90.1", "198.18.90.2", "198.18.90.3", "198.18.200.1"),
 			[]string{"198.18.0.0/16: 3 networks, 7 addresses: " + fmt.Sprintf(why, 14, "61 s")}},
 		// Never wider than a /16: the same in the /16 beside it is another finding, and two in each are none.
-		"two /16s": {together4("198.18.1.1", "198.18.40.1", "198.18.77.1", "198.19.1.1", "198.19.40.1", "198.19.77.1"),
-			[]string{"198.18.0.0/16: 3 networks, 3 addresses: " + fmt.Sprintf(why, 6, "21 s"),
-				"198.19.0.0/16: 3 networks, 3 addresses: " + fmt.Sprintf(why, 6, "21 s")}},
-		"two in each of two /16s": {together4("198.18.1.1", "198.18.40.1", "198.19.1.1", "198.19.40.1"), nil},
+		"two /16s": {together4("198.18.1.1", "198.18.40.1", "198.18.77.1", "198.18.99.1", "198.19.1.1", "198.19.40.1", "198.19.77.1", "198.19.99.1"),
+			[]string{"198.18.0.0/16: 4 networks, 4 addresses: " + fmt.Sprintf(why, 8, "31 s"),
+				"198.19.0.0/16: 4 networks, 4 addresses: " + fmt.Sprintf(why, 8, "31 s")}},
+		"three in each of two /16s": {together4("198.18.1.1", "198.18.40.1", "198.18.50.1", "198.19.1.1", "198.19.40.1", "198.19.50.1"), nil},
 		// Two addresses aren't enough, however far apart.
 		"two addresses": {together4("198.18.1.1", "198.18.40.1"), nil},
-		// A /16 that visitors are in too isn't theirs: by the addresses (3 of 5 isn't two in three) ...
-		"visitors in the /16": {append(together4("198.18.1.1", "198.18.40.1", "198.18.77.1"),
-			append(visits(100, "198.18.3.3", 1), visits(100, "198.18.150.3", 1)...)...), nil},
-		// ... or by the requests: one visitor who reads more than the three ask for.
-		"a busy visitor in the /16": {append(together4("198.18.1.1", "198.18.40.1", "198.18.77.1"), visits(100, "198.18.3.3", 7)...), nil},
+		// A /16 that visitors are in too isn't theirs: by the addresses (4 of 7 isn't two in three) ...
+		"visitors in the /16": {append(together4("198.18.1.1", "198.18.40.1", "198.18.77.1", "198.18.99.1"),
+			append(visits(100, "198.18.3.3", 1), append(visits(100, "198.18.150.3", 1), visits(100, "198.18.151.3", 1)...)...)...), nil},
+		// ... or by the requests: one visitor who reads more than the four ask for.
+		"a busy visitor in the /16": {append(together4("198.18.1.1", "198.18.40.1", "198.18.77.1", "198.18.99.1"), visits(100, "198.18.3.3", 9)...), nil},
 		// One visitor who reads a little is a neighbour: it stays their range.
-		"a neighbour": {append(together4("198.18.1.1", "198.18.40.1", "198.18.77.1"), visits(100, "198.18.3.3", 6)...),
-			[]string{"198.18.0.0/16: 3 networks, 3 addresses: " + fmt.Sprintf(why, 6, "21 s")}},
+		"a neighbour": {append(together4("198.18.1.1", "198.18.40.1", "198.18.77.1", "198.18.99.1"), visits(100, "198.18.3.3", 8)...),
+			[]string{"198.18.0.0/16: 4 networks, 4 addresses: " + fmt.Sprintf(why, 8, "31 s")}},
 		// Visitors all over the /16, and a /20 in it that's theirs: the /20.
 		"a /20 in a busy /16": {append(together4("198.18.1.1", "198.18.2.1", "198.18.3.1", "198.18.4.1"),
 			append(visits(100, "198.18.100.3", 30), visits(100, "198.18.200.3", 30)...)...),
@@ -86,20 +91,30 @@ func TestWiderRanges(t *testing.T) {
 			[]string{"198.18.1.0/24: 3 addresses: " + fmt.Sprintf(why, 6, "21 s")}},
 		// A home address in the range: it's never one of theirs. 198.51.100.200 is home in these tests, so the
 		// same in its /16 stays apart.
-		"home in the /16": {append(together4("198.51.1.1", "198.51.40.1", "198.51.77.1"), visits(100, "198.51.100.200", 1)...), nil},
+		"home in the /16": {append(together4("198.51.1.1", "198.51.40.1", "198.51.77.1", "198.51.99.1"), visits(100, "198.51.100.200", 1)...), nil},
+		// The addresses of a wider range started together: four that each started two hours after the other are
+		// unrelated scanners that happen to be in the range of one provider.
+		"started apart": {apart(7200, "198.18.1.1", "198.18.40.1", "198.18.77.1", "198.18.99.1"), nil},
+		// Five that started together, and two that came a day later: the five are the range.
+		"and two later": {append(together4("198.18.1.1", "198.18.40.1", "198.18.77.1", "198.18.99.1", "198.18.120.1"),
+			apart(86400, "198.18.200.1", "198.18.130.1", "198.18.140.1")[2:]...),
+			[]string{"198.18.0.0/16: 5 networks, 5 addresses: " + fmt.Sprintf(why, 10, "41 s")}},
+		// A job that starts an address every ten minutes is one, however long it takes.
+		"a slow start": {apart(600, "198.18.1.1", "198.18.40.1", "198.18.77.1", "198.18.99.1", "198.18.120.1", "198.18.140.1"),
+			[]string{"198.18.0.0/16: 6 networks, 6 addresses: " + fmt.Sprintf(why, 12, "50 min")}},
 		// IPv6: a /48 as it was, a /40, a /32, and no wider.
 		"a /48": {together4("2001:db8:5:1::1", "2001:db8:5:2::1", "2001:db8:5:3::1"),
 			[]string{"2001:db8:5::/48: 3 addresses: " + fmt.Sprintf(why, 6, "21 s")}},
-		"a /40": {together4("2001:db8:4001::1", "2001:db8:4002::1", "2001:db8:40ff::1"),
-			[]string{"2001:db8:4000::/40: 3 networks, 3 addresses: " + fmt.Sprintf(why, 6, "21 s")}},
-		"a /32": {together4("2001:db8:1::1", "2001:db8:4002::1", "2001:db8:ff00::1"),
-			[]string{"2001:db8::/32: 3 networks, 3 addresses: " + fmt.Sprintf(why, 6, "21 s")}},
-		"two /32s": {together4("3fff:1:1::1", "3fff:1:4002::1", "3fff:2:1::1", "3fff:2:4002::1"), nil},
-		"visitors in the /32": {append(together4("2001:db8:1::1", "2001:db8:4002::1", "2001:db8:ff00::1"),
+		"a /40": {together4("2001:db8:4001::1", "2001:db8:4002::1", "2001:db8:40ff::1", "2001:db8:4010::1"),
+			[]string{"2001:db8:4000::/40: 4 networks, 4 addresses: " + fmt.Sprintf(why, 8, "31 s")}},
+		"a /32": {together4("2001:db8:1::1", "2001:db8:4002::1", "2001:db8:ff00::1", "2001:db8:9900::1"),
+			[]string{"2001:db8::/32: 4 networks, 4 addresses: " + fmt.Sprintf(why, 8, "31 s")}},
+		"two /32s": {together4("3fff:1:1::1", "3fff:1:4002::1", "3fff:1:5002::1", "3fff:2:1::1", "3fff:2:4002::1", "3fff:2:5002::1"), nil},
+		"visitors in the /32": {append(together4("2001:db8:1::1", "2001:db8:4002::1", "2001:db8:ff00::1", "2001:db8:9900::1"),
 			append(visits(100, "2001:db8:7::1", 9), visits(100, "2001:db8:8::1", 9)...)...), nil},
 		// An IPv4 address written as IPv6 is the IPv4 address.
-		"mapped": {together4("::ffff:198.18.1.1", "198.18.2.1", "198.18.15.1"),
-			[]string{"198.18.0.0/20: 3 networks, 3 addresses: " + fmt.Sprintf(why, 6, "21 s")}},
+		"mapped": {together4("::ffff:198.18.1.1", "198.18.2.1", "198.18.15.1", "198.18.9.1"),
+			[]string{"198.18.0.0/20: 4 networks, 4 addresses: " + fmt.Sprintf(why, 8, "31 s")}},
 	} {
 		log := logs.Of(sorted(c.records)...)
 		found := Find(log, all(log), func(client string) bool { return client == "198.51.100.200" })
@@ -189,7 +204,7 @@ func TestWiderRangesOfOtherKinds(t *testing.T) {
 
 // What was seen in a range is counted once, however many kinds ask about it.
 func TestRangesAreLookedUpOnce(t *testing.T) {
-	log := logs.Of(sorted(append(together4("198.18.1.1", "198.18.40.1", "198.18.77.1"), visits(50, "198.18.3.3", 2)...))...)
+	log := logs.Of(sorted(append(together4("198.18.1.1", "198.18.40.1", "198.18.77.1", "198.18.99.1"), visits(50, "198.18.3.3", 2)...))...)
 	table := log.Strings
 	var clients []client
 	seen := map[uint32]int{}
@@ -210,11 +225,11 @@ func TestRangesAreLookedUpOnce(t *testing.T) {
 	}
 	for range 2 {
 		got := r.group(doing)
-		if len(got) != 1 || got[0].name != "198.18.0.0/16" || got[0].networks != 3 || len(got[0].members) != 3 {
+		if len(got) != 1 || got[0].name != "198.18.0.0/16" || got[0].networks != 4 || len(got[0].members) != 4 {
 			t.Fatalf("%+v", got)
 		}
 		for prefix, all := range r.seen {
-			if prefix.String() != "198.18.0.0/16" || all.addresses != 4 || all.requests != 8 || all.home {
+			if prefix.String() != "198.18.0.0/16" || all.addresses != 5 || all.requests != 10 || all.home {
 				t.Errorf("%s: %+v", prefix, all)
 			}
 		}

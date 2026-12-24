@@ -518,8 +518,12 @@ middle.
 them does enough to be a finding. So scanners, login attempts and scrapers are looked for a step wider too: in a
 /20 and a /16, and for IPv6 in a /40 and a /32. A wider range is the finding when:
 
-- 3 or more of its addresses each do some of it, in at least two of the networks a step narrower. With one, that
-  one says it more exactly.
+- 4 or more of its addresses each do some of it, in at least two of the networks a step narrower. With one, that
+  one says it more exactly. Three are easily found in a provider's range by chance.
+- They started together. A job spread over addresses starts them within minutes of each other, and unrelated
+  scanners in a provider's range come and go over days. In the order of their first request, a gap of more than
+  15 minutes from the one before splits them, and the largest group that's left is the range's. The others can be
+  in a narrower network, or be findings by themselves.
 - The range is theirs. At least two in three of the addresses seen in it are doing it, and at least half of its
   requests are theirs. A range that visitors come from too is never named: Enter filters on the range, and it may
   end up blocked. Two in three leaves room for a neighbour that does something else. Half of the requests is
