@@ -121,6 +121,9 @@ const (
 	AddressHostMin = 10 // this many requests to one address as host
 	// TogetherBonus is how much more a finding about a network scores than one about a single address.
 	TogetherBonus = 1.2
+	// ServedBonus is how many times a scanner scores when a host answered one of its attack paths with a 2xx (and
+	// doesn't answer everything): it may have got what it was after, which is what most needs a look.
+	ServedBonus = 3
 	// Limit is how many findings are given at most, the highest scores, unless another number is asked for.
 	Limit = 500
 )
@@ -213,6 +216,7 @@ type actor struct {
 	agents      int    // different agents, for one client that changes them
 	hits        int    // requests for attack paths, and for probe paths that missed and count: see hit
 	refused     [3]int // its requests that got a 403, a 429 or a 444
+	served      int    // requests for attack paths answered with a 2xx, by a host that doesn't answer everything
 }
 
 // answers is what a host answered to attack and probe paths: what software it has, and whether it answers
@@ -614,6 +618,10 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 				if class := paths[r.Path]; class&(pathAttack|pathProbe) != 0 && hit(r, class, c, hosts) {
 					a.hits++
 					hitPairs = append(hitPairs, pair)
+					if class&pathAttack != 0 && r.Status >= 200 && r.Status < 300 && !r.NoRoute() &&
+						!hosts.everything(r.Host) {
+						a.served++
+					}
 				}
 				if i := refusal(r.Status); i >= 0 {
 					a.refused[i]++
@@ -695,9 +703,14 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		if a.attackPaths > 0 {
 			reason += ", " + plural(a.attackPaths, "attack path")
 		}
+		s := score(Scanner, misses+3*hits, a.name != "")
+		if a.served > 0 {
+			reason += fmt.Sprintf(", %s answered with a 2xx", comma(a.served))
+			s = math.Round(s*ServedBonus*10) / 10
+		}
 		found = append(found, Finding{
 			Kind: Scanner, Who: name, Country: country(a.members), Reason: reason + ", in " + Took(last-first),
-			Score: score(Scanner, misses+3*hits, a.name != ""), Requests: all, Addresses: len(a.members),
+			Score: s, Requests: all, Addresses: len(a.members),
 			First: first, Last: last, Filter: word,
 		})
 	}

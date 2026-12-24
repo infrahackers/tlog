@@ -2,6 +2,7 @@ package patterns
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -210,5 +211,43 @@ func TestNamesCutShort(t *testing.T) {
 	}
 	if got := find(Scanner, records...); len(got) != 1 || got[0].Who != "192.0.2.22" {
 		t.Errorf("out of the folder: %+v", got)
+	}
+}
+
+// An attack path answered with a 2xx may have got what it was after: that scanner scores three times as much. Not
+// on a host that answers everything with a 2xx.
+func TestServed(t *testing.T) {
+	kit := func(client string, env int) (out []logs.Record) {
+		for i, path := range []string{"/.env", "/.git/config", "/.aws/credentials", "/backup.sql"} {
+			status := 404
+			if i == 0 {
+				status = env
+			}
+			out = append(out, request(i, client, "GET", path, status, browser))
+		}
+		return out
+	}
+	got := find(Scanner, kit("192.0.2.30", 200)...)
+	if len(got) != 1 || got[0].Reason != "4 paths, 3 × 4xx, 4 attack paths, 1 answered with a 2xx, in 3 s" ||
+		got[0].Score != math.Round(score(Scanner, 3+3*4, false)*ServedBonus*10)/10 {
+		t.Errorf("served: %+v", got)
+	}
+	if got := find(Scanner, kit("192.0.2.30", 404)...); len(got) != 1 || strings.Contains(got[0].Reason, "2xx") ||
+		got[0].Score != score(Scanner, 4+3*4, false) {
+		t.Errorf("not served: %+v", got)
+	}
+	// On a host that answers everything, a 2xx is nothing.
+	var everything []logs.Record
+	for i := range AnswersAttacks {
+		everything = append(everything, request(i, "192.0.2.31", "GET", fmt.Sprintf("/.env.%d", i), 200, browser))
+	}
+	for _, f := range find(Scanner, append(kit("192.0.2.30", 200), everything...)...) {
+		if strings.Contains(f.Reason, "2xx") {
+			t.Errorf("a host that answers everything: %+v", f)
+		}
+	}
+	// A redirect isn't an answer.
+	if got := find(Scanner, kit("192.0.2.30", 301)...); len(got) != 1 || strings.Contains(got[0].Reason, "2xx") {
+		t.Errorf("a redirect: %+v", got)
 	}
 }

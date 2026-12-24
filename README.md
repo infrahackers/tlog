@@ -553,8 +553,9 @@ overload to find, and `since:3d` does. Hours are those of the clock in UTC, show
 ### The score
 
 The score is the weight of the kind, times one more than the base-10 logarithm of how much there is of it. So ten
-times as much adds the weight once more. A network scores a fifth more. The score ranks the findings, and means
-nothing else.
+times as much adds the weight once more. A network scores a fifth more. A scanner that got a 2xx for an attack path
+scores three times as much, and says so ("1 answered with a 2xx"): it may have got what it was after. Not on a host
+that seems to answer everything with a 2xx (see scanner). The score ranks the findings, and means nothing else.
 
 "How much" is: for a scanner its 4xx (but 401, 407, 408, 429 and 499) and no-route requests, plus three for each
 request for an attack path or a probe path that counts; the failed logins; the pages of a scraper; the requests in a
