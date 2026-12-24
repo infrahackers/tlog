@@ -574,11 +574,21 @@ func (m *Model) groupsView() []string {
 	if m.groupsBy != by || m.groupsGen != m.gen {
 		return append(lines, "", "  grouping…")
 	}
-	fixed := []column{{"Requests", 9, true}, {"2xx", 7, true}, {"3xx", 7, true}, {"4xx", 7, true}, {"5xx", 7, true},
-		{"Hosts", 6, true}, {"First", 11, false}, {"Last", 11, false}}
-	valueWidth := m.width - 2 - len(fixed)
-	for _, c := range fixed {
-		valueWidth -= c.width
+	fixed := []column{{"Requests", 9, true}, {"Mix", mixWidth, false}, {"2xx", 7, true}, {"3xx", 7, true}, {"4xx", 7, true},
+		{"5xx", 7, true}, {"Hosts", 6, true}, {"First", 11, false}, {"Last", 11, false}}
+	// What a window has no room for goes, the least needed first: the mix, which the numbers beside it say too,
+	// then when a group was first seen, then how many hosts it has. So the last column is never cut off.
+	valueWidth := 0
+	for _, least := range []string{"", "Mix", "First", "Hosts"} {
+		fixed = slices.DeleteFunc(fixed, func(c column) bool { return c.title == least })
+		valueWidth = m.width - 2 - len(fixed)
+		for _, c := range fixed {
+			valueWidth -= c.width
+		}
+		// The mix is only there when the group's own name keeps room: a path or an agent needs it more.
+		if valueWidth >= 40 || valueWidth >= 12 && least != "" {
+			break
+		}
 	}
 	name := strings.SplitN(summary.FieldNames[by], " (", 2)[0]
 	columns := append([]column{{strings.ToUpper(name[:1]) + name[1:], max(valueWidth, 12), false}}, fixed...)
@@ -603,28 +613,28 @@ func (m *Model) groupsView() []string {
 		if by == "country" {
 			value = m.country(g.Value)
 		}
-		values := []string{value, comma(g.Requests)}
-		for _, n := range g.Statuses {
-			if n == 0 {
-				values = append(values, "")
-			} else {
-				values = append(values, comma(n))
+		values := map[string]string{columns[0].title: value, "Requests": comma(g.Requests), "Mix": mixBar(g.Statuses, mixWidth, nil),
+			"Hosts": comma(g.Hosts), "First": time.Unix(0, g.First).Format("01-02 15:04"), "Last": time.Unix(0, g.Last).Format("01-02 15:04")}
+		for j, n := range g.Statuses {
+			if n > 0 {
+				values[classNames[j]] = comma(n)
 			}
 		}
-		values = append(values, comma(g.Hosts), time.Unix(0, g.First).Format("01-02 15:04"),
-			time.Unix(0, g.Last).Format("01-02 15:04"))
+		selected := i == m.groupList.cursor
 		cells := make([]string, len(columns))
 		for j, c := range columns {
-			cells[j] = cell(c, values[j])
+			cells[j] = cell(c, values[c.title])
+			if class := slices.Index(classNames[:], c.title); class >= 0 && !selected && j > 0 {
+				cells[j] = m.look.classes()[class].Render(cells[j])
+			}
+			if c.title == "Mix" && !selected && j > 0 {
+				styles := m.look.classes()
+				cells[j] = mixBar(g.Statuses, mixWidth, &styles)
+			}
 		}
 		line := " " + strings.Join(cells, " ")
-		if i == m.groupList.cursor {
+		if selected {
 			line = cursor.Render(fit(line, m.width, false))
-		} else {
-			for j, style := range []lipgloss.Style{m.look.green, m.look.blue, m.look.yellow, m.look.red} {
-				cells[2+j] = style.Render(cells[2+j])
-			}
-			line = " " + strings.Join(cells, " ")
 		}
 		lines = append(lines, line)
 	}
@@ -640,8 +650,28 @@ type section struct {
 
 type sectionRow struct {
 	values []string
-	term   string // the filter words for Enter
-	mark   lipgloss.Style
+	term   string                 // the filter words for Enter
+	mark   lipgloss.Style         // for the last column
+	styles map[int]lipgloss.Style // for other columns, by their place
+	drawn  map[int]string         // columns that are drawn already, as a bar of several colours is
+}
+
+// classNames are the classes that have a colour, in the order of a look's classes.
+var classNames = [4]string{"2xx", "3xx", "4xx", "5xx"}
+
+// The widths of the bars in the summary and in Group by.
+const shareWidth, mixWidth = 10, 12
+
+// share is n of total as a whole percentage: nothing for none, and "<1 %" for what would round to none.
+func share(n, total int) string {
+	switch p := 100 * float64(n) / float64(max(total, 1)); {
+	case n <= 0:
+		return ""
+	case p < 0.5:
+		return "<1 %"
+	default:
+		return fmt.Sprintf("%.0f %%", p)
+	}
 }
 
 func percent(n, total int) string {
@@ -653,8 +683,14 @@ func percent(n, total int) string {
 
 func (m *Model) sections() []section {
 	s := m.summary
+	// How much of the window's width there is decides what's shown beside the numbers: from 100 columns the
+	// hosts' shares of errors, and from 150 the bars.
+	shares, bars := m.width >= 100, m.width >= 150
 	statuses := section{title: "Status", columns: []column{{"Status", 9, false}, {"Requests", 9, true}, {"%", 6, true}}}
-	for _, class := range summary.Classes {
+	if bars {
+		statuses.columns = append(statuses.columns, column{"", shareWidth, false})
+	}
+	for i, class := range summary.Classes {
 		n := s.Statuses[class]
 		if class == "other" && n == 0 {
 			continue
@@ -663,17 +699,49 @@ func (m *Model) sections() []section {
 		if class == "other" {
 			term = ""
 		}
-		statuses.rows = append(statuses.rows, sectionRow{values: []string{class, comma(n), percent(n, s.Total)}, term: term})
+		row := sectionRow{values: []string{class, comma(n), percent(n, s.Total)}, term: term}
+		if i < 4 {
+			// The class in its colour, as everywhere; the bar in it too.
+			row.styles = map[int]lipgloss.Style{0: m.look.classes()[i], 3: m.look.classes()[i].Bold(false)}
+		}
+		if bars {
+			row.values = append(row.values, shareBar(n, s.Total, shareWidth))
+		}
+		statuses.rows = append(statuses.rows, row)
 	}
 	if m.routes() {
-		statuses.rows = append(statuses.rows, sectionRow{
-			values: []string{"no route", comma(s.NoRoute), percent(s.NoRoute, s.Total)}, term: "route:none",
-		})
+		row := sectionRow{values: []string{"no route", comma(s.NoRoute), percent(s.NoRoute, s.Total)}, term: "route:none"}
+		if bars {
+			row.values = append(row.values, shareBar(s.NoRoute, s.Total, shareWidth))
+		}
+		statuses.rows = append(statuses.rows, row)
 	}
 
+	// A host with the share of its requests that failed, and how they're divided over the classes: which host
+	// the errors belong to.
 	hosts := section{title: "Host", columns: []column{{"Host", 20, false}, {"Requests", 9, true}}}
-	for _, h := range s.Hosts {
-		hosts.rows = append(hosts.rows, sectionRow{values: []string{orDash(h.Value), comma(h.N)}, term: summary.Term("host", h.Value)})
+	if shares {
+		hosts.columns = append(hosts.columns, column{"4xx", 5, true}, column{"5xx", 5, true})
+	}
+	if bars {
+		hosts.columns = append(hosts.columns, column{"Mix", mixWidth, false})
+	}
+	for i, h := range s.Hosts {
+		row := sectionRow{values: []string{orDash(h.Value), comma(h.N)}, term: summary.Term("host", h.Value)}
+		var classes [4]int
+		if i < len(s.HostClasses) {
+			classes = s.HostClasses[i]
+		}
+		if shares {
+			row.values = append(row.values, share(classes[2], h.N), share(classes[3], h.N))
+			row.styles = map[int]lipgloss.Style{2: m.look.yellow, 3: m.look.red}
+		}
+		if bars {
+			styles := m.look.classes()
+			row.values = append(row.values, mixBar(classes, mixWidth, nil))
+			row.drawn = map[int]string{len(row.values) - 1: mixBar(classes, mixWidth, &styles)}
+		}
+		hosts.rows = append(hosts.rows, row)
 	}
 	clients := section{title: "Client", columns: []column{{"Client", 20, false}, {"Requests", 9, true}, {"4xx", 6, true}, {"", 11, false}}}
 	for _, c := range s.Clients {
@@ -754,9 +822,19 @@ func (m *Model) renderSection(index int, s section, width int) []string {
 		switch {
 		case index == m.section && i == m.sumRows[index]:
 			line = cursor.Render(line)
-		case row.mark.GetForeground() != nil || row.mark.GetFaint():
-			last := len(c) - 1
-			c[last] = row.mark.Render(c[last])
+		default:
+			if row.mark.GetForeground() != nil || row.mark.GetFaint() {
+				last := len(c) - 1
+				c[last] = row.mark.Render(c[last])
+			}
+			for at, style := range row.styles {
+				if at < len(c) {
+					c[at] = style.Render(c[at])
+				}
+			}
+			for at, drawn := range row.drawn {
+				c[at] = drawn
+			}
 			line = strings.Join(c, " ")
 		}
 		lines = append(lines, line)
@@ -794,7 +872,8 @@ func joinColumns(parts ...[]string) []string {
 	return out
 }
 
-// Sparkline draws values as bars, height lines high and width wide.
+// Sparkline draws values as bars, height lines high and width wide. Where that's fewer columns than values, a
+// column has the highest of its values.
 func Sparkline(values []int, width, height int) []string {
 	if len(values) == 0 || width <= 0 {
 		return nil
@@ -804,9 +883,9 @@ func Sparkline(values []int, width, height int) []string {
 		peak = max(peak, v)
 	}
 	bars := []rune(" ▁▂▃▄▅▆▇█")
-	cols := make([]int, width) // in eighths of a line
-	for x := range cols {
-		v := values[x*len(values)/width]
+	cols := columnsOf(values, width) // in eighths of a line
+	for x, v := range cols {
+		cols[x] = 0
 		if peak > 0 {
 			cols[x] = (v*8*height + peak - 1) / peak
 		}
@@ -821,6 +900,52 @@ func Sparkline(values []int, width, height int) []string {
 		lines[row] = b.String()
 	}
 	return lines
+}
+
+// timelineView is the requests over time: every request in three lines of bars, without a colour of its own; under
+// them a line for the 4xx and one for the 5xx, in their colours and with their names; and the times. Before each
+// is the most it has in one bar, as on the axis of a chart: the lines have their own scales (see ErrorRow), so
+// only these numbers compare them.
+func (m *Model) timelineView(width int) []string {
+	s := m.summary
+	rows := [][]int{s.Timeline}
+	if len(s.Errors[0]) == len(s.Timeline) && len(s.Errors[1]) == len(s.Timeline) {
+		rows = append(rows, s.Errors[0], s.Errors[1]) // not for a summary that's only counted, without its lists
+	}
+	peaks, digits := make([]string, len(rows)), 0
+	for i, row := range rows {
+		peaks[i] = comma(slices.Max(row))
+		digits = max(digits, len(peaks[i]))
+	}
+	const name = 4 // "4xx " before a line
+	gutter := name + digits + 1
+	// Each bucket as wide as the others: a whole number of columns, or one column for several buckets.
+	sparkWidth := max(width-gutter, 1)
+	if per := sparkWidth / len(s.Timeline); per >= 1 {
+		sparkWidth = per * len(s.Timeline)
+	}
+	before := func(name, peak string) string {
+		return " " + fit(name, 4, false) + muted.Render(fit(peak, digits, true)) + " "
+	}
+	var lines []string
+	for i, line := range Sparkline(s.Timeline, sparkWidth, 3) {
+		peak := ""
+		if i == 0 {
+			peak = peaks[0]
+		}
+		lines = append(lines, before("", peak)+line)
+	}
+	for i, values := range rows[1:] {
+		style := m.look.classes()[2+i]
+		bars, peak, usual := ErrorRow(values, sparkWidth)
+		line := before(style.Render(classNames[2+i]), peaks[1+i]) + style.Bold(false).Render(bars)
+		if about := "usually " + comma(usual); peak > 0 && m.width-1-gutter-sparkWidth-2 >= len(about) {
+			line += "  " + muted.Render(about)
+		}
+		lines = append(lines, line)
+	}
+	start := time.Unix(0, s.First.UnixNano()-s.First.UnixNano()%int64(s.Bucket))
+	return append(lines, strings.Repeat(" ", gutter+1)+muted.Render(timeAxis(start, s.Bucket, len(s.Timeline), sparkWidth)))
 }
 
 func (m *Model) summaryView() []string {
@@ -839,19 +964,21 @@ func (m *Model) summaryView() []string {
 		s.First.Format("01-02 15:04"), s.Last.Format("01-02 15:04"), comma(peak))
 	lines := []string{bold.Render(title)}
 	width := m.width - 2
-	// Each bucket as wide as the others: a whole number of columns, or one column for several buckets.
-	sparkWidth := width
-	if per := width / len(s.Timeline); per >= 1 {
-		sparkWidth = per * len(s.Timeline)
-	}
-	for _, line := range Sparkline(s.Timeline, sparkWidth, 3) {
-		lines = append(lines, " "+line) // in no colour: blue is 3xx, and this is every request
-	}
+	lines = append(lines, m.timelineView(width)...)
 	lines = append(lines, "")
 	sections := m.sections()
 	inner := width - 6
 	statusWidth := 26
 	hostWidth := max((inner-statusWidth)*2/5, 20)
+	switch {
+	case m.width >= 150:
+		// With the bars: the status has its own, and the hosts and the clients share the rest.
+		statusWidth += 1 + shareWidth
+		hostWidth = (inner - statusWidth) / 2
+	case m.width >= 100:
+		// With the hosts' shares of errors: the clients keep what an address and their columns take.
+		hostWidth = max(inner-statusWidth-46, hostWidth)
+	}
 	clientWidth := max(inner-statusWidth-hostWidth, 30)
 	top := joinColumns(m.renderSection(0, sections[0], statusWidth), m.renderSection(1, sections[1], hostWidth),
 		m.renderSection(2, sections[2], clientWidth))
