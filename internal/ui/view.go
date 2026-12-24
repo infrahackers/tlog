@@ -332,6 +332,8 @@ func (m *Model) View() tea.View {
 	}
 	var content []string
 	switch {
+	case m.help && m.ask == nil && !m.editing:
+		content = m.helpView()
 	case m.ask != nil:
 		content = m.askView()
 	case m.editing && m.menu.open:
@@ -444,12 +446,17 @@ func (m *Model) narrowBar(parts []string, with string) string {
 func (m *Model) tabsView() string {
 	var b strings.Builder
 	b.WriteString(" ")
+	// Each tab with the key that shows it, so the keys line doesn't have to name them.
 	for i, name := range tabNames {
-		if tab(i) == m.tab && m.details == nil {
-			b.WriteString(cursor.Render(" " + name + " "))
-		} else {
-			b.WriteString(" " + name + " ")
+		style, key := lipgloss.NewStyle(), keyName
+		if tab(i) == m.tab && m.details == nil && !m.help {
+			style, key = cursor, cursor.Bold(true)
 		}
+		label := style.Render(" ")
+		if tabKeys[i] != "" {
+			label += key.Render(tabKeys[i]) + style.Render(" ")
+		}
+		b.WriteString(label + style.Render(name+" "))
 	}
 	return b.String()
 }
@@ -498,8 +505,10 @@ func (m *Model) keysView() string {
 		keys = m.askKeys()
 	case m.editing:
 		keys = m.editKeys()
+	case m.help:
+		keys = [][2]string{{"esc", "Back"}, {"↑↓", "Scroll"}, {"q", "Close"}}
 	case m.details != nil:
-		keys = [][2]string{{"esc", "Back"}, {"c", "This client"}, {"h", "This host"}, {"p", "This path"}, {"r", "Raw JSON"}}
+		keys = [][2]string{{"esc", "Back"}, {"c", "This client"}, {"h", "This host"}, {"p", "This path"}, {"r", "Raw JSON"}, {"?", "Help"}}
 	default:
 		switch m.tab {
 		case tabRequests:
@@ -509,13 +518,13 @@ func (m *Model) keysView() string {
 		case tabGroups:
 			keys = [][2]string{{"enter", "Filter on it"}, {"g", "Next field"}, {"esc", "Back"}}
 		case tabPatterns:
-			keys = [][2]string{{"enter", "Requests"}, {"?", "Kinds"}, {"esc", "Back"}}
+			keys = [][2]string{{"enter", "Requests"}, {"esc", "Back"}}
 		}
 		keys = append(keys, [][2]string{{"f", "Filter"}, {"x", "Clear"}, {"4", "4xx"}, {"5", "5xx"}, {"n", "No route"}, {"t", "Time"},
-			{"s", "Summary"}, {"g", "Group by"}, {"p", "Patterns"}, {"F", "Follow"}, {"r", "Reload"}, {"q", "Quit"}}...)
+			{"F", "Follow"}, {"r", "Reload"}, {"q", "Quit"}, {"?", "Help"}}...)
+		// The tabs have their own keys beside their names, in the line above the lists.
 		keys = slices.DeleteFunc(keys, func(k [2]string) bool {
-			return k[1] == "Group by" && m.tab == tabGroups || k[1] == "Summary" && m.tab == tabSummary || k[1] == "No route" && m.log != nil && !m.routes() ||
-				k[1] == "Patterns" && m.tab == tabPatterns || k[1] == "Clear" && m.filterText == "" && m.rangeIndex == 0
+			return k[1] == "No route" && m.log != nil && !m.routes() || k[1] == "Clear" && m.filterText == "" && m.rangeIndex == 0
 		})
 	}
 	// As many as fit: in a narrow window the ones that are needed least go first, and the rest keeps its order.
@@ -526,18 +535,35 @@ func (m *Model) keysView() string {
 		}
 		return " " + strings.Join(parts, "  ")
 	}
+	all := len(keys)
+	help := len(keys) - 1
+	if keys[help][1] != "Help" {
+		help = -1
+	}
 	for _, rare := range rareKeys {
 		if ansi.StringWidth(line()) <= m.width {
 			break
 		}
+		before := len(keys)
 		keys = slices.DeleteFunc(keys, func(k [2]string) bool { return k[1] == rare })
+		if help >= 0 && len(keys) < before {
+			// The help says how many keys aren't named here: they still work, and it lists them.
+			help = len(keys) - 1
+			keys[help][1] = fmt.Sprintf("Help, %d more keys", all-len(keys))
+			if all-len(keys) == 1 {
+				keys[help][1] = "Help, 1 more key"
+			}
+		}
+	}
+	if help >= 0 && ansi.StringWidth(line()) > m.width {
+		keys[help][1] = "Help" // no room to say how many
 	}
 	return line()
 }
 
 // rareKeys are the keys that the keys line leaves out when it doesn't fit, the first one first. They still work.
-var rareKeys = []string{"Reload", "Follow", "No route", "5xx", "4xx", "Time", "Next list", "Next field", "Kinds", "Clear",
-	"Group by", "Summary", "Patterns", "Raw JSON", "This path", "This host", "Back",
+var rareKeys = []string{"Reload", "Follow", "No route", "5xx", "4xx", "Time", "Next list", "Next field", "Clear",
+	"Raw JSON", "This path", "This host", "Scroll", "Back", "Quit", "Filter",
 	"to narrow", "Delete word", "Word", "Complete", "Fields", "Field", "Value", "Close", "Add as not"}
 
 func (m *Model) requestsView() []string {

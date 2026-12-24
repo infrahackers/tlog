@@ -26,12 +26,14 @@ func TestPatterns(t *testing.T) {
 	}
 	for _, want := range []string{"Patterns · 23 findings", "overload", "scraper", "300 pages, 0 assets, no referrer, 1 per 2 s, for 9 min",
 		"burst", "240 requests in 1 min, 240× its usual (1 per min)", "quiet", "usually 150", "scanner", "203.0.113.7", "DE", "38 paths, 38 × 4xx, 8 attack paths, in 3 min",
-		"login attempts", "AI crawler", "240 requests from 12 addresses, to 4 hosts", "enter Requests", "? Kinds", "q Quit"} {
+		"login attempts", "AI crawler", "240 requests from 12 addresses, to 4 hosts", "enter Requests", "? Help", "q Quit"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in\n%s", want, s)
 		}
 	}
-	if m.tab != tabPatterns || len(m.found) != 23 || strings.Contains(s, "p Patterns") {
+	// The tab's own key is in the tabs line, not among the keys.
+	if lines := strings.Split(s, "\n"); m.tab != tabPatterns || len(m.found) != 23 || !strings.Contains(lines[2], "p Patterns") ||
+		strings.Contains(lines[len(lines)-1], "Patterns") {
 		t.Fatalf("tab %d, %d findings", m.tab, len(m.found))
 	}
 	// The kinds, and back.
@@ -45,15 +47,21 @@ func TestPatterns(t *testing.T) {
 		t.Errorf("the end of the kinds:\n%s", s)
 	}
 	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 50} })
-	if s := screen(m); !strings.Contains(s, "Rules of thumb") || !strings.Contains(s, "login attempts") || strings.Contains(s, "for the rest") {
+	if s := screen(m); !strings.Contains(s, "Rules of thumb") || !strings.Contains(s, "login attempts") || !strings.Contains(s, "Kinds of findings") {
 		t.Errorf("the kinds in a high window:\n%s", s)
 	}
+	// They're the end of the help: above them are the keys and what the colours mean.
+	press(m, "home")
+	if s := screen(m); !strings.Contains(s, "Move") || !strings.Contains(s, "Colours and marks") || strings.Contains(s, "Rules of thumb") {
+		t.Errorf("the start of the help:\n%s", s)
+	}
+	press(m, "end")
 	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 30} })
 	if os.Getenv("TLOG_SHOW") != "" {
 		t.Log("\n" + screen(m))
 	}
 	press(m, "down", "enter") // nothing to choose there
-	if m.tab != tabPatterns || m.filterText != "" || m.foundHelp {
+	if m.tab != tabPatterns || m.filterText != "" || m.help {
 		t.Fatalf("tab %d, %q", m.tab, m.filterText)
 	}
 	// Enter shows the requests behind a finding: the fourth is the scanner.
@@ -106,7 +114,8 @@ func TestPatterns(t *testing.T) {
 	m, _ = browserOn(t, "", writeDemo)
 	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 70, Height: 12} })
 	press(m, "p")
-	if s := screen(m); strings.Contains(s, " CC ") || !strings.Contains(s, "scanner") || !strings.Contains(s, "…") {
+	if s := screen(m); strings.Contains(s, " CC ") || !strings.Contains(s, "scanner") || strings.Contains(s, " Last ") ||
+		!strings.HasSuffix(strings.TrimRight(strings.Split(s, "\n")[5], " "), "…") {
 		t.Errorf("a narrow window:\n%s", s)
 	}
 	press(m, "end")

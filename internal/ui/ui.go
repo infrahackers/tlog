@@ -71,6 +71,12 @@ const (
 
 var tabNames = []string{"Requests", "Summary", "Group by", "Patterns"}
 
+// tabKeys are the keys that show the tabs; the requests are where esc goes back to.
+var tabKeys = []string{"", "s", "g", "p"}
+
+// tabLabel is a tab as the tabs line has it: with its key before its name.
+func tabLabel(t tab) string { return strings.TrimSpace(tabKeys[t] + " " + tabNames[t]) }
+
 // list is a cursor in a list, and the first row shown.
 type list struct{ cursor, top int }
 
@@ -196,8 +202,8 @@ type Model struct {
 	looking    string // how far that round is, once it takes long enough to tell
 	foundList  list
 	foundAll   int  // how many findings there are of every kind, where kind: words show some
-	foundHelp  bool // the kinds are explained in place of the findings
-	helpTop    int  // the first line of that which is shown
+	help       bool // the help shows, in place of the lists
+	helpTop    int  // the first line of it that's shown
 
 	details *details
 
@@ -531,7 +537,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.foundOf = msg.gen + 1
 			m.found, m.foundAll = msg.found, msg.all
 			m.foundList.cursor = min(m.foundList.cursor, max(len(m.found)-1, 0))
-			m.foundList.show(len(m.found), m.contentHeight()-2)
+			m.foundList.show(len(m.found), m.foundHeight())
 		}
 		return m, nil
 	case rawMsg:
@@ -715,6 +721,14 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if m.editing {
 		return m.editKey(msg)
 	}
+	if m.help {
+		m.helpKey(k)
+		return nil
+	}
+	if k == "?" {
+		m.openHelp()
+		return nil
+	}
 	if m.details != nil {
 		return m.detailsKey(k)
 	}
@@ -727,7 +741,7 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return tea.Batch(m.input.Focus(), m.openMenu())
 	case "esc":
 		// Back to the requests, where nothing else is closed with it.
-		if m.tab != tabRequests && !(m.tab == tabPatterns && m.foundHelp) {
+		if m.tab != tabRequests {
 			m.tab = tabRequests
 			return nil
 		}
@@ -893,7 +907,7 @@ func (m *Model) contentHeight() int { return max(m.height-5, 3) }
 func (m *Model) listHeight() int    { return m.contentHeight() - 1 }
 
 func (m *Model) click(mouse tea.Mouse) tea.Cmd {
-	if mouse.Button != tea.MouseLeft || m.details != nil || m.ask != nil {
+	if mouse.Button != tea.MouseLeft || m.details != nil || m.ask != nil || m.help {
 		return nil
 	}
 	m.notice = ""
@@ -918,11 +932,12 @@ func (m *Model) click(mouse tea.Mouse) tea.Cmd {
 		return nil // the lists under the filter line wait until it's applied or left
 	case mouse.Y == 2:
 		x := 1
-		for i, name := range tabNames {
-			if mouse.X >= x && mouse.X < x+len(name)+2 {
+		for i := range tabNames {
+			width := len(tabLabel(tab(i))) + 2
+			if mouse.X >= x && mouse.X < x+width {
 				return m.showTab(tab(i))
 			}
-			x += len(name) + 2
+			x += width
 		}
 	case mouse.Y >= 4 && mouse.Y < 4+m.listHeight() && m.tab == tabRequests:
 		row := m.requests.top + mouse.Y - 4
@@ -933,7 +948,7 @@ func (m *Model) click(mouse tea.Mouse) tea.Cmd {
 				return m.openDetails()
 			}
 		}
-	case mouse.Y >= 5 && mouse.Y < 5+m.contentHeight()-2 && m.tab == tabPatterns && !m.foundHelp:
+	case mouse.Y >= 5 && mouse.Y < 5+m.foundHeight() && m.tab == tabPatterns:
 		row := m.foundList.top + mouse.Y - 5
 		if row < len(m.found) {
 			double := row == m.lastRow && time.Since(m.lastClick) < 400*time.Millisecond
@@ -962,6 +977,12 @@ func (m *Model) wheel(mouse tea.Mouse) {
 	} else if mouse.Button != tea.MouseWheelDown {
 		return
 	}
+	if m.help {
+		for range 3 {
+			m.helpKey(map[bool]string{true: "up", false: "down"}[by < 0])
+		}
+		return
+	}
 	if m.editing {
 		for range 3 {
 			if key := map[bool]string{true: "up", false: "down"}[by < 0]; m.menu.open {
@@ -976,7 +997,7 @@ func (m *Model) wheel(mouse tea.Mouse) {
 	case tabGroups:
 		m.groupList.move(by, len(m.groups), m.contentHeight()-2)
 	case tabPatterns:
-		m.foundList.move(by, len(m.found), m.contentHeight()-2)
+		m.foundList.move(by, len(m.found), m.foundHeight())
 	case tabSummary:
 		key := "down"
 		if by < 0 {
