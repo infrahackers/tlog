@@ -438,7 +438,7 @@ The weight is what the score starts from; see [The score](#the-score).
 
 | Kind | Weight | When it is a finding |
 | --- | --- | --- |
-| scanner | 10 | A client with 3 or more requests for attack paths, or with 15 or more different paths of which 90 % got a 4xx or no route. |
+| scanner | 10 | A client with 3 or more requests for attack paths, or with 15 or more different paths of which 90 % weren't there: a 404, a 410 or no route. |
 | login attempts | 9 | 10 or more POSTs to a login page, of which 70 % failed. |
 | overload | 8 | A host with far more requests, 5xx or slow answers in an hour than is usual for it. |
 | scan tool | 8 | The agent is that of a program made to scan. |
@@ -457,6 +457,7 @@ The weight is what the score starts from; see [The score](#the-score).
 | search crawler | 2 | An agent that names itself as a search engine's crawler. |
 | other bot | 2 | Any other agent that calls itself a bot, a crawler or a spider, or has a URL in it. |
 | old browser | 2 | The agent of a browser that has been out of use for years. |
+| refused | 2 | One finding for all addresses that aren't scanners and had 15 or more requests refused (403, 429 or 444), more than half of theirs. |
 
 The details per kind:
 
@@ -471,7 +472,15 @@ The details per kind:
   - for `/autodiscover/autodiscover.xml`, which mail clients ask for all day.
 
   401 and 407 (log in first), 408 and 499 (the client went away) and 429 (slow down) never say that a path isn't
-  there. So a site that is WordPress isn't full of scanners.
+  there. So a site that is WordPress isn't full of scanners. Many different paths that aren't there are only those
+  with a 404, a 410 or no route: a 403, a 429 or nginx's 444 says that the request was refused, not that the path
+  is missing.
+- **refused.** Rate limits (429) and blocks (403, 444) make a crawler look like a scanner: nearly all its requests
+  get a 4xx. A client that isn't a scanner, with 15 or more requests refused that are more than half of its
+  requests, is counted in one refused finding: how many addresses, their requests, and the refused ones by status.
+  Its weight is the lowest, as refusing them is what was asked for. Enter shows all refused requests
+  (`status:403,429,444`). Attack paths count for a scanner whatever the answer, a 403 too; probe paths that were
+  refused don't, for a client that is refused more than half of its requests.
 - **login attempts.** Login pages are paths such as `/login`, `/wp-login.php`, `/xmlrpc.php` and `/api/auth`. A POST
   failed when it got a 401, 403 or 429, or a 200 after which the client asked for nothing else: a login that works
   is followed by the next page.

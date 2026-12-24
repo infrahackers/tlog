@@ -45,6 +45,7 @@ const (
 	Script
 	NoAgentKind
 	OldBrowserKind
+	Refused
 	kinds
 )
 
@@ -87,6 +88,8 @@ var Kinds = [kinds]About{
 	SearchCrawler:  {"search crawler", 2, "names itself as a search engine's crawler; anyone can send that name"},
 	OtherBot:       {"other bot", 2, "calls itself a bot, a crawler or a spider, or has a URL in its agent"},
 	OldBrowserKind: {"old browser", 2, "the agent of a browser from years ago: mostly scripts with a copied agent"},
+	Refused: {"refused", 2, "addresses whose requests were mostly refused (403, 429 or nginx's 444) and that aren't" +
+		" scanners: blocked or slowed down, which is what was asked for; all of them in one finding"},
 }
 
 func (k Kind) String() string { return Kinds[k].Name }
@@ -99,6 +102,11 @@ const (
 	ScanAttacks = 3
 	ScanPaths   = 15
 	ScanShare   = summary.ScannerShare
+	// Refused: who isn't a scanner and has this many requests refused (403, 429 or 444), more than half of its
+	// requests, is one of the addresses of the one refused finding. The same number as the different paths of a
+	// scanner, so that what used to look like one is in it.
+	RefusedRequests = ScanPaths
+	RefusedShare    = 0.5
 	// Login attempts: this many POSTs to a login page, this share of them failed.
 	LoginPosts = 10
 	LoginShare = 0.7
@@ -151,6 +159,8 @@ type client struct {
 	errors      uint32 // 4xx
 	noRoute     uint32
 	missed      uint32 // no route, or a 4xx that can say that a path isn't there: see missing
+	notThere    uint32 // no route, 404 or 410: what isn't there
+	refused     uint32 // 403, 429 or 444: what was refused
 	attacks     uint32 // requests for attack paths, and for probe paths that missed: a first count, see actor.hits
 	posts       uint32 // POSTs to a login page that's there
 	failed      uint32 // of those
@@ -198,10 +208,11 @@ func (f *few) add(r *logs.Request) {
 type actor struct {
 	together    // its network, when it's one
 	members     []*client
-	paths       int // different paths
-	attackPaths int // different ones of those that are hits
-	agents      int // different agents, for one client that changes them
-	hits        int // requests for attack paths, and for probe paths that missed and count: see hit
+	paths       int    // different paths
+	attackPaths int    // different ones of those that are hits
+	agents      int    // different agents, for one client that changes them
+	hits        int    // requests for attack paths, and for probe paths that missed and count: see hit
+	refused     [3]int // its requests that got a 403, a 429 or a 444
 }
 
 // answers is what a host answered to attack and probe paths: what software it has, and whether it answers
@@ -264,6 +275,22 @@ func (h *hostAnswers) everything(host uint32) bool {
 func (h *hostAnswers) has(host, path uint32) bool {
 	a := h.by[host]
 	return a != nil && a.has&h.of(path) != 0 && !h.everything(host)
+}
+
+// refusedStatuses are the answers that refuse a request: forbidden, too many, and nginx's closing without an answer.
+var refusedStatuses = [3]uint16{403, 429, 444}
+
+// refusal gives the place of a status in refusedStatuses, or -1.
+func refusal(status uint16) int {
+	switch status {
+	case 403:
+		return 0
+	case 429:
+		return 1
+	case 444:
+		return 2
+	}
+	return -1
 }
 
 // missing reports whether a 4xx can say that what was asked for isn't there, or isn't allowed. 401 and 407 ask to
@@ -384,6 +411,12 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		if r.Status >= 400 && r.Status < 500 {
 			c.errors++
 			missed = missed || missing(r.Status)
+			if refusal(r.Status) >= 0 {
+				c.refused++
+			}
+		}
+		if r.NoRoute() || r.Status == 404 || r.Status == 410 {
+			c.notThere++
 		}
 		if path&(pathAttack|pathProbe) != 0 && !r.NoRoute() {
 			hosts.add(r, path)
@@ -499,7 +532,8 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 
 	// Who may be a scanner, or try logins: clients, or the clients of a network that each do some of it.
 	scans := func(c *client) bool {
-		return c.attacks > 0 || c.missed >= 3 && float64(c.missed) >= ScanShare*float64(c.requests)
+		return c.attacks > 0 || c.missed >= 3 && float64(c.missed) >= ScanShare*float64(c.requests) ||
+			c.refused >= 3 && float64(c.refused) > RefusedShare*float64(c.requests)
 	}
 	tries := func(c *client) bool { return c.posts > 0 && c.failed > 0 }
 	var scanning, trying []uint32
@@ -541,10 +575,12 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 	}
 	requests := func(c *client) uint32 { return c.requests }
 	missed := func(c *client) uint32 { return c.missed }
+	notThere := func(c *client) uint32 { return c.notThere }
+	refused := func(c *client) uint32 { return c.refused }
 	attacks := func(c *client) uint32 { return c.attacks }
 	var counted []*actor
 	for _, a := range actors {
-		if sum(a, attacks) >= ScanAttacks || sum(a, missed) >= ScanPaths {
+		if sum(a, attacks) >= ScanAttacks || sum(a, missed) >= ScanPaths || sum(a, refused) >= RefusedRequests {
 			counted = append(counted, a)
 			for _, c := range a.members {
 				c.actor = uint32(len(counted))
@@ -574,9 +610,13 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 			if c.actor != 0 {
 				pair := uint64(c.actor)<<32 | uint64(r.Path)
 				pairs = append(pairs, pair)
+				a := counted[c.actor-1]
 				if class := paths[r.Path]; class&(pathAttack|pathProbe) != 0 && hit(r, class, c, hosts) {
-					counted[c.actor-1].hits++
+					a.hits++
 					hitPairs = append(hitPairs, pair)
+				}
+				if i := refusal(r.Status); i >= 0 {
+					a.refused[i]++
 				}
 			}
 			if c.changing {
@@ -622,9 +662,27 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		return first, last
 	}
 	together := func(a *actor) string { return a.acting() }
+	var refusals struct {
+		addresses, requests int
+		refused             [3]int
+		first, last         int64
+	}
 	for _, a := range counted {
 		hits, misses, all := a.hits, sum(a, missed), sum(a, requests)
-		if hits < ScanAttacks && (a.paths < ScanPaths || float64(misses) < ScanShare*float64(all)) {
+		if hits < ScanAttacks && (a.paths < ScanPaths || float64(sum(a, notThere)) < ScanShare*float64(all)) {
+			// Not a scanner. Mostly refused, it's one of the addresses of the refused finding.
+			if n := sum(a, refused); n >= RefusedRequests && float64(n) > RefusedShare*float64(all) {
+				first, last := span(a)
+				if refusals.addresses == 0 || first < refusals.first {
+					refusals.first = first
+				}
+				refusals.last = max(refusals.last, last)
+				refusals.addresses += len(a.members)
+				refusals.requests += all
+				for i, n := range a.refused {
+					refusals.refused[i] += n
+				}
+			}
 			continue
 		}
 		first, last := span(a)
@@ -641,6 +699,21 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 			Kind: Scanner, Who: name, Country: country(a.members), Reason: reason + ", in " + Took(last-first),
 			Score: score(Scanner, misses+3*hits, a.name != ""), Requests: all, Addresses: len(a.members),
 			First: first, Last: last, Filter: word,
+		})
+	}
+	if refusals.addresses > 0 {
+		n, counts := 0, ""
+		for i, status := range refusals.refused {
+			n += status
+			if status > 0 {
+				counts += fmt.Sprintf(", %d × %s", refusedStatuses[i], comma(status))
+			}
+		}
+		found = append(found, Finding{
+			Kind: Refused, Who: plural(refusals.addresses, "address"),
+			Reason: fmt.Sprintf("%s, %s of them refused (%s)", plural(refusals.requests, "request"), comma(n), counts[2:]),
+			Score:  score(Refused, n, false), Requests: refusals.requests, Addresses: refusals.addresses,
+			First: refusals.first, Last: refusals.last, Filter: "status:403,429,444",
 		})
 	}
 	for _, a := range logins {
@@ -757,6 +830,10 @@ func hit(r *logs.Request, class uint8, c *client, hosts *hostAnswers) bool {
 		return true
 	}
 	if !r.NoRoute() && !missing(r.Status) || c.crawler {
+		return false
+	}
+	// A client that's mostly refused is refused its probe paths as well: that's no answer about them.
+	if refusal(r.Status) >= 0 && float64(c.refused) > RefusedShare*float64(c.requests) {
 		return false
 	}
 	return r.NoRoute() || !hosts.has(r.Host, r.Path)

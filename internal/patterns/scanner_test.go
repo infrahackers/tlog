@@ -2,9 +2,11 @@ package patterns
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/logs"
 )
 
@@ -101,10 +103,12 @@ func TestAnswersThatSayNothingOfThePath(t *testing.T) {
 			t.Errorf("%d: %+v", status, got)
 		}
 	}
-	// A 403 on a probe path does: it isn't allowed.
+	// A 403 on a probe path does: it isn't allowed. Unless the client is refused nearly everything: see
+	// TestRefused.
 	var records []logs.Record
 	for i, path := range []string{"/wp-login.php", "/phpmyadmin/", "/cgi-bin/a"} {
-		records = append(records, request(i, "192.0.2.6", "GET", path, 403, browser))
+		records = append(records, request(i, "192.0.2.6", "GET", path, 403, browser),
+			request(10+i, "192.0.2.6", "GET", fmt.Sprintf("/page-%d", i), 200, browser))
 	}
 	if got := find(Scanner, records...); len(got) != 1 {
 		t.Errorf("403: %+v", got)
@@ -129,5 +133,64 @@ func TestSoftware(t *testing.T) {
 	}
 	if len(seen) > 32 || software("/blog/wp-login.php?x=/phpmyadmin") != softwareBits["/wp-login.php"] {
 		t.Errorf("%d programs; %b", len(seen), software("/blog/wp-login.php?x=/phpmyadmin"))
+	}
+}
+
+// What was refused (403, 429, 444) isn't missing: who is mostly refused is in one refused finding, not a scanner.
+func TestRefused(t *testing.T) {
+	var records []logs.Record
+	for i := range 20 {
+		path := fmt.Sprintf("/page-%d", i)
+		records = append(records, request(i, "192.0.2.10", "GET", path, 403, browser),
+			request(i, "203.0.113.10", "GET", path, 444, browser))
+	}
+	for i := range 30 {
+		records = append(records, request(i, "198.51.100.10", "GET", fmt.Sprintf("/page-%d", i), []int{429, 429, 429, 429, 429, 200}[i%6], browser))
+	}
+	if got := find(Scanner, records...); got != nil {
+		t.Errorf("refused, as scanners: %+v", got)
+	}
+	got := find(Refused, records...)
+	if len(got) != 1 || got[0].Who != "3 addresses" || got[0].Requests != 70 || got[0].Addresses != 3 ||
+		got[0].Reason != "70 requests, 65 of them refused (403 × 20, 429 × 25, 444 × 20)" ||
+		got[0].Score != score(Refused, 65, false) || got[0].Filter != "status:403,429,444" {
+		t.Fatalf("refused: %+v", got)
+	}
+	log := logs.Of(records...)
+	if chosen, err := filter.Parse(got[0].Filter, noon, nil); err != nil || len(chosen.On(log).All()) != 65 {
+		t.Errorf("the filter %q: %v", got[0].Filter, err)
+	}
+	// Too few, or not mostly, isn't refused: half of the requests isn't more than half.
+	few := slices.DeleteFunc(slices.Clone(records), func(r logs.Record) bool { return r.Client != "192.0.2.10" })[:RefusedRequests-1]
+	half := slices.Clone(records[:0:0])
+	for i := range 2 * RefusedRequests {
+		half = append(half, request(i, "192.0.2.11", "GET", fmt.Sprintf("/page-%d", i), []int{403, 200}[i%2], browser))
+	}
+	if got := find(Refused, append(few, half...)...); got != nil {
+		t.Errorf("too few, or half: %+v", got)
+	}
+	// Attack paths count whatever the answer, a 403 too: that's a scanner, and not refused.
+	for i, path := range []string{"/.env", "/.git/config", "/a/../../etc/passwd"} {
+		records = append(records, request(100+i, "192.0.2.10", "GET", path, 403, browser))
+	}
+	if got := find(Scanner, records...); len(got) != 1 || got[0].Who != "192.0.2.10" || !strings.Contains(got[0].Reason, "3 attack paths") {
+		t.Errorf("attack paths that were refused: %+v", got)
+	}
+	if got := find(Refused, records...); len(got) != 1 || got[0].Who != "2 addresses" {
+		t.Errorf("refused, beside the scanner: %+v", got)
+	}
+	// Many missing paths are only those that aren't there: 404 and 410, and no route.
+	var mixed []logs.Record
+	for i := range ScanPaths {
+		mixed = append(mixed, request(i, "192.0.2.12", "GET", fmt.Sprintf("/old-%d", i), []int{404, 410, 403}[i%3], browser))
+	}
+	if got := find(Scanner, mixed...); got != nil {
+		t.Errorf("404, 410 and 403: %+v", got)
+	}
+	for i := range mixed {
+		mixed[i].Status = []int{404, 410}[i%2]
+	}
+	if got := find(Scanner, mixed...); len(got) != 1 {
+		t.Errorf("404 and 410: %+v", got)
 	}
 }
