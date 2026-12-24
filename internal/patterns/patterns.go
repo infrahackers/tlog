@@ -380,6 +380,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 	clients := make([]client, 0, 1024)
 	paths := make([]uint8, size)     // what a path is
 	groupOf := make([]uint32, size)  // an agent's group, counted from 2; 1 for none
+	agentBit := make([]uint8, size)  // an agent's bit in agentBits, counted from 1; 0 when it isn't known yet
 	methods := make([]uint8, size)   // 1 for a usual method, 2 for POST, 3 for an odd one
 	hostKinds := make([]uint8, size) // 1 for a name, 2 for an address
 	groups := []agents{{}, {}}       // the first two aren't groups
@@ -460,7 +461,14 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		if r.Agent != c.lastAgent || c.requests == 1 {
 			c.lastAgent = r.Agent
 			c.agentChange++
-			c.agentBits |= 1 << (uint64(r.Agent) * 0x9e3779b97f4a7c15 >> 58)
+			bit := agentBit[r.Agent]
+			if bit == 0 {
+				// By its text, not its number: the numbers depend on the order the texts were first seen in, which
+				// isn't the same each time a log is read.
+				bit = uint8(textHash(table.Text(r.Agent))*0x9e3779b97f4a7c15>>58) + 1
+				agentBit[r.Agent] = bit
+			}
+			c.agentBits |= 1 << (bit - 1)
 		}
 		g := groupOf[r.Agent]
 		if g == 0 {
@@ -958,4 +966,13 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// textHash is FNV-1a of a text: the same in each run.
+func textHash(text string) uint64 {
+	h := uint64(14695981039346656037)
+	for i := 0; i < len(text); i++ {
+		h = (h ^ uint64(text[i])) * 1099511628211
+	}
+	return h
 }
