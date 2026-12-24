@@ -65,7 +65,8 @@ Options:
                         (on macOS: half of what the machine has), and 512 MB at most.
     -v, --version       the version
 
-When reading a log would take tlog past the limit, it asks first: the browser before reading, by the sizes of
+tlog summary and tlog top count the requests while reading and keep none, so they take far less memory than the
+browser and tlog patterns, which keep them. When reading a log would take tlog past the limit, it asks first: the browser before reading, by the sizes of
 the files, and again while reading if it does take more; you can read on, read only the last day or week, or
 stop and look at what's read. The commands ask the same at the terminal they were started from, also when a
 pipe is on standard input. Without a terminal (cron) they stop with exit status 1 and say how much is needed:
@@ -305,6 +306,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		options.Country, credit = countries.Of, ui.Clean(countries.Credit())
 	}
 	options.Keep, options.Kept = chosen.Reading(options.Country), chosen.ReadingWords()
+	// summary and top only need totals: they count while reading, and the log keeps no requests.
+	var counter *summary.Counter
+	switch o.command {
+	case "summary":
+		counter = summary.CountSummary()
+	case "top":
+		counter = summary.CountGroups(o.field, options.Country)
+	}
+	if counter != nil {
+		options.Count = counter.Count
+	}
 	if geoNote != "" {
 		fmt.Fprintln(stderr, "tlog:", geoNote)
 	}
@@ -316,7 +328,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	applyLimit(limit)
 	watch := newWatcher(limit, stdin, stderr, bar)
 	defer watch.close()
-	if !watch.before(inputs, chosen.Since, cache) {
+	if !watch.before(inputs, chosen.Since, cache, counter != nil) {
 		return 1
 	}
 	if limit.Bytes > 0 {
@@ -341,15 +353,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	for _, note := range log.Notes {
 		fmt.Fprintln(stderr, "tlog:", note)
 	}
-	matching := chosen.On(log).All()
+	var matching []uint32
+	if counter == nil {
+		matching = chosen.On(log).All()
+	}
 	isHome := func(client string) bool { return filter.InNetworks(client, home) }
 	switch o.command {
 	case "list":
 		err = printList(stdout, log, matching)
 	case "summary":
-		err = printSummary(stdout, summary.Make(log, matching, isHome, 10), log.Routes, countries, credit)
+		err = printSummary(stdout, counter.Summary(log, isHome, 10), log.Routes, countries, credit)
 	case "top":
-		rows, count := summary.GroupBy(log, matching, o.field, 100)
+		rows, count := counter.Groups(100)
 		err = printGroups(stdout, rows, count, o.field, countries, credit)
 	case "patterns":
 		var report func(patterns.Progress) // on a terminal: how far it is, in the place of how far reading was

@@ -20,6 +20,9 @@ type Sizes struct {
 	// Requests is how many requests the cache has of them, and Cached how many of the Bytes those are: what's
 	// cached is counted by its requests, the rest by its size.
 	Requests, Cached int64
+	// Counted is set when the requests are counted while they're read, and not kept (tlog summary, tlog top):
+	// then a request takes CountedBytes, not RequestBytes.
+	Counted bool
 }
 
 const (
@@ -27,6 +30,10 @@ const (
 	// request, its share of the texts, and what reading needs besides. Measured on logs of 1 and 3 million
 	// requests, where the most the process took was 61 to 126 bytes for each request.
 	RequestBytes = 100
+	// CountedBytes is the same for a request that's counted while reading and not kept: its share of the
+	// texts, and of what reading and counting need besides. On the same logs, and others, that was 12 to 145
+	// bytes: it's mostly the different texts, which can't be known before reading.
+	CountedBytes = 50
 	// BaseBytes is what the process takes whatever it reads.
 	BaseBytes = 16 << 20
 	// usualLine is a line's length when it couldn't be counted, and gzFactor is how much smaller gzip makes
@@ -41,7 +48,11 @@ func (s Sizes) Memory() int64 {
 	if line <= 0 {
 		line = usualLine
 	}
-	return BaseBytes + (s.Requests+max(s.Bytes-s.Cached, 0)/line)*RequestBytes
+	each := int64(RequestBytes)
+	if s.Counted {
+		each = CountedBytes
+	}
+	return BaseBytes + (s.Requests+max(s.Bytes-s.Cached, 0)/line)*each
 }
 
 // Measure looks at how much there is to read in inputs, without reading them: the sizes of the files, and of

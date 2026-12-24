@@ -825,7 +825,8 @@ Good to know:
 
 ## Memory
 
-tlog keeps the requests in memory, and a log server often has little to spare. So there is a limit, and tlog asks
+tlog keeps the requests in memory (the browser and `tlog patterns`; `tlog summary` and `tlog top` only count
+them), and a log server often has little to spare. So there is a limit, and tlog asks
 before it goes past it. What it does to need little is in [How tlog keeps memory low](#how-tlog-keeps-memory-low).
 
 **The limit** is half of the memory that is available when tlog starts, and 512 MB at most. It is about all the
@@ -840,7 +841,8 @@ memory that the tlog process takes, not only the requests it keeps.
 
 **Before reading**, tlog estimates the most that the process will take from the sizes of the files: of a gzipped
 file what it unpacks to, and not the files that `since:` leaves out. It counts how long the lines are in the start
-of the newest file, and takes about 100 bytes of memory for each request, plus 16 MB. Of a file that's in the
+of the newest file, and takes about 100 bytes of memory for each request, plus 16 MB; for `tlog summary` and
+`tlog top`, which count while reading and keep no requests, 50 bytes (see below). Of a file that's in the
 [cache](#the-cache), the cache says how many requests it has. That is an estimate: in the
 logs it was measured on, what the process really took was between a fifth less and a third more. It is the most
 for a filter with other words than `since:`: how many requests those leave out isn't known before reading, so tlog
@@ -935,13 +937,19 @@ for byte, on top of the requests. A file is cheaper than a pipe.
 
 **The limit** (see above) is about the whole process.
 
-- Before reading: 16 MB and 100 bytes for each request, with the number of requests taken from the sizes of the
-  files and the length of the lines at the start of the newest.
+- Before reading: 16 MB and 100 bytes for each request (50 for `tlog summary` and `tlog top`), with the number of
+  requests taken from the sizes of the files and the length of the lines at the start of the newest.
 - While reading: what Go's runtime has of the system (`runtime/metrics`: the total, less what it gave back),
   looked at every 100 ms and after every 4 MB of lines.
 - The runtime is told as well (`debug.SetMemoryLimit`), and collects harder near it.
 - The default is the lower of 512 MB and half of what is available: on Linux `MemAvailable`, or what a control
   group (version 2) leaves when that is less; on macOS half of all the memory.
+
+**Counting while reading.** `tlog summary` and `tlog top` only need totals, so they count the requests as they
+are read, and keep none: what they take grows with the number of different texts (and, for the paths with most
+4xx, of different pairs of path and client with a 4xx), not with the number of requests. They print the same as
+when the requests were kept. The cache works as always: they load from it and count, and what they read is
+written to it whole, for every command. The browser and `tlog patterns` keep the requests: they need them.
 
 **What it comes to.** Measured on made-up logs, on a laptop with 18 cores; it differs with the log, mostly by how
 many different paths and agents it has.
@@ -952,19 +960,20 @@ many different paths and agents it has.
 | The texts | under 1 MB | 12 MB |
 | The table around them (the strings' headers, the index) | under 1 MB | 22 MB |
 | Kept after reading | 127 MB | 76 MB |
-| The most the process took for `tlog summary` | 215 to 230 MB | 138 to 148 MB |
+| The most the process took for `tlog patterns`, or before counting while reading for `tlog summary` | 215 to 230 MB | 138 to 148 MB |
+| The most the process took for `tlog summary`, counting while reading | 48 to 56 MB | 110 to 116 MB |
+| The same for `tlog top client`, `tlog top path` | 43 to 44 MB | 99 to 161 MB |
 
-The difference between the last two is passing: the blocks that are being read, the list of what is in the filter
-(4 bytes for each request), the summary, and what the garbage collector hasn't cleaned up yet. With a filter less
-is kept: `tlog summary -f status:4xx` on the first log (458,499 of its requests) took 68 to 72 MB at most.
+The difference between kept and the most is passing: the blocks that are being read, the list of what is in the
+filter (4 bytes for each request), the summary, and what the garbage collector hasn't cleaned up yet. With a filter
+less is kept: `tlog summary -f status:4xx` on the first log (458,499 of its requests) took 68 to 72 MB at most, and
+47 MB now that it counts.
 
 **What tlog doesn't do.**
 
 - **No table of combinations.** A client with its agent and referrer could be one number instead of three. In a
   real log of 2.8 million requests there were 0.7 million different pairs of client and agent (26 % of the
   requests), and 1.2 million with the referrer (43 %): too many for a table of them to pay off.
-- **No counting without keeping.** `summary` and `top` could count while reading and keep no requests at all. They
-  don't yet.
 - **No cutting off of query strings.** It would save the most in a log full of them, and hide what a scanner sends.
 
 ## Log formats

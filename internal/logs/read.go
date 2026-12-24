@@ -338,6 +338,12 @@ type Options struct {
 	Ask  func(Progress) Decision
 	// Cache, when not nil, keeps what's read of each file, to be loaded from there the next time: see Cache.
 	Cache *Cache
+	// Count, when not nil, is handed the requests instead of the log: each reader gives it what it read of a
+	// block, as it's read, and the log keeps none of them (its Len is 0), so that its memory is that of the
+	// different texts only. For what only needs totals, such as a summary. It's called by several readers at
+	// once, in no particular order; the requests are only good during the call, and are those that the log
+	// would have had.
+	Count func(log *Log, requests []Request)
 }
 
 // Decision is what to do when reading takes more memory than it may.
@@ -427,6 +433,10 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 					recycle(b.data)
 				}
 				total.Add(int64(len(result.requests)))
+				if options.Count != nil && len(result.requests) > 0 {
+					options.Count(log, result.requests)
+					result.requests = result.requests[:0]
+				}
 				b.source.done(b.seq, result)
 			}
 		}()
@@ -483,8 +493,8 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 	}
 	limit := make(chan struct{}, procs)
 	// Without anything left out while reading, a file's cache file is made from its list afterwards; else as it's
-	// read, with every request.
-	whole := options.Since == 0 && options.Until == 0 && options.Keep == nil
+	// read, with every request. Requests that are counted are in no list.
+	whole := options.Since == 0 && options.Until == 0 && options.Keep == nil && options.Count == nil
 	cache := options.Cache
 	if !cache.ready() {
 		cache = nil

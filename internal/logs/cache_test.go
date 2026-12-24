@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"hash/crc32"
@@ -682,5 +683,42 @@ func TestCacheUmask(t *testing.T) {
 	}
 	if warning := refused.Warning(); !strings.Contains(warning, "others can write in it (mode 0775)") {
 		t.Errorf("%q", warning)
+	}
+}
+
+// Counting while reading counts what the log would have, from the files and from the cache, and the cache that
+// counting made is whole: reading without counting loads all of it.
+func TestCacheCounting(t *testing.T) {
+	t.Parallel()
+	dir := cacheFolder(t)
+	cache := newCache(t)
+	want := seeOf(readWith(t, dir, nil, Options{}))
+	for round, wantCounts := range [][3]int64{{0, 0, 3}, {3, 0, 0}} {
+		var mu sync.Mutex
+		var got []Record
+		log := readWith(t, dir, cache, Options{Count: func(log *Log, requests []Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			for i := range requests {
+				got = append(got, log.Record(&requests[i]))
+			}
+		}})
+		if c := counts(cache); c != wantCounts {
+			t.Errorf("round %d: read %v", round, c)
+		}
+		slices.SortFunc(got, func(a, b Record) int { return cmp.Compare(a.Time, b.Time) })
+		if log.Len() != 0 || len(got) != len(want.Records) || log.Skipped != want.Skipped || log.Routes != want.Routes {
+			t.Fatalf("round %d: %d kept, %d counted of %d, %d skipped", round, log.Len(), len(got), len(want.Records), log.Skipped)
+		}
+		wanted := slices.Clone(want.Records)
+		slices.SortStableFunc(wanted, func(a, b Record) int { return cmp.Compare(a.Time, b.Time) })
+		for i := range got {
+			if got[i].Time != wanted[i].Time {
+				t.Fatalf("round %d: the %dth counted is %+v, not %+v", round, i, got[i], wanted[i])
+			}
+		}
+	}
+	if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{3, 0, 0} {
+		t.Errorf("after counting: %v", got)
 	}
 }

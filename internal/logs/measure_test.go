@@ -272,3 +272,13 @@ func TestTooLarge(t *testing.T) {
 		t.Errorf("followed past the most: %v", err)
 	}
 }
+
+// Requests that are counted while reading, and not kept, take less.
+func TestMemoryCounted(t *testing.T) {
+	kept := Sizes{Files: 1, Bytes: 400 << 20, Line: 400}
+	counted := kept
+	counted.Counted = true
+	if kept.Memory() != BaseBytes+(400<<20)/400*RequestBytes || counted.Memory() != BaseBytes+(400<<20)/400*CountedBytes {
+		t.Errorf("kept %d, counted %d", kept.Memory(), counted.Memory())
+	}
+}

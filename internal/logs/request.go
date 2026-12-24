@@ -295,14 +295,24 @@ func (l *Log) locate(from int) {
 		return
 	}
 	for i := from; i < l.n; i++ {
-		client := l.At(i).Client
-		if int(client) >= len(l.country) {
-			l.country = append(l.country, make([]uint32, l.Strings.Len()-len(l.country))...)
-		}
-		if l.country[client] == 0 {
-			l.country[client] = l.Strings.ID(l.countryOf(l.Text(client))) + 1
-		}
+		l.Place(l.At(i).Client)
 	}
+}
+
+// Place is the number of the code of a client's country, by the client's number, as CountryOf; it finds it when
+// it wasn't found yet. For what counts the requests as they're read, of which the log has none to find them of.
+// Not while the log is followed.
+func (l *Log) Place(client uint32) uint32 {
+	if l.countryOf == nil {
+		return 0
+	}
+	if int(client) >= len(l.country) {
+		l.country = append(l.country, make([]uint32, l.Strings.Len()-len(l.country))...)
+	}
+	if l.country[client] == 0 {
+		l.country[client] = l.Strings.ID(l.countryOf(l.Text(client))) + 1
+	}
+	return l.country[client] - 1
 }
 
 // From is the place of the first request at or after a time; Len when there's none.

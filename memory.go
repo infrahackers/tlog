@@ -93,12 +93,13 @@ func (w *watcher) answer() string {
 }
 
 // before looks at how much reading the inputs would take, with what the cache knows of them; false when they
-// aren't to be read.
-func (w *watcher) before(inputs []logs.Input, since int64, cache *logs.Cache) bool {
+// aren't to be read. counted is set when the requests are counted while reading, and not kept.
+func (w *watcher) before(inputs []logs.Input, since int64, cache *logs.Cache, counted bool) bool {
 	if w.limit.Bytes <= 0 {
 		return true
 	}
 	sizes := logs.MeasureWith(inputs, since, cache)
+	sizes.Counted = counted
 	if sizes.Files == 0 || !w.limit.Over(sizes.Memory()) {
 		return true
 	}
