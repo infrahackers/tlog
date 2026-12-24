@@ -71,18 +71,25 @@ func TestScreenshots(t *testing.T) {
 
 	requests := shot(t, "-client:home", writeSample)
 	press(requests, "down", "down", "down")
-	summary := shot(t, "since:2d", writeSample)
+	// The demo log has an hour that stands out, which the summary is there to show. The crawlers that it has are
+	// left out, here and in the patterns: their names are only for the list that knows them.
+	summary := shot(t, "-ua:bot", writeDemo)
 	press(summary, "s")
-	// The crawlers that the demo log has are left out: their names are only for the list that knows them.
 	found := shot(t, "-kind:*crawler", writeDemo)
 	press(found, "p")
+	// The help, scrolled to what the colours mean: the keys above it are in the README's tables.
+	help := shot(t, "", writeSample)
+	press(help, "?")
+	for lines, _ := help.helpLines(); help.helpTop < len(lines) && !strings.Contains(lines[help.helpTop+1], "Colours and marks"); {
+		press(help, "down")
+	}
 
 	// The filter while it's edited: the fields, with the second one chosen.
 	fields := shot(t, "status:4xx", writeSample)
 	press(fields, "f", "down", "down")
 
 	for name, m := range map[string]*Model{"screenshot": requests, "screenshot-summary": summary, "screenshot-patterns": found,
-		"screenshot-filter": fields} {
+		"screenshot-filter": fields, "screenshot-help": help} {
 		svg := svgOf(t, m.View().Content, "tlog")
 		lower := strings.ToLower(svg)
 		for _, crawler := range patterns.Crawlers {
@@ -114,7 +121,7 @@ func TestScreenshots(t *testing.T) {
 		!strings.Contains(s, "enter Open") {
 		t.Errorf("the filter's fields:\n%s", s)
 	}
-	if s := screen(summary); !strings.Contains(s, "scanner?") || !strings.Contains(s, "Requests per") {
+	if s := screen(summary); !strings.Contains(s, " 5xx ") || !strings.Contains(s, "Requests per") || !strings.Contains(s, "usually") {
 		t.Errorf("the summary:\n%s", s)
 	}
 }
@@ -180,7 +187,7 @@ func (s cellStyle) sgr(params string) cellStyle {
 
 // svgOf draws a screen of the browser, with its ANSI styles, as an SVG of a terminal window. Each word is a text
 // of exactly its cells' width at its own place, a character that isn't ASCII gets its own place too, and the block
-// characters of the timeline are drawn as rectangles: so the columns line up whatever font shows it.
+// characters of the timeline and of the bars are drawn as rectangles: so the columns line up whatever font shows it.
 func svgOf(t *testing.T, content, title string) string {
 	t.Helper()
 	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
@@ -265,6 +272,15 @@ func svgOf(t *testing.T, content, title string) string {
 				part := float64(r-0x2580) / 8 * cellHeight
 				fmt.Fprintf(&b, `<rect x="%.1f" y="%.2f" width="%.1f" height="%.2f" shape-rendering="crispEdges" %s/>`+"\n", x,
 					top+cellHeight-part, cellWidth, part, attributes)
+				from++
+			case r >= 0x2589 && r <= 0x258f: // a block of 7 to 1 eighths, from the left
+				part := float64(0x2590-r) / 8 * cellWidth
+				fmt.Fprintf(&b, `<rect x="%.1f" y="%.2f" width="%.2f" height="%.2f" shape-rendering="crispEdges" %s/>`+"\n", x, top, part,
+					cellHeight, attributes)
+				from++
+			case r >= 0x2591 && r <= 0x2593: // a shade: light, medium, dark
+				fmt.Fprintf(&b, `<rect x="%.1f" y="%.2f" width="%.1f" height="%.2f" shape-rendering="crispEdges" fill-opacity="%.2f" %s/>`+"\n",
+					x, top, cellWidth, cellHeight, 0.25*float64(r-0x2590), attributes)
 				from++
 			case !plain(r):
 				fmt.Fprintf(&b, `<text x="%.1f" y="%.1f" text-anchor="middle" %s>%s</text>`+"\n", x+cellWidth/2, base,
