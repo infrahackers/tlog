@@ -114,7 +114,7 @@ func TestScreenshots(t *testing.T) {
 			t.Errorf("no %q in the requests", want)
 		}
 	}
-	if s := screen(found); !strings.Contains(s, "scraper") || !strings.Contains(s, "of 23 findings") {
+	if s := screen(found); !strings.Contains(s, "scraper") || !strings.Contains(s, "of 24 findings") {
 		t.Errorf("the patterns:\n%s", s)
 	}
 	if s := screen(fields); !strings.Contains(s, "Filter on") || !strings.Contains(s, "Host      shop.example.org") ||

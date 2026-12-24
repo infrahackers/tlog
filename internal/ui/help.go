@@ -17,7 +17,8 @@ var helpKeys = []struct {
 	{"Move", [][2]string{{"↑ ↓  j k", "a row"}, {"PgUp PgDn  space", "a page"}, {"Home End", "the first, the last"},
 		{"enter", "a request's details; elsewhere filter on the row"}, {"esc", "back"}, {"mouse", "click a row or a tab, twice for enter; the wheel scrolls"}}},
 	{"Look at", [][2]string{{"s", "Summary: totals, over time, the busiest of each"}, {"tab  ← →", "the summary's next list"},
-		{"g", "Group by; again for the next field"}, {"p", "Patterns: what stands out"}, {"?", "this help"}}},
+		{"g", "Group by; again for the next field"},
+		{"+  -", "Group by network: wider networks (/24, /20, /16, /12, /8; IPv6 /48, /40, /32), and narrower"}, {"p", "Patterns: what stands out"}, {"?", "this help"}}},
 	{"Filter", [][2]string{{"f  /", "the filter: choose from a menu, or type its words"}, {"x", "clear the filter and the time range"},
 		{"4  5", "only 4xx, only 5xx; again to undo"}, {"n", "only requests that matched no route"}, {"t", "the next time range"}}},
 	{"In the details", [][2]string{{"c  h  p", "filter on this client, host or path"}, {"r", "the raw JSON of the line"}}},
@@ -96,7 +97,8 @@ func (m *Model) helpLines() (lines []string, kinds int) {
 	lines = append(lines, "")
 	for _, line := range wrap("Rules of thumb, not proof: a finding is worth a look, and can be wrong. The score is the kind's "+
 		"weight (10 for a scanner, down to 2) times one more than the number of digits of how much there is of it; a "+
-		"network of addresses acting together scores a fifth more. Home addresses are left out.", width) {
+		"network of addresses acting together scores a fifth more: a /24, or a wider range that's theirs, up to a /16. "+
+		"Home addresses are left out. The list has the 500 highest scores; its title says when there are more.", width) {
 		add(muted.Render(line))
 	}
 	return lines, kinds

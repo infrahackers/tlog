@@ -30,7 +30,7 @@ func slowFind(t *testing.T) (started, release chan struct{}) {
 	started, release = make(chan struct{}, 8), make(chan struct{})
 	real := findKinds
 	findKinds = func(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter,
-		report func(patterns.Progress)) ([]patterns.Finding, int) {
+		report func(patterns.Progress)) ([]patterns.Finding, patterns.Counts) {
 		report(patterns.Progress{Done: 42, Total: 100, Pass: "rates of hosts and clients"})
 		started <- struct{}{}
 		<-release
@@ -67,7 +67,7 @@ func TestPatternsBar(t *testing.T) {
 	for cmd != nil {
 		cmd = step(m, cmd)
 	}
-	if s := screen(m); strings.Contains(s, "looking for") || len(m.found) != 23 || !strings.Contains(s, "Patterns · 23 findings") {
+	if s := screen(m); strings.Contains(s, "looking for") || len(m.found) != 24 || !strings.Contains(s, "Patterns · 24 findings") {
 		t.Fatalf("after: %d findings\n%s", len(m.found), s)
 	}
 
@@ -114,7 +114,7 @@ func TestPatternsBar(t *testing.T) {
 	for newer != nil {
 		newer = step(m, newer)
 	}
-	if s := screen(m); m.looking != "" || strings.Contains(s, "looking for") || !strings.Contains(s, "of 23 findings, kind:scanner") {
+	if s := screen(m); m.looking != "" || strings.Contains(s, "looking for") || !strings.Contains(s, "of 24 findings, kind:scanner") {
 		t.Fatalf("after the new filter:\n%s", s)
 	}
 }

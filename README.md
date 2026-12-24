@@ -159,9 +159,14 @@ host the errors belong to. From 150 columns they also have a bar of their mix of
 their share.
 
 **Group by.** One row per value, with the requests, the statuses, how many hosts, and the first and last time. A
-wide window has a bar of the mix of classes too; a narrow one leaves out the first time, and then the hosts. A
-network is a /24, or a /48 for IPv6. `g` again goes to the next field: client, network, country, host, path, route,
-agent, status. Country needs a country database; route is left out for a log without routes.
+wide window has a bar of the mix of classes too; a narrow one leaves out the first time, and then the hosts. `g`
+again goes to the next field: client, network, country, host, path, route, agent, status. Country needs a country
+database; route is left out for a log without routes.
+
+A network is a /24, or a /48 for IPv6. Grouped by network, `+` makes the networks wider and `-` narrower: a /20, a
+/16, a /12 and a /8, and for IPv6 a /40 and a /32, which is where it stays. A provider's range is mostly a /16 or
+wider, so this shows what comes from one provider. The width is in the title and above the column, and Enter
+filters on the network as wide as it is shown (`client:203.0.0.0/16`). `=` is `+` without Shift.
 
 ### Keys
 
@@ -176,6 +181,7 @@ Everywhere, except while you type a filter:
 | `t` | Next time range: all days, last 24 h, last hour, today, last 7 days. |
 | `s` | The Summary tab; `s` again goes back to Requests. |
 | `g` | The Group by tab; `g` again goes to the next field. |
+| `+`, `-` | Grouped by network: wider networks, and narrower. |
 | `p` | The Patterns tab; `p` again goes back to Requests. |
 | `F` | Follow the log, like `tail -f`; `F` again stops. |
 | `r` | Read the files again. |
@@ -370,17 +376,18 @@ fit its column, the finding with the cursor is in full under the list.
 Some of the lines that `tlog patterns /tmp/demo` prints for the demo log (see [Development](#development)):
 
 ```
- 34.8  scanner         198.51.100.0/24   2026-12-23 15:59  5 addresses: 4 paths, 20 × 4xx, 4 attack paths, in 12 min
- 29.0  overload        api.example.net   2026-12-23 16:59  14× its usual at 16:00 (419 requests, usually 30), 5xx 14 %
- 28.7  login attempts  2001:db8:5::/48   2026-12-23 17:20  9 addresses: 45 POSTs to a login page, 45 failed, in 3 min
- 24.3  scraper         2001:db8:30::1    2026-12-23 15:26  300 pages, 0 assets, no referrer, 1 per 2 s, for 9 min
- 20.3  burst           2001:db8:31::1    2026-12-23 17:06  240 requests in 1 min, 240× its usual (1 per min)
- 18.8  quiet           blog.example.net  2026-12-23 17:59  12 requests at 17:00, usually 150
-  8.9  odd method      PROPFIND          2026-12-23 18:51  6 requests from 1 address
-  4.8  other bot       ExampleBot        2026-12-23 18:58  25 requests from 1 address, to 1 host
+34.8  scanner         198.51.100.0/24   2026-12-23 15:59  5 addresses: 4 paths, 20 × 4xx, 4 attack paths, in 12 min
+29.0  overload        api.example.net   2026-12-23 16:59  14× its usual at 16:00 (419 requests, usually 30), 5xx 14 %
+28.7  login attempts  2001:db8:5::/48   2026-12-23 17:20  9 addresses: 45 POSTs to a login page, 45 failed, in 3 min
+24.3  scraper         2001:db8:30::1    2026-12-23 15:26  300 pages, 0 assets, no referrer, 1 per 2 s, for 9 min
+20.3  burst           2001:db8:31::1    2026-12-23 17:06  240 requests in 1 min, 240× its usual (1 per min)
+18.8  quiet           blog.example.net  2026-12-23 17:59  12 requests at 17:00, usually 150
+ 8.9  odd method      PROPFIND          2026-12-23 18:51  6 requests from 1 address
+ 4.8  other bot       ExampleBot        2026-12-23 18:58  25 requests from 1 address, to 1 host
 ```
 
-Who is a client, a network, a host, a method, or the name an agent gives itself.
+Who is a client, a network or a wider range of addresses, a host, a method, or the name an agent gives itself. The
+columns are as wide as what is printed takes, with two spaces between them.
 
 ### Using it
 
@@ -392,7 +399,10 @@ Who is a client, a network, a host, a method, or the name an agent gives itself.
   out, and ends with 0 either way, so it fits in cron. `--min-score 20` leaves out what scores less.
 - **Give it a few days**: `-f since:3d`. What is usual for a host is taken from the days in the filter.
 - Your home addresses (`--home`) are left out.
-- At most 500 findings are kept, the highest scores.
+- The tab shows at most 500 findings, the highest scores, and `tlog patterns` prints as many. When there are
+  more, both say so: the tab in its title ("500 of 1,234 findings, the highest scores"), the command on standard
+  error, so that its output stays a finding a line. `--limit 50` prints at most 50, and `--limit 0` all of them.
+  With `--min-score` it is that many of the findings that score enough.
 
 ```sh
 tlog patterns -f since:3d --min-score 20
@@ -414,7 +424,7 @@ The filter word `kind:` chooses kinds of findings, in the tab and in `tlog patte
 - A kind that doesn't exist is an error that lists the kinds.
 - `kind:` doesn't choose requests. The findings are still looked for in all the requests of the rest of the filter.
   Requests, Summary and Group by don't change with it, and say so in the line with the counts.
-- The tab says how many findings it shows: "5 of 23 findings, kind:scanner".
+- The tab says how many findings it shows: "5 of 24 findings, kind:scanner".
 - Enter on a finding keeps the word, so `p` comes back to the same kinds.
 
 ```sh
@@ -484,6 +494,23 @@ more that way, and for bursts, when 3 or more addresses are in that minute and n
 Compared with the others, each address of a bursting network needs 5 times the busiest minute of the client in the
 middle.
 
+**Wider ranges.** A scanner with addresses all over a provider's range has one or two in each /24, and none of
+them does enough to be a finding. So scanners, login attempts and scrapers are looked for a step wider too: in a
+/20 and a /16, and for IPv6 in a /40 and a /32. A wider range is the finding when:
+
+- 3 or more of its addresses each do some of it, in at least two of the networks a step narrower. With one, that
+  one says it more exactly.
+- The range is theirs. At least two in three of the addresses seen in it are doing it, and at least half of its
+  requests are theirs. A range that visitors come from too is never named: Enter filters on the range, and it may
+  end up blocked. Two in three leaves room for a neighbour that does something else. Half of the requests is
+  because a visitor asks for many more pages than a scanner needs: where the others ask for more, it isn't theirs.
+- None of your home addresses is in it.
+
+The widest range for which that holds is the finding, and the narrower networks and single addresses in it aren't
+findings beside it. It says how many networks and addresses it covers: `198.18.0.0/16: 6 networks, 6 addresses`. It
+scores as a network does. It is never wider than a /16 or a /32, and a burst stays a /24's: a burst is one minute,
+and what the rest of a wider range did in that minute isn't kept.
+
 **Pages, assets and data** are told apart by the path:
 
 - An asset has the extension of a style sheet, a script, a picture, a font or a video, or is in a folder such as
@@ -521,8 +548,9 @@ These are rules of thumb on what is in the log, and they can be wrong both ways:
   its network or its DNS name: a finding says that it names itself so, not that it is.
 - **Many clients behind one address** (an office, a proxy, a load balancer that doesn't pass the client on) add up
   to one client, which can then look like a scanner or have many agents.
-- **A scanner that asks for two paths**, or spreads over many networks, stays under the thresholds. A filter on the
-  path (`path:/.env`) or Group by network finds those.
+- **A scanner that asks for two paths** from one address stays under the thresholds, and so does one that spreads
+  over a range that visitors come from too. A filter on the path (`path:/.env`) or Group by network, made wider
+  with `+`, finds those.
 - **A site that answers every path with a 200** hides the probes for software it doesn't have. One that answers a
   wrong password with a 302 hides failed logins.
 - **A scraper that behaves like a person** isn't found: one that takes its time between pages, loads the assets, or
@@ -624,6 +652,7 @@ Debian's default), with or without `.gz`.
 | `--name NAME` | `TLOG_NAME` | The name in the browser's top bar. Without it: the host name. |
 | `--geoip FILE` | `TLOG_GEOIP` | A country database. See [Countries](#countries). |
 | `--min-score N` | | For `tlog patterns`: only the findings with a score of N or more. |
+| `--limit N` | | For `tlog patterns`: at most N findings, the highest scores; 0 for all of them. 500 without it. |
 | `--max-memory SIZE` | `TLOG_MAX_MEMORY` | How much memory tlog, the whole process, may take before it asks: `512M`, `2G`, `1.5G`, or bytes; `0` for no limit. See [Memory](#memory). |
 | `-v`, `--version` | | Print the version. |
 | `-h`, `--help` | | Print the short help. |
@@ -674,6 +703,19 @@ requests     2xx    3xx    4xx    5xx  hosts  last         network
      411       0      0    411      0      2  12-24 00:57  203.0.113.0/24
      267       0      0    267      0      4  12-24 00:29  192.0.2.0/24
       72       0      0     72      0      4  12-24 00:35  2001:db8::/48
+```
+
+A network can be wider than a /24: `tlog top network/16` counts per /16, and `network/20`, `network/12` and
+`network/8` likewise. The IPv6 width goes along (/40 with a /20, /32 with the others), or is named too:
+`network/16,40`, with 48, 40 or 32.
+
+```
+$ tlog top network/16 -f status:4xx /tmp/logs
+requests     2xx    3xx    4xx    5xx  hosts  last         network/16
+     453       0      0    453      0      3  12-24 00:43  198.51.0.0/16
+     411       0      0    411      0      2  12-24 00:57  203.0.0.0/16
+     267       0      0    267      0      4  12-24 00:29  192.0.0.0/16
+      72       0      0     72      0      4  12-24 00:35  2001:db8::/32
 ```
 
 **`tlog patterns`** prints the findings; see [Patterns](#patterns).

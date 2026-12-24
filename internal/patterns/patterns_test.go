@@ -251,6 +251,7 @@ func TestDemo(t *testing.T) {
 	}
 	want := []string{
 		"scanner 198.51.100.0/24: 5 addresses: 4 paths, 20 × 4xx, 4 attack paths, in 12 min",
+		"scanner 198.18.0.0/16: 6 networks, 6 addresses: 2 paths, 12 × 4xx, 2 attack paths, in 9 min",
 		"overload api.example.net: 14× its usual at " + clock(3) + " (421 requests, usually 30), 5xx 14 % (usually 0 %)",
 		"login attempts 2001:db8:5::/48: 9 addresses: 45 POSTs to a login page, 45 failed, in 3 min",
 		"scanner 203.0.113.7: 38 paths, 38 × 4xx, 8 attack paths, in 3 min",
@@ -518,9 +519,9 @@ func TestFindKinds(t *testing.T) {
 	log := demoLog()
 	everything := Find(log, all(log), nobody)
 	for text, want := range map[string]int{
-		"": 23, "kind:scanner": 2, "kind:Login-Attempts": 2, `kind:"login attempts",scanner`: 4, "kind:login-attempts kind:scanner": 0, "kind:*crawler": 4,
-		"-kind:*crawler -kind:script": 17, "kind:burst,quiet,overload": 4, "kind:scan*": 3, "kind:x*": 0,
-		"kind:scanner status:599": 2, // requests aren't chosen here: the view is
+		"": 24, "kind:scanner": 3, "kind:Login-Attempts": 2, `kind:"login attempts",scanner`: 5, "kind:login-attempts kind:scanner": 0, "kind:*crawler": 4,
+		"-kind:*crawler -kind:script": 18, "kind:burst,quiet,overload": 4, "kind:scan*": 4, "kind:x*": 0,
+		"kind:scanner status:599": 3, // requests aren't chosen here: the view is
 	} {
 		chosen, err := filter.Parse(text, noon, nil)
 		if err != nil {
@@ -536,7 +537,7 @@ func TestFindKinds(t *testing.T) {
 			}
 		}
 	}
-	if found, total := FindKinds(log, all(log), nobody, nil); len(found) != 23 || total != 23 {
+	if found, total := FindKinds(log, all(log), nobody, nil); len(found) != 24 || total != 24 {
 		t.Errorf("without a filter: %d of %d", len(found), total)
 	}
 	// Every kind can be asked for by its name, with a - too, and no other name can.

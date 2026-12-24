@@ -3,6 +3,7 @@ package summary
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -202,5 +203,78 @@ func TestCountries(t *testing.T) {
 	}
 	if Term("country", "") != "country:none" || Term("country", "NL") != "country:NL" {
 		t.Error(Term("country", ""), Term("country", "NL"))
+	}
+}
+
+// A network can be wider than a /24: the widths are in the field, and each group's term matches its requests.
+func TestWiderNetworks(t *testing.T) {
+	for _, c := range []struct {
+		by           string
+		field        string
+		bits4, bits6 int
+		ok           bool
+	}{
+		{"network", "network", 24, 48, true}, {"network/24", "network", 24, 48, true}, {"network/20", "network", 20, 40, true},
+		{"network/16", "network", 16, 32, true}, {"network/12", "network", 12, 32, true}, {"network/8", "network", 8, 32, true},
+		{"network/16,40", "network", 16, 40, true}, {"network/24,32", "network", 24, 32, true}, {"client", "client", 24, 48, true},
+		{"network/17", "", 0, 0, false}, {"network/16,41", "", 0, 0, false}, {"network/", "", 0, 0, false},
+		{"network/16,", "", 0, 0, false}, {"network/016", "", 0, 0, false}, {"host/16", "", 0, 0, false}, {"county", "", 0, 0, false},
+		{"", "", 0, 0, false},
+	} {
+		if field, bits4, bits6, ok := ParseField(c.by); field != c.field || bits4 != c.bits4 || bits6 != c.bits6 || ok != c.ok {
+			t.Errorf("%q: %q /%d /%d %v", c.by, field, bits4, bits6, ok)
+		}
+	}
+	// A field and its widths go there and back; the usual width has the plain name.
+	for by, want := range map[string]string{"network": "network", "network/24": "network", "network/24,48": "network",
+		"network/16": "network/16", "network/16,32": "network/16", "network/16,40": "network/16,40", "network/8": "network/8"} {
+		_, bits4, bits6, _ := ParseField(by)
+		if got := NetworkField(bits4, bits6); got != want {
+			t.Errorf("%q: %q", by, got)
+		}
+	}
+	if got := FieldName("network/16"); got != "client network (/16, IPv6 /32)" {
+		t.Error(got)
+	}
+	if got := FieldName("network"); got != FieldNames["network"] {
+		t.Error(got)
+	}
+	for client, want := range map[string]string{"203.0.113.7": "203.0.0.0/16", "2001:db8:1:2::3": "2001:db8::/32",
+		"::ffff:203.0.113.7": "203.0.0.0/16", "unix": "unix", "": ""} {
+		if got := NetworkOf(client, 16, 32); got != want {
+			t.Errorf("%q: %q", client, got)
+		}
+	}
+
+	log := logs.Of(
+		request(1, "10.1.1.1", 200, "/", "r"), request(2, "10.1.2.1", 404, "/", "r"), request(3, "10.1.17.1", 200, "/", "r"),
+		request(4, "10.2.1.1", 200, "/", "r"), request(5, "100.64.1.1", 200, "/", "r"),
+		request(6, "2001:db8:1::1", 200, "/", "r"), request(7, "2001:db8:2::1", 200, "/", "r"), request(8, "2001:db8:100::1", 200, "/", "r"),
+		request(9, "3fff:1::1", 200, "/", "r"))
+	for by, want := range map[string][]string{
+		"network":       {"10.1.1.0/24", "10.1.17.0/24", "10.1.2.0/24", "10.2.1.0/24", "100.64.1.0/24", "2001:db8:1::/48", "2001:db8:100::/48", "2001:db8:2::/48", "3fff:1::/48"},
+		"network/20":    {"10.1.0.0/20", "2001:db8::/40", "10.1.16.0/20", "10.2.0.0/20", "100.64.0.0/20", "2001:db8:100::/40", "3fff:1::/40"},
+		"network/16":    {"10.1.0.0/16", "2001:db8::/32", "10.2.0.0/16", "100.64.0.0/16", "3fff:1::/32"},
+		"network/8":     {"10.0.0.0/8", "2001:db8::/32", "100.0.0.0/8", "3fff:1::/32"},
+		"network/16,48": {"10.1.0.0/16", "10.2.0.0/16", "100.64.0.0/16", "2001:db8:1::/48", "2001:db8:100::/48", "2001:db8:2::/48", "3fff:1::/48"},
+		"network/24,32": {"2001:db8::/32", "10.1.1.0/24", "10.1.17.0/24", "10.1.2.0/24", "10.2.1.0/24", "100.64.1.0/24", "3fff:1::/32"},
+	} {
+		rows, count := GroupBy(log, all(log), by, GroupLimit)
+		var got []string
+		for _, g := range rows {
+			got = append(got, g.Value)
+			f, err := filter.Parse(Term(by, g.Value), time.Now(), nil)
+			if err != nil {
+				t.Fatalf("%s %s: %v", by, g.Value, err)
+			}
+			if n := len(f.On(log).All()); n != g.Requests {
+				t.Errorf("%s %s: %q matches %d, not %d", by, g.Value, Term(by, g.Value), n, g.Requests)
+			}
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if count != len(want) || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %d %v", by, count, got)
+		}
 	}
 }

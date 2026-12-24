@@ -51,6 +51,14 @@ func (m *Model) patternsView() []string {
 			title = fmt.Sprintf(" Patterns · %d of 1 finding, %s", len(m.found), Clean(m.chosen.KindWords()))
 		}
 	}
+	// More than the list holds: never silently. With kind: words the count is of what those leave.
+	if m.foundChosen > len(m.found) && m.foundGen == m.gen {
+		title = fmt.Sprintf(" Patterns · %s of %s findings, the highest scores", comma(len(m.found)), comma(m.foundChosen))
+		if kinds {
+			title = fmt.Sprintf(" Patterns · %s of %s findings of %s, the highest scores", comma(len(m.found)), comma(m.foundChosen),
+				Clean(m.chosen.KindWords()))
+		}
+	}
 	lines := []string{bold.Render(title) + muted.Render(" · rules of thumb, the most unusual first · ? the kinds")}
 	if m.foundGen != m.gen || m.foundOf != m.gen+1 {
 		// Nothing for this filter yet. While following, what was found stays until the newer is there.

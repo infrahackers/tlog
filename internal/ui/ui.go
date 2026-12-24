@@ -134,7 +134,7 @@ type (
 		gen   int
 		find  int
 		found []patterns.Finding
-		all   int
+		all   patterns.Counts
 	}
 	chanMsg struct {
 		msg tea.Msg
@@ -188,26 +188,28 @@ type Model struct {
 	tab           tab
 	requests      list
 
-	section    int    // the summary's list with the cursor
-	sumRows    [6]int // the cursor in each of the summary's lists
-	sumScroll  int
-	groupField int
-	groups     []summary.Group
-	groupCount int
-	groupsGen  int // the filter the groups are for; -1 when there are none
-	groupsBy   string
-	groupList  list
-	found      []patterns.Finding
-	foundGen   int    // the filter the findings are for; -1 when there are none
-	foundOf    int    // the filter that the findings that show were found for, counted from 1
-	findID     int    // the round of looking for patterns that's the newest
-	looking    string // how far that round is, once it takes long enough to tell
-	lookShare  int    // and in percents, or unknown
-	readShare  int    // how much of the log is read, in percents, or unknown
-	foundList  list
-	foundAll   int  // how many findings there are of every kind, where kind: words show some
-	help       bool // the help shows, in place of the lists
-	helpTop    int  // the first line of it that's shown
+	section     int    // the summary's list with the cursor
+	sumRows     [6]int // the cursor in each of the summary's lists
+	sumScroll   int
+	groupField  int
+	groupWide   int // how wide a network is, when grouping by it: its place in summary.Widths
+	groups      []summary.Group
+	groupCount  int
+	groupsGen   int // the filter the groups are for; -1 when there are none
+	groupsBy    string
+	groupList   list
+	found       []patterns.Finding
+	foundGen    int    // the filter the findings are for; -1 when there are none
+	foundOf     int    // the filter that the findings that show were found for, counted from 1
+	findID      int    // the round of looking for patterns that's the newest
+	looking     string // how far that round is, once it takes long enough to tell
+	lookShare   int    // and in percents, or unknown
+	readShare   int    // how much of the log is read, in percents, or unknown
+	foundList   list
+	foundAll    int  // how many findings there are of every kind, where kind: words show some
+	foundChosen int  // how many there are of the kinds that are shown: more than are in the list when it's cut
+	help        bool // the help shows, in place of the lists
+	helpTop     int  // the first line of it that's shown
 
 	details *details
 
@@ -416,13 +418,26 @@ func (m *Model) findPatterns() tea.Cmd {
 	return wait(ch)
 }
 
-// findKinds looks for the patterns; the tests have a slow one.
-var findKinds = patterns.FindReporting
+// findKinds looks for the patterns, and gives the highest scores: the list is for looking through, and the title
+// says how many there are. The tests have a slow one.
+var findKinds = func(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter,
+	report func(patterns.Progress)) ([]patterns.Finding, patterns.Counts) {
+	return patterns.FindUpTo(log, view, isHome, chosen, patterns.Limit, report)
+}
+
+// groupBy is the field that Group by groups by: one of summary.Fields, a network with its width.
+func (m *Model) groupBy() string {
+	by := summary.Fields[m.groupField]
+	if by == "network" {
+		return summary.NetworkField(summary.Widths[m.groupWide][0], summary.Widths[m.groupWide][1])
+	}
+	return by
+}
 
 // makeGroups groups what's in the filter, in the background.
 func (m *Model) makeGroups() tea.Cmd {
 	m.groupsGen = m.gen
-	by := summary.Fields[m.groupField]
+	by := m.groupBy()
 	gen, log, view := m.gen, m.log, m.view
 	return func() tea.Msg {
 		defer log.Reading()()
@@ -523,7 +538,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.counted(msg)
 		return m, nil
 	case groupedMsg:
-		if msg.gen == m.gen && msg.by == summary.Fields[m.groupField] {
+		if msg.gen == m.gen && msg.by == m.groupBy() {
 			m.groups, m.groupCount, m.groupsBy = msg.rows, msg.count, msg.by
 			m.groupList.show(len(m.groups), m.contentHeight()-2)
 		}
@@ -539,7 +554,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.gen == m.gen {
 			m.foundOf = msg.gen + 1
-			m.found, m.foundAll = msg.found, msg.all
+			m.found, m.foundAll, m.foundChosen = msg.found, msg.all.All, msg.all.Chosen
 			m.foundList.cursor = min(m.foundList.cursor, max(len(m.found)-1, 0))
 			m.foundList.show(len(m.found), m.foundHeight())
 		}
@@ -786,6 +801,21 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 			return m.makeGroups()
 		}
 		return m.showTab(tabGroups)
+	case "+", "=", "-":
+		// Wider and narrower networks, when grouping by them. = is + without Shift.
+		if m.tab != tabGroups || summary.Fields[m.groupField] != "network" {
+			return nil
+		}
+		step := 1
+		if k == "-" {
+			step = -1
+		}
+		wide := min(max(m.groupWide+step, 0), len(summary.Widths)-1)
+		if wide == m.groupWide {
+			return nil
+		}
+		m.groupWide, m.groupList = wide, list{}
+		return m.makeGroups()
 	case "p":
 		if m.tab == tabPatterns {
 			m.tab = tabRequests
@@ -822,7 +852,7 @@ func (m *Model) showTab(t tab) tea.Cmd {
 	if t != tabRequests && m.stale && m.log != nil {
 		return m.apply() // what was followed meanwhile is only in the totals; the groups are made after it
 	}
-	if t == tabGroups && (m.groupsGen != m.gen || m.groupsBy != summary.Fields[m.groupField]) && m.log != nil {
+	if t == tabGroups && (m.groupsGen != m.gen || m.groupsBy != m.groupBy()) && m.log != nil {
 		return m.makeGroups()
 	}
 	if t == tabPatterns && m.foundGen != m.gen && m.log != nil {

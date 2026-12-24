@@ -31,7 +31,8 @@ with escape=json).
     tlog list [OPTIONS] [FILE...]         print the requests, oldest first
     tlog summary [OPTIONS] [FILE...]      print the summary
     tlog top FIELD [OPTIONS] [FILE...]    print the requests grouped by client, network, country, host, path,
-                                          route, agent or status
+                                          route, agent or status; network/16 for wider networks than /24
+                                          (/20, /16, /12 or /8; IPv6 goes along, or network/16,40)
     tlog patterns [OPTIONS] [FILE...]     print what stands out: scanners, scrapers, crawlers, login attempts,
                                           bursts and hosts that are overloaded or quiet, a line each
     tlog help [filter]                    this, or the filter words
@@ -55,6 +56,7 @@ Options:
                         format, or another MMDB file with country.iso_code. tlog reads it and never downloads it;
                         without one, everything but the countries works.
     --min-score N       for patterns: only the findings with a score of N or more
+    --limit N           for patterns: at most N findings, the highest scores; 0 for all of them (default 500)
     --max-memory SIZE   how much memory tlog, the whole process, may take before it asks, such as 512M, 2G or
                         1.5G; 0 for no limit
                         (TLOG_MAX_MEMORY). Without it: half of the memory that's available when tlog starts
@@ -86,12 +88,14 @@ type options struct {
 	files   []string
 	// minScore is the least score of the findings that patterns prints.
 	minScore float64
+	// limit is how many findings patterns prints at most; 0 for all.
+	limit int
 	// maxMemory is the memory limit as it was given; "" for the usual one.
 	maxMemory string
 }
 
 func parseArgs(args []string) (options, error) {
-	o := options{home: os.Getenv("TLOG_HOME"), name: os.Getenv("TLOG_NAME"), geoip: os.Getenv("TLOG_GEOIP"),
+	o := options{limit: patterns.Limit, home: os.Getenv("TLOG_HOME"), name: os.Getenv("TLOG_NAME"), geoip: os.Getenv("TLOG_GEOIP"),
 		maxMemory: os.Getenv("TLOG_MAX_MEMORY")}
 	if len(args) > 0 {
 		switch args[0] {
@@ -101,11 +105,11 @@ func parseArgs(args []string) (options, error) {
 	}
 	if o.command == "top" {
 		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-			return o, fmt.Errorf("top needs a field: %s", strings.Join(summary.Fields, ", "))
+			return o, fmt.Errorf("top needs a field: %s", summary.FieldHelp)
 		}
 		o.field, args = args[0], args[1:]
-		if _, ok := summary.FieldNames[o.field]; !ok {
-			return o, fmt.Errorf("top needs a field: %s", strings.Join(summary.Fields, ", "))
+		if _, _, _, ok := summary.ParseField(o.field); !ok {
+			return o, fmt.Errorf("top needs a field: %s", summary.FieldHelp)
 		}
 	}
 	for i := 0; i < len(args); i++ {
@@ -143,6 +147,13 @@ func parseArgs(args []string) (options, error) {
 			if v, err = value(); err == nil {
 				if o.minScore, err = strconv.ParseFloat(v, 64); err != nil || o.command != "patterns" {
 					err = fmt.Errorf("--min-score needs a number, and is for tlog patterns")
+				}
+			}
+		case name == "--limit":
+			var v string
+			if v, err = value(); err == nil {
+				if o.limit, err = strconv.Atoi(v); err != nil || o.limit < 0 || o.command != "patterns" {
+					err = fmt.Errorf("--limit needs a number, 0 for all, and is for tlog patterns")
 				}
 			}
 		case name == "--max-memory":
@@ -320,12 +331,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if bar != nil {
 			report = bar.looking
 		}
-		found, _ := patterns.FindReporting(log, matching, isHome, chosen, report)
+		// All of them: which are printed is decided after --min-score, and how many there were is said.
+		found, _ := patterns.FindUpTo(log, matching, isHome, chosen, 0, report)
 		bar.clear()
 		if len(found) == 0 && chosen.KindsTogether() {
 			fmt.Fprintln(stderr, "tlog: several kind: words all have to match, and a finding has one kind: kind:a,b shows those of either")
 		}
-		err = printPatterns(stdout, found, o.minScore, credit)
+		var left int
+		left, err = printPatterns(stdout, found, o.minScore, o.limit, credit)
+		if left > 0 {
+			// Not among the findings: they're a line each, for whatever reads them.
+			fmt.Fprintf(stderr, "tlog: the %d findings with the highest scores, of %d: --limit 0 prints them all\n", o.limit, o.limit+left)
+		}
 	}
 	if err != nil && !errors.Is(err, syscall.EPIPE) {
 		fmt.Fprintln(stderr, "tlog:", err)

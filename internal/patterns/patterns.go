@@ -102,8 +102,9 @@ const (
 	// Login attempts: this many POSTs to a login page, this share of them failed.
 	LoginPosts = 10
 	LoginShare = 0.7
-	// Several addresses act together when this many of one network (a /24, or a /48 for IPv6) each do some of it:
-	// then the network is the finding, with its addresses' numbers added up.
+	// Several addresses act together when this many of one network each do some of it: then the network is the
+	// finding, with its addresses' numbers added up. A network is a /24 (a /48 for IPv6), or a wider range that's
+	// theirs, up to a /16 (a /32): see ranger.
 	Together = 3
 	// Many agents: this many different ones from one address, with on average at most this many requests each.
 	AgentCount     = 10
@@ -112,7 +113,7 @@ const (
 	AddressHostMin = 10 // this many requests to one address as host
 	// TogetherBonus is how much more a finding about a network scores than one about a single address.
 	TogetherBonus = 1.2
-	// Limit is how many findings are kept at most.
+	// Limit is how many findings are given at most, the highest scores, unless another number is asked for.
 	Limit = 500
 )
 
@@ -195,8 +196,8 @@ func (f *few) add(r *logs.Request) {
 
 // actor is who scans or tries logins: one client, or the clients of a network that act together.
 type actor struct {
+	together    // its network, when it's one
 	members     []*client
-	network     string
 	paths       int // different paths
 	attackPaths int // different ones of those that are attack or probe paths
 	agents      int // different agents, for one client that changes them
@@ -213,7 +214,7 @@ func Find(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
 }
 
 // FindKinds is Find for the kinds that a filter's kind: words leave in. all is how many findings there are of
-// every kind.
+// every kind, also when that's more than are given.
 func FindKinds(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter) (found []Finding, all int) {
 	return FindReporting(log, view, isHome, chosen, nil)
 }
@@ -222,14 +223,32 @@ func FindKinds(log *logs.Log, view []uint32, isHome func(string) bool, chosen *f
 // the goroutine it's called in, and once more when it's done. A nil report is told nothing.
 func FindReporting(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter,
 	report func(Progress)) (found []Finding, all int) {
+	found, counts := FindUpTo(log, view, isHome, chosen, Limit, report)
+	return found, counts.All
+}
+
+// Counts is how many findings there are, whatever number of them is given.
+type Counts struct {
+	All    int // of every kind
+	Chosen int // of the kinds that the filter's kind: words leave in; all of them without such words
+}
+
+// FindUpTo is FindReporting that gives at most limit findings, the highest scores; all of them with a limit of 0.
+// The counts are of all there are, so that leaving some out is never silent.
+func FindUpTo(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter, limit int,
+	report func(Progress)) (found []Finding, counts Counts) {
 	p := newProgress(report, len(view))
 	defer p.end()
 	found = findAll(log, view, isHome, p)
-	all = min(len(found), Limit)
+	counts.All = len(found)
 	if chosen != nil && chosen.HasKinds() {
 		found = slices.DeleteFunc(found, func(f Finding) bool { return !chosen.Kind(f.Kind.String()) })
 	}
-	return found[:min(len(found), Limit)], all
+	counts.Chosen = len(found)
+	if limit > 0 {
+		found = found[:min(len(found), limit)]
+	}
+	return found, counts
 }
 
 func init() {
@@ -405,40 +424,35 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		return c.attacks > 0 || c.missed >= 3 && float64(c.missed) >= ScanShare*float64(c.requests)
 	}
 	tries := func(c *client) bool { return c.posts > 0 && c.failed > 0 }
-	networks := map[string][]*client{}
+	var scanning, trying []uint32
 	for i := range clients {
 		c := &clients[i]
 		if c.pending {
 			c.failed++
 			c.pending = false
 		}
-		if !c.home && (scans(c) || tries(c)) {
-			network := summary.Network(table.Text(c.id))
-			networks[network] = append(networks[network], c)
+		if c.home {
+			continue
+		}
+		if scans(c) {
+			scanning = append(scanning, uint32(i))
+		}
+		if tries(c) {
+			trying = append(trying, uint32(i))
 		}
 	}
-	var actors []*actor
-	var logins []*actor
-	for network, members := range networks {
-		for _, does := range []struct {
-			it   func(*client) bool
-			list *[]*actor
-		}{{scans, &actors}, {tries, &logins}} {
-			var doing []*client
-			for _, c := range members {
-				if does.it(c) {
-					doing = append(doing, c)
-				}
+	ranges := &ranger{table: table, clients: clients}
+	acting := func(doing []uint32) (actors []*actor) {
+		for _, t := range ranges.group(doing) {
+			a := &actor{together: t}
+			for _, m := range t.members {
+				a.members = append(a.members, &clients[m])
 			}
-			if len(doing) >= Together {
-				*does.list = append(*does.list, &actor{members: doing, network: network})
-				continue
-			}
-			for _, c := range doing {
-				*does.list = append(*does.list, &actor{members: []*client{c}})
-			}
+			actors = append(actors, a)
 		}
+		return actors
 	}
+	actors, logins := acting(scanning), acting(trying)
 	// The different paths of those that have enough requests to be a scanner, and the different agents of the
 	// clients that change theirs a lot: a second round over the requests, for these clients only.
 	sum := func(a *actor, of func(*client) uint32) (n int) {
@@ -510,7 +524,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 	}
 
 	who := func(a *actor) (name, word string) {
-		name = a.network
+		name = a.name
 		if name == "" {
 			name = table.Text(a.members[0].id)
 		}
@@ -523,12 +537,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		}
 		return first, last
 	}
-	together := func(a *actor) string {
-		if a.network == "" {
-			return ""
-		}
-		return fmt.Sprintf("%s addresses: ", comma(len(a.members)))
-	}
+	together := func(a *actor) string { return a.acting() }
 	for _, a := range counted {
 		hits, misses, all := sum(a, attacks), sum(a, missed), sum(a, requests)
 		if hits < ScanAttacks && (a.paths < ScanPaths || float64(misses) < ScanShare*float64(all)) {
@@ -546,7 +555,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		}
 		found = append(found, Finding{
 			Kind: Scanner, Who: name, Country: country(a.members), Reason: reason + ", in " + Took(last-first),
-			Score: score(Scanner, misses+3*hits, a.network != ""), Requests: all, Addresses: len(a.members),
+			Score: score(Scanner, misses+3*hits, a.name != ""), Requests: all, Addresses: len(a.members),
 			First: first, Last: last, Filter: word,
 		})
 	}
@@ -561,7 +570,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 			Kind: Logins, Who: name, Country: country(a.members),
 			Reason: fmt.Sprintf("%s%s to a login page, %s failed, in %s", together(a), plural(posts, "POST"), comma(failed),
 				Took(last-first)),
-			Score: score(Logins, failed, a.network != ""), Requests: posts, Addresses: len(a.members),
+			Score: score(Logins, failed, a.name != ""), Requests: posts, Addresses: len(a.members),
 			First: first, Last: last, Filter: filter.Add(word, "method:POST"),
 		})
 	}
@@ -647,7 +656,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 	}
 
 	// What takes knowing what's usual: scrapers, bursts, and hosts that are overloaded or quiet.
-	found = append(found, baselines(log, view, index, clients, paths, methods, country, p)...)
+	found = append(found, baselines(log, view, index, clients, paths, methods, ranges, country, p)...)
 
 	slices.SortFunc(found, func(a, b Finding) int {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(b.Requests, a.Requests), cmp.Compare(a.Kind, b.Kind),

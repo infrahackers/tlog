@@ -150,7 +150,7 @@ type inHour struct{ requests, failed, slow uint32 }
 // requests once more, in the order of their times, and keeps for each client only where it is: the minute it's
 // in, when its last page was. Nothing is kept for each request.
 func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, paths, methods []uint8,
-	country func([]*client) string, p *progress) []Finding {
+	ranges *ranger, country func([]*client) string, p *progress) []Finding {
 	table := log.Strings
 	readers := make([]reader, len(clients))
 	var networks []rate
@@ -244,7 +244,7 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 	}
 
 	var found []Finding
-	found = append(found, scrapers(log, view, index, clients, readers, paths, methods, networkOf, country, p)...)
+	found = append(found, scrapers(log, view, index, clients, readers, paths, methods, ranges, country, p)...)
 	found = append(found, bursts(table, clients, readers, networks, networkOf, country)...)
 	first, last := log.At(int(view[0])).Time(), log.At(int(view[len(view)-1])).Time()
 	for i := range hosts {
@@ -255,34 +255,23 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 
 // scrapers gives the clients, and the networks of clients, that read many pages as no person does.
 func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, readers []reader, paths, methods []uint8,
-	networkOf map[string]uint32, country func([]*client) string, p *progress) []Finding {
+	ranges *ranger, country func([]*client) string, p *progress) []Finding {
 	table := log.Strings
 	// Who may be one: a client by itself, or three of a network that each read a little this way.
-	byNetwork := map[uint32][]uint32{}
+	var reading []uint32
 	for i := range readers {
 		if rd := &readers[i]; !clients[i].crawler && !clients[i].home && rd.steady(ScrapeMember) {
-			byNetwork[rd.network] = append(byNetwork[rd.network], uint32(i))
+			reading = append(reading, uint32(i))
 		}
-	}
-	names := make([]string, len(networkOf))
-	for name, n := range networkOf {
-		names[n-1] = name
 	}
 	type actor struct {
-		members []uint32
-		network string
-		pages   int // different ones
+		together
+		pages int // different ones
 	}
 	var actors []*actor
-	for network, members := range byNetwork {
-		if len(members) >= Together {
-			actors = append(actors, &actor{members: members, network: names[network-1]})
-			continue
-		}
-		for _, m := range members {
-			if readers[m].pages >= ScrapePages {
-				actors = append(actors, &actor{members: []uint32{m}})
-			}
+	for _, t := range ranges.group(reading) {
+		if t.name != "" || readers[t.members[0]].pages >= ScrapePages {
+			actors = append(actors, &actor{together: t})
 		}
 	}
 	if len(actors) == 0 {
@@ -336,11 +325,9 @@ func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, re
 		if active < ScrapeTime.Seconds() {
 			continue
 		}
-		name, together := a.network, ""
+		name, together := a.name, a.acting()
 		if name == "" {
 			name = table.Text(clients[a.members[0]].id)
-		} else {
-			together = fmt.Sprintf("%s addresses: ", comma(len(members)))
 		}
 		referrer := "no referrer"
 		if referred > 0 {
@@ -350,7 +337,7 @@ func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, re
 			Kind: Scraper, Who: name, Country: country(members),
 			Reason: fmt.Sprintf("%s%s, %s, %s, %s, for %s", together, plural(a.pages, "page"), plural(assets, "asset"),
 				referrer, pace(perSecond), Took(int64(active*float64(time.Second)))),
-			Score: score(Scraper, a.pages, a.network != ""), Requests: requests, Addresses: len(members), First: first,
+			Score: score(Scraper, a.pages, a.name != ""), Requests: requests, Addresses: len(members), First: first,
 			Last: last, Filter: summary.Term("client", name),
 		})
 	}
