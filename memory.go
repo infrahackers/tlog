@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 
 	"github.com/charmbracelet/x/term"
@@ -20,6 +21,7 @@ var (
 	heapUsed   = memory.Used
 	applyLimit = memory.Limit.Apply
 	liftLimit  = memory.Lift
+	setGC      = debug.SetGCPercent
 	// console gives where to ask someone: standard input and standard error when both are a terminal, and else
 	// the terminal that tlog was started from (/dev/tty, as sudo and ssh use it), which is there when only a
 	// pipe or a file is in the way: zcat access.log-*.gz | tlog list -. Without one, as from cron, in is nil.

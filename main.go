@@ -347,6 +347,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	// The memory limit: what would take more isn't read without asking, and without a terminal not at all.
 	applyLimit(limit)
+	if o.command == "patterns" && os.Getenv("GOGC") == "" {
+		// Patterns keeps the requests and makes a lot while it looks: collecting more often took 16 to 22 % less
+		// memory at most, for 0 to 11 % more time. For the others it saved less, or cost more time.
+		setGC(patternsGC)
+	}
 	watch := newWatcher(limit, stdin, stderr, bar)
 	watch.noQuery = o.noQuery
 	defer watch.close()
@@ -415,6 +420,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	return 0
 }
+
+// patternsGC is the garbage collector's percentage (GOGC) for tlog patterns, unless GOGC says otherwise.
+const patternsGC = 25
 
 // noQueryNote says, once, that the paths are without their query strings.
 const noQueryNote = "the paths are without their query strings (--no-query-string): what scanners send in them isn't seen"

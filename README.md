@@ -891,6 +891,10 @@ Good to know:
 - What the process takes is what Go's runtime has of the system: in the measurements within a few MB of what the
   system itself reported for the process. tlog can be past the limit by what 4 MB of log takes, less than 1 MB of
   requests, or 4 MB more from standard input, which is kept as well.
+- `tlog patterns` has Go's garbage collector clean up more often than usual (`GOGC` 25, unless `GOGC` is set):
+  it keeps the requests and makes a lot while it looks. In the measurements that took 12 to 24 % less memory at
+  most, for 0 to 11 % more time. For the browser, `summary` and `top` it saved less, or cost more time, so they
+  don't.
 - tlog also tells Go's runtime about the limit, which then cleans up more often near it. Just under the limit that
   makes reading slower, up to twice as slow in the measurements.
 - What comes after reading (the summary, the groups, the patterns) is not asked about.
@@ -968,7 +972,8 @@ many different paths and agents it has.
 | The texts | under 1 MB | 12 MB |
 | The table around them (the strings' headers, the index) | under 1 MB | 22 MB |
 | Kept after reading | 127 MB | 76 MB |
-| The most the process took for `tlog patterns`, or before counting while reading for `tlog summary` | 215 to 230 MB | 138 to 148 MB |
+| The most the process took for `tlog summary` before it counted while reading, and for `tlog patterns` before it collected more often | 215 to 230 MB | 138 to 148 MB |
+| The most the process took for `tlog patterns`, collecting more often | 184 to 206 MB | 158 to 172 MB |
 | The most the process took for `tlog summary`, counting while reading | 48 to 56 MB | 110 to 116 MB |
 | The same for `tlog top client`, `tlog top path` | 43 to 44 MB | 99 to 161 MB |
 

@@ -29,9 +29,13 @@ func TestMain(m *testing.M) {
 	os.Unsetenv("TLOG_CACHE_SIZE")
 	applyLimit = func(memory.Limit) {} // the limit of a test isn't one for the tests themselves
 	liftLimit = func() {}
+	setGC = func(percent int) int { gcSet = append(gcSet, percent); return 100 }
 	console = nobody // not the terminal that the tests are run from
 	os.Exit(m.Run())
 }
+
+// gcSet is what the commands set the garbage collector's percentage to.
+var gcSet []int
 
 func folder(t *testing.T) string {
 	t.Helper()
@@ -752,5 +756,23 @@ func TestNoQueryString(t *testing.T) {
 	t.Setenv("TLOG_NO_QUERY_STRING", "0")
 	if o, _ := parseArgs(nil); o.noQuery {
 		t.Error("TLOG_NO_QUERY_STRING=0 is on")
+	}
+}
+
+// tlog patterns collects garbage more often, unless GOGC says otherwise; the other commands leave it.
+func TestPatternsGC(t *testing.T) {
+	folder(t)
+	t.Setenv("GOGC", "")
+	gcSet = nil
+	runMain("", "summary")
+	runMain("", "patterns")
+	if len(gcSet) != 1 || gcSet[0] != patternsGC {
+		t.Errorf("%v", gcSet)
+	}
+	t.Setenv("GOGC", "100")
+	gcSet = nil
+	runMain("", "patterns")
+	if len(gcSet) != 0 {
+		t.Errorf("with GOGC: %v", gcSet)
 	}
 }
