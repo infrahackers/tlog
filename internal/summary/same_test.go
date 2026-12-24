@@ -67,6 +67,8 @@ func plain(requests []logs.Record, isHome func(string) bool, n int) Summary {
 	}
 	start := first - first%int64(s.Bucket)
 	s.Timeline = make([]int, (last-start)/int64(s.Bucket)+1)
+	s.Errors = [2][]int{make([]int, len(s.Timeline)), make([]int, len(s.Timeline))}
+	hostClasses := map[string][4]int{}
 	hosts, agents, clients, errors, noRoute, paths := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{},
 		map[string]int{}, map[string]int{}
 	pathClients := map[string]map[string]bool{}
@@ -75,6 +77,14 @@ func plain(requests []logs.Record, isHome func(string) bool, n int) Summary {
 		class := Class(r.Status)
 		s.Statuses[class]++
 		hosts[r.Host]++
+		if i := slices.Index([]string{"2xx", "3xx", "4xx", "5xx"}, class); i >= 0 {
+			classes := hostClasses[r.Host]
+			classes[i]++
+			hostClasses[r.Host] = classes
+			if i >= 2 {
+				s.Errors[i-2][(r.Time-start)/int64(s.Bucket)]++
+			}
+		}
 		agents[r.Agent]++
 		clients[r.Client]++
 		if class == "4xx" {
@@ -91,6 +101,10 @@ func plain(requests []logs.Record, isHome func(string) bool, n int) Summary {
 		}
 	}
 	s.Hosts, s.Agents = top(hosts, n), top(agents, n)
+	s.HostClasses = make([][4]int, len(s.Hosts))
+	for i, h := range s.Hosts {
+		s.HostClasses[i] = hostClasses[h.Value]
+	}
 	for _, c := range top(clients, n) {
 		s.Clients = append(s.Clients, Client{c.Value, c.N, errors[c.Value], noRoute[c.Value], isHome(c.Value)})
 	}

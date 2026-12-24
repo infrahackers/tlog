@@ -302,8 +302,8 @@ func TestMemoryInTheTopBar(t *testing.T) {
 	if got := top(m); got != " tlog — web1 · 900 requests in today and 2 days · all days · 38 MB of 512 MB" {
 		t.Errorf("%q", got)
 	}
-	warning := barLine.Foreground(yellow.GetForeground()).Render("38 MB of 512 MB")
-	if strings.Contains(m.View().Content, warning) || barLine.Render("x") == barLine.Foreground(yellow.GetForeground()).Render("x") {
+	warning := barLine.Foreground(m.look.yellow.GetForeground()).Render("38 MB of 512 MB")
+	if strings.Contains(m.View().Content, warning) || barLine.Render("x") == barLine.Foreground(m.look.yellow.GetForeground()).Render("x") {
 		t.Error("a warning at 38 MB of 512 MB, or no colour to warn with")
 	}
 	// It's looked at again every while, and when something happens; above 80 % of the limit it's yellow.
@@ -319,7 +319,7 @@ func TestMemoryInTheTopBar(t *testing.T) {
 	}
 	press(m, "4") // filters again
 	if got := top(m); !strings.HasSuffix(got, "· all days · 450 MB of 512 MB") || !m.memoryNear() ||
-		!strings.Contains(m.View().Content, barLine.Foreground(yellow.GetForeground()).Render("450 MB of 512 MB")) {
+		!strings.Contains(m.View().Content, barLine.Foreground(m.look.yellow.GetForeground()).Render("450 MB of 512 MB")) {
 		t.Errorf("above 80 %%: %q\n%q", got, strings.Split(m.View().Content, "\n")[0])
 	}
 	// Following comes after it, and looks at it at each tick.

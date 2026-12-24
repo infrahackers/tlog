@@ -399,7 +399,7 @@ func TestWrongWordsShow(t *testing.T) {
 	}
 	// Only that word is red.
 	raw := strings.Split(m.View().Content, "\n")[1]
-	if !strings.Contains(raw, "31") || red.Render("s") == bold.Render("s") {
+	if !strings.Contains(raw, "31") || m.look.red.Render("s") == bold.Render("s") {
 		t.Fatalf("no red in %q", raw)
 	}
 	var reds strings.Builder
@@ -421,7 +421,7 @@ func TestWrongWordsShow(t *testing.T) {
 	press(m, "alt+left", "alt+left", "alt+right", "backspace", "backspace", "backspace")
 	typeText(m, "404")
 	if s := screen(m); m.input.Value() != "status:4xx status:404 host:shop.*" || strings.Contains(s, "is not a status") ||
-		!strings.Contains(strings.Split(s, "\n")[2], "Requests  Summary") {
+		!strings.Contains(strings.Split(s, "\n")[2], "Requests  s Summary") {
 		t.Errorf("%q\n%s", m.input.Value(), s)
 	}
 	// A quote that isn't closed, a home that isn't known, and a kind that there isn't.
@@ -518,8 +518,8 @@ func TestEscGoesBack(t *testing.T) {
 	}
 	// In Patterns it closes the kinds first; in the requests it does nothing.
 	press(m, "p", "?", "esc")
-	if m.tab != tabPatterns || m.foundHelp {
-		t.Errorf("tab %d, help %v", m.tab, m.foundHelp)
+	if m.tab != tabPatterns || m.help {
+		t.Errorf("tab %d, help %v", m.tab, m.help)
 	}
 	press(m, "esc", "esc")
 	if m.tab != tabRequests || m.details != nil {
@@ -555,8 +555,10 @@ func TestSmallWindows(t *testing.T) {
 			if key != "" {
 				press(m, key)
 			}
-			if s := inside("tab " + key); !strings.HasSuffix(strings.TrimRight(s, " "), "q Quit") {
-				t.Errorf("%dx%d: no q Quit at the end of the keys:\n%s", size[0], size[1], s)
+			// The keys end with the help, which says how many keys the line has no room for.
+			if s := strings.TrimRight(inside("tab "+key), " "); !strings.HasSuffix(s, "? Help") && !strings.HasSuffix(s, " more keys") &&
+				!strings.HasSuffix(s, " more key") {
+				t.Errorf("%dx%d: no ? Help at the end of the keys:\n%s", size[0], size[1], s)
 			}
 			if key != "" {
 				press(m, "esc")
@@ -590,11 +592,23 @@ func TestSmallWindows(t *testing.T) {
 		}
 		inside("after adding")
 	}
-	// At 120 wide with a filter, the keys that matter are all there.
+	// At 120 wide with a filter, the keys are all there: those of the tabs are in the tabs line.
 	m, _ := browser(t, "status:4xx")
 	resize(m, 120, 32)
-	if got := strings.TrimSpace(strings.Split(screen(m), "\n")[31]); got !=
-		"enter Details  f Filter  x Clear  4 4xx  5 5xx  n No route  t Time  s Summary  g Group by  p Patterns  F Follow  q Quit" {
+	lines := strings.Split(screen(m), "\n")
+	if got := strings.TrimSpace(lines[31]); got != "enter Details  f Filter  x Clear  4 4xx  5 5xx  n No route  t Time  F Follow  r Reload  q Quit  ? Help" {
 		t.Errorf("%q", got)
+	}
+	if got := strings.TrimSpace(lines[2]); got != "Requests  s Summary  g Group by  p Patterns" {
+		t.Errorf("the tabs: %q", got)
+	}
+	// Narrower, the help says how many keys there's no room for; they still work.
+	resize(m, 80, 24)
+	if got := strings.TrimSpace(strings.Split(screen(m), "\n")[23]); got != "enter Details  f Filter  x Clear  4 4xx  t Time  q Quit  ? Help, 4 more keys" {
+		t.Errorf("at 80 wide: %q", got)
+	}
+	resize(m, 30, 24)
+	if got := strings.TrimSpace(strings.Split(screen(m), "\n")[23]); got != "enter Details  ? Help" {
+		t.Errorf("at 30 wide: %q", got)
 	}
 }

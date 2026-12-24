@@ -217,7 +217,16 @@ func (m *Model) detailsView() []string {
 				part := value[:min(len(value), inner-13)]
 				value = value[len(part):]
 				if first {
-					lines = append(lines, bold.Render(label)+" "+string(part))
+					text := string(part)
+					switch {
+					case row[0] == "status":
+						text = m.look.status(d.record.Status).Render(text)
+					case row[0] == "duration" && d.record.Duration >= Slow:
+						text = m.look.red.Render(text) + muted.Render("  slow")
+					case row[0] == "duration" && d.record.Duration >= Slowish:
+						text = m.look.yellow.Render(text)
+					}
+					lines = append(lines, bold.Render(label)+" "+text)
 				} else {
 					lines = append(lines, strings.Repeat(" ", 13)+string(part))
 				}

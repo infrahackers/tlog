@@ -13,6 +13,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/geo"
@@ -32,8 +33,10 @@ var Ranges = []struct{ Name, Since string }{
 }
 
 const (
-	// Slow is the duration from which a request is shown in red.
+	// Slow is the duration from which a request is shown in m.look.red.
 	Slow = time.Second
+	// Slowish is from where a request's duration is yellow in the list: not slow, but worth a look.
+	Slowish = Slow / 4
 	// FollowRefresh is how often, at most, the summary and the groups are made again while following.
 	FollowRefresh = 5 * time.Second
 	// FollowEvery is how often the files are read while following.
@@ -68,6 +71,12 @@ const (
 
 var tabNames = []string{"Requests", "Summary", "Group by", "Patterns"}
 
+// tabKeys are the keys that show the tabs; the requests are where esc goes back to.
+var tabKeys = []string{"", "s", "g", "p"}
+
+// tabLabel is a tab as the tabs line has it: with its key before its name.
+func tabLabel(t tab) string { return strings.TrimSpace(tabKeys[t] + " " + tabNames[t]) }
+
 // list is a cursor in a list, and the first row shown.
 type list struct{ cursor, top int }
 
@@ -91,8 +100,9 @@ func (l *list) show(rows, height int) {
 type (
 	pipedMsg    struct{ load int } // standard input is among what's read
 	progressMsg struct {
-		load int
-		text string
+		load  int
+		text  string
+		share int // how much is read, in percents, or unknown
 	}
 	loadedMsg struct {
 		load int
@@ -118,6 +128,7 @@ type (
 	lookingMsg struct { // how far looking for patterns is
 		gen, find int
 		text      string
+		share     int // how much is done, in percents, or unknown
 	}
 	patternsMsg struct {
 		gen   int
@@ -171,6 +182,9 @@ type Model struct {
 	fits       Fits // the longest client and method in view, for their columns
 
 	width, height int
+	look          look                 // the colours, for the terminal's background and number of colours
+	dark          bool                 // the terminal's background is dark, or didn't say
+	profile       colorprofile.Profile // how many colours the terminal has
 	tab           tab
 	requests      list
 
@@ -188,10 +202,12 @@ type Model struct {
 	foundOf    int    // the filter that the findings that show were found for, counted from 1
 	findID     int    // the round of looking for patterns that's the newest
 	looking    string // how far that round is, once it takes long enough to tell
+	lookShare  int    // and in percents, or unknown
+	readShare  int    // how much of the log is read, in percents, or unknown
 	foundList  list
 	foundAll   int  // how many findings there are of every kind, where kind: words show some
-	foundHelp  bool // the kinds are explained in place of the findings
-	helpTop    int  // the first line of that which is shown
+	help       bool // the help shows, in place of the lists
+	helpTop    int  // the first line of it that's shown
 
 	details *details
 
@@ -206,14 +222,18 @@ type Model struct {
 func New(cfg Config) *Model {
 	input := textinput.New()
 	input.Prompt = "filter: "
-	input.Placeholder = "status:4xx host:shop.* -client:home ua:bot since:2h  (f or / to change)"
-	styles := textinput.DefaultDarkStyles()
+	// The input keeps the text and the place in it; the browser draws the filter line itself (filterView and
+	// filterLine), so its styles only say that the cursor doesn't blink, which would be a timer that never ends.
+	styles := textinput.DefaultStyles(true)
 	styles.Cursor.Blink = false
 	input.SetStyles(styles)
 	input.SetValue(cfg.Filter)
 	home := cfg.Home
 	return &Model{
 		cfg:        cfg,
+		look:       lookFor(true, colorprofile.ANSI),
+		dark:       true,
+		profile:    colorprofile.ANSI,
 		isHome:     func(client string) bool { return filter.InNetworks(client, home) },
 		now:        time.Now,
 		every:      FollowEvery,
@@ -230,7 +250,9 @@ func New(cfg Config) *Model {
 func (m *Model) Err() error { return m.err }
 
 // Init starts reading.
-func (m *Model) Init() tea.Cmd { return tea.Batch(m.load(), m.memoryTick()) }
+func (m *Model) Init() tea.Cmd {
+	return tea.Batch(m.load(), m.memoryTick(), tea.RequestBackgroundColor)
+}
 
 func wait(ch chan tea.Msg) tea.Cmd {
 	return func() tea.Msg {
@@ -277,7 +299,7 @@ func (m *Model) load() tea.Cmd {
 	m.loading = true
 	m.loadID++
 	id := m.loadID
-	m.status = "reading…"
+	m.status, m.readShare = "reading…", unknown
 	m.log, m.view, m.matcher, m.summary, m.fits = nil, nil, nil, summary.Summary{}, Fits{}
 	m.groups, m.groupCount, m.groupsGen = nil, 0, -1
 	m.loadSince, m.loadKept = 0, ""
@@ -313,7 +335,7 @@ func (m *Model) load() tea.Cmd {
 		}
 		options := logs.Options{Since: since, Keep: keep, Kept: kept, Context: ctx, Country: country, Progress: func(p logs.Progress) {
 			select {
-			case ch <- progressMsg{id, Reading(p)}:
+			case ch <- progressMsg{id, Reading(p), ReadShare(p)}:
 			default:
 			}
 		}}
@@ -385,7 +407,7 @@ func (m *Model) findPatterns() tea.Cmd {
 		defer log.Reading()()
 		found, all := findKinds(log, view, isHome, chosen, func(p patterns.Progress) {
 			select { // how far it is can be missed, what's found can't
-			case ch <- lookingMsg{gen, id, Looking(p)}:
+			case ch <- lookingMsg{gen, id, Looking(p), LookShare(p)}:
 			default:
 			}
 		})
@@ -461,6 +483,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.input.SetWidth(max(m.width-len(m.input.Prompt)-2, 10))
 		m.requests.show(len(m.view), m.listHeight())
 		return m, nil
+	case tea.BackgroundColorMsg:
+		// The terminal's answer to Init's question. One that doesn't answer is taken to be dark, where its own
+		// colours are used: as tlog always did.
+		m.dark = msg.IsDark()
+		m.look = lookFor(m.dark, m.profile)
+		return m, nil
+	case tea.ColorProfileMsg:
+		m.profile = msg.Profile
+		m.look = lookFor(m.dark, m.profile)
+		return m, nil
 	case pipedMsg:
 		if msg.load == m.loadID {
 			m.loadSince, m.loadKept = 0, "" // standard input is read whole
@@ -468,7 +500,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case progressMsg:
 		if msg.load == m.loadID && m.ask == nil {
-			m.status = msg.text
+			m.status, m.readShare = msg.text, msg.share
 		}
 		return m, nil
 	case askMsg:
@@ -498,7 +530,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case lookingMsg:
 		if msg.gen == m.gen && msg.find == m.findID {
-			m.looking = msg.text
+			m.looking, m.lookShare = msg.text, msg.share
 		}
 		return m, nil
 	case patternsMsg:
@@ -509,7 +541,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.foundOf = msg.gen + 1
 			m.found, m.foundAll = msg.found, msg.all
 			m.foundList.cursor = min(m.foundList.cursor, max(len(m.found)-1, 0))
-			m.foundList.show(len(m.found), m.contentHeight()-2)
+			m.foundList.show(len(m.found), m.foundHeight())
 		}
 		return m, nil
 	case rawMsg:
@@ -693,6 +725,14 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if m.editing {
 		return m.editKey(msg)
 	}
+	if m.help {
+		m.helpKey(k)
+		return nil
+	}
+	if k == "?" {
+		m.openHelp()
+		return nil
+	}
 	if m.details != nil {
 		return m.detailsKey(k)
 	}
@@ -705,7 +745,7 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return tea.Batch(m.input.Focus(), m.openMenu())
 	case "esc":
 		// Back to the requests, where nothing else is closed with it.
-		if m.tab != tabRequests && !(m.tab == tabPatterns && m.foundHelp) {
+		if m.tab != tabRequests {
 			m.tab = tabRequests
 			return nil
 		}
@@ -871,7 +911,7 @@ func (m *Model) contentHeight() int { return max(m.height-5, 3) }
 func (m *Model) listHeight() int    { return m.contentHeight() - 1 }
 
 func (m *Model) click(mouse tea.Mouse) tea.Cmd {
-	if mouse.Button != tea.MouseLeft || m.details != nil || m.ask != nil {
+	if mouse.Button != tea.MouseLeft || m.details != nil || m.ask != nil || m.help {
 		return nil
 	}
 	m.notice = ""
@@ -896,11 +936,12 @@ func (m *Model) click(mouse tea.Mouse) tea.Cmd {
 		return nil // the lists under the filter line wait until it's applied or left
 	case mouse.Y == 2:
 		x := 1
-		for i, name := range tabNames {
-			if mouse.X >= x && mouse.X < x+len(name)+2 {
+		for i := range tabNames {
+			width := len(tabLabel(tab(i))) + 2
+			if mouse.X >= x && mouse.X < x+width {
 				return m.showTab(tab(i))
 			}
-			x += len(name) + 2
+			x += width
 		}
 	case mouse.Y >= 4 && mouse.Y < 4+m.listHeight() && m.tab == tabRequests:
 		row := m.requests.top + mouse.Y - 4
@@ -911,7 +952,7 @@ func (m *Model) click(mouse tea.Mouse) tea.Cmd {
 				return m.openDetails()
 			}
 		}
-	case mouse.Y >= 5 && mouse.Y < 5+m.contentHeight()-2 && m.tab == tabPatterns && !m.foundHelp:
+	case mouse.Y >= 5 && mouse.Y < 5+m.foundHeight() && m.tab == tabPatterns:
 		row := m.foundList.top + mouse.Y - 5
 		if row < len(m.found) {
 			double := row == m.lastRow && time.Since(m.lastClick) < 400*time.Millisecond
@@ -940,6 +981,12 @@ func (m *Model) wheel(mouse tea.Mouse) {
 	} else if mouse.Button != tea.MouseWheelDown {
 		return
 	}
+	if m.help {
+		for range 3 {
+			m.helpKey(map[bool]string{true: "up", false: "down"}[by < 0])
+		}
+		return
+	}
 	if m.editing {
 		for range 3 {
 			if key := map[bool]string{true: "up", false: "down"}[by < 0]; m.menu.open {
@@ -954,7 +1001,7 @@ func (m *Model) wheel(mouse tea.Mouse) {
 	case tabGroups:
 		m.groupList.move(by, len(m.groups), m.contentHeight()-2)
 	case tabPatterns:
-		m.foundList.move(by, len(m.found), m.contentHeight()-2)
+		m.foundList.move(by, len(m.found), m.foundHeight())
 	case tabSummary:
 		key := "down"
 		if by < 0 {

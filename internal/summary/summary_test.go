@@ -44,6 +44,14 @@ func TestMake(t *testing.T) {
 	if s.Bucket != time.Minute || len(s.Timeline) != 41 {
 		t.Errorf("timeline: %v, %d", s.Bucket, len(s.Timeline))
 	}
+	// The errors over time: the 4xx in the first 25 minutes, the one 5xx in the last.
+	if e := s.Errors; len(e[0]) != 41 || len(e[1]) != 41 || e[0][0] != 1 || e[0][24] != 1 || e[0][25] != 0 || e[1][40] != 1 || e[1][0] != 0 {
+		t.Errorf("errors over time: %v", e)
+	}
+	// And per host: the one host has them all.
+	if len(s.Hosts) != 1 || s.Hosts[0].Value != "a.example" || len(s.HostClasses) != 1 || s.HostClasses[0] != [4]int{1, 0, 25, 1} {
+		t.Errorf("hosts: %v, their classes %v", s.Hosts, s.HostClasses)
+	}
 	if c := s.Clients[0]; c.Client != "203.0.113.7" || !c.Scanner() || c.Errors != 25 {
 		t.Errorf("scanner: %+v", c)
 	}

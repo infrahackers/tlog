@@ -115,8 +115,10 @@ tlog --home 198.51.100.200 /tmp/logs
 ## The browser
 
 `tlog [OPTIONS] [FILE...]` opens the browser. The top bar says what was read and how much memory tlog takes of what
-it may (`245 MB of 512 MB`, yellow above 80 %; see [Memory](#memory)), the line below it is the filter, and
-the bottom two lines are the counts of what the filter shows and the keys.
+it may (`245 MB of 512 MB`, yellow above 80 %; see [Memory](#memory)). The line below it is the filter: `none`
+without one, and in bold with one, since everything below is only what it lets through. Then the tabs, each with
+the key that shows it. The bottom two lines are the counts of what the filter shows and the keys. `?` shows the
+help: every key, what the colours mean, and the kinds of findings.
 
 ### Tabs
 
@@ -128,22 +130,36 @@ the bottom two lines are the counts of what the filter shows and the keys.
 | **Patterns** | `p` | What stands out: scanners, scrapers, bursts and more. See [Patterns](#patterns). |
 
 **Requests.** The columns are the time, the client, its country (with a country database, when the window is wide
-enough), the status, the method, host and path, the route, the duration in ms and the agent. A 4xx status is yellow
-and a 5xx red. A request that matched no route is grey, a duration of a second or more is red, and your own
-addresses (`--home`) are greyed out.
+enough), the status, the method, host and path, the route, the duration in ms and the agent. The status has the
+colour of its class, the path of a 5xx is red, and a duration is yellow from 250 ms and red from a second. What is
+the same on most rows is faint, so that the rest is found sooner: the date, `GET` and `HEAD`, and the `Mozilla/5.0`
+that most agents start with. A request that matched no route is faint and slanted, and your own addresses
+(`--home`) are faint. See [Colours](#colours).
 
 **Details.** Enter on a request opens all its fields, read from its line in the file. For Traefik: the protocol, how
 long the app took and how long Traefik did, whether the status came from the app or from Traefik (a middleware, or
 no answer from the app), the service it went to, the sizes, TLS, the entry point and the referrer. For nginx: the
 forwarded address, the proxy, the rate-limit status and the size.
 
-**Summary.** A timeline of the requests in the filter, and five lists: status, host, client, path with most 4xx,
+**Summary.** The requests in the filter over time, and five lists: status, host, client, path with most 4xx,
 and agent. With a country database there is a sixth, country. A client with at least 20 requests, of which 90 % or
 more got a 4xx or matched no route, is marked `⚑ scanner?`.
 
 ![The Summary tab](docs/screenshot-summary.svg)
 
+Under the requests over time are a line for the 4xx and one for the 5xx, and under those the days or the hours.
+The number before each line is the most it has in one bar. The two error lines show *when* something was wrong,
+not how much: a bar is as high as that time is above what is usual for the line (its median), up to the line's
+peak. Nearly every hour of a site has some 4xx, and bars for the numbers themselves would fill the line and hide
+the hour that matters. So an hour with the usual number has the lowest bar, one without errors has none, and a
+handful of errors, or little difference between the hours, stays low. `usually 7` after the line is that median.
+
+In a window of 100 columns or more, the hosts have the share of their requests that got a 4xx and a 5xx: which
+host the errors belong to. From 150 columns they also have a bar of their mix of classes, and the statuses a bar of
+their share.
+
 **Group by.** One row per value, with the requests, the statuses, how many hosts, and the first and last time. A
+wide window has a bar of the mix of classes too; a narrow one leaves out the first time, and then the hosts. A
 network is a /24, or a /48 for IPv6. `g` again goes to the next field: client, network, country, host, path, route,
 agent, status. Country needs a country database; route is left out for a log without routes.
 
@@ -163,11 +179,13 @@ Everywhere, except while you type a filter:
 | `p` | The Patterns tab; `p` again goes back to Requests. |
 | `F` | Follow the log, like `tail -f`; `F` again stops. |
 | `r` | Read the files again. |
+| `?` | The help: every key, the colours and the kinds of findings. ↑ ↓ scroll; `?`, Esc, Enter or `q` closes it. |
 | Esc | In Summary, Group by and Patterns: back to Requests. |
 | `q`, Ctrl+C | Quit. |
 
-The keys line at the bottom shows what fits in the window: in a narrow one the keys that are needed least are left
-out, and they still work.
+The keys of the tabs are in the tabs line, beside their names. The keys line at the bottom shows what fits in the
+window: in a narrow one the keys that are needed least are left out, and it ends with how many, as in
+`? Help, 4 more keys`. They still work, and the help lists them.
 
 In the lists:
 
@@ -178,7 +196,6 @@ In the lists:
 | Home, End | The first and the last row. In Requests: the newest and the oldest. |
 | Enter | Requests: open the details. Summary and Group by: add the row to the filter and show its requests. Patterns: show the requests behind the finding. |
 | Tab, → (or `l`) | Summary: the next list. Shift+Tab, ← (or `h`): the one before. |
-| `?` | Patterns: explain the kinds. ↑ ↓ scroll, Esc closes it. |
 
 In the details of a request:
 
@@ -192,6 +209,40 @@ In the details of a request:
 The mouse works too: the wheel scrolls, a click on a row moves the cursor there, and a double click is Enter. A
 click on a tab's name opens that tab, and a click on the filter line edits the filter. In the filter's list, a click
 chooses a line and a double click opens or adds it.
+
+### Colours
+
+A colour has one meaning, on every tab, and is never the only sign: the status, the name of the kind or a number
+says the same.
+
+| Colour | What it means |
+| --- | --- |
+| Green | 2xx. |
+| Blue | 3xx, and in Patterns a crawler that names itself. |
+| Yellow | 4xx, a duration from 250 ms, memory above 80 % of its limit, and in Patterns what is odd. |
+| Red, and bold | 5xx and the path of one, a duration from a second, a filter word that can't be used, `⚑ scanner?`, and in Patterns what attacks or breaks. |
+| Faint | What is the same on most rows, and your own addresses. |
+| Faint and slanted | A request that matched no route. |
+
+The row with the cursor keeps its colours, reversed like the rest of the row.
+
+A bar of the mix of classes has a character for each as well, the heavier the worse: `░` 2xx, `▒` 3xx, `▓` 4xx and
+`█` 5xx. A class that is there has a cell at least, so one 5xx among a thousand requests is still seen.
+
+![The help, at what the colours and marks mean](docs/screenshot-help.svg)
+
+tlog fits itself to the terminal:
+
+- The colours are the terminal's own first eight, which its theme has chosen for its background.
+- On a light background, in a terminal with 256 colours or more, tlog uses darker ones: the yellow and the green
+  of most themes are too pale to read there. It asks the terminal for its background when it starts; a terminal
+  that doesn't answer is taken to be dark.
+- In a terminal with 16 colours it keeps the terminal's own on any background.
+- Without colour, with `NO_COLOR` set or `TERM=dumb`, everything is still there: bold, faint and reverse stay,
+  5xx is bold, and the bars have their own characters.
+
+While tlog reads the log or looks for patterns, a terminal that has a progress bar of its own (in its tab, its
+title bar or the dock) shows how far it is.
 
 ### Following and reading again
 
@@ -310,7 +361,9 @@ about the requests, turned around or not, and for `since:`. Not for `kind:`, whi
 
 The Patterns tab (`p`) and `tlog patterns` look through the requests in the filter for traffic that stands out. Each
 finding is a line: a score, the kind, who, when it was last seen, and why, in numbers. With a country database there
-is a country column too.
+is a country column too. In a window of 100 columns or more the score is a bar as well, in the colour of the kind:
+red for what attacks or breaks, yellow for what is odd, blue for a crawler that names itself. Where a why doesn't
+fit its column, the finding with the cursor is in full under the list.
 
 ![The Patterns tab](docs/screenshot-patterns.svg)
 
@@ -334,7 +387,7 @@ Who is a client, a network, a host, a method, or the name an agent gives itself.
 - **In the tab**, Enter on a finding adds the filter words that show its requests and goes to Requests. For a
   scanner that is `client:203.0.113.7`, for login attempts `client:203.0.113.80 method:POST`, for a bot
   `ua:ExampleBot`. For a burst or a host it also adds the minute or the hour as `since:` and `until:`. `p` again
-  shows the findings in what is left. `?` explains the kinds.
+  shows the findings in what is left. `?` opens the help at the kinds.
 - **`tlog patterns`** prints the findings, a line each, the most unusual first. It prints nothing when nothing stands
   out, and ends with 0 either way, so it fits in cron. `--min-score 20` leaves out what scores less.
 - **Give it a few days**: `-f since:3d`. What is usual for a host is taken from the days in the filter.

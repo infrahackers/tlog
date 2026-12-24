@@ -18,12 +18,8 @@ import (
 	"github.com/infrahackers/tlog/internal/summary"
 )
 
-// The terminal's own colours, so tlog fits light and dark themes.
+// The styles that are the same whatever the terminal's colours; those with a colour are a look's.
 var (
-	green   = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	blue    = lipgloss.NewStyle().Foreground(lipgloss.Color("4"))
-	yellow  = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
-	red     = lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true)
 	muted   = lipgloss.NewStyle().Faint(true)
 	noRoute = lipgloss.NewStyle().Faint(true).Italic(true)
 	bold    = lipgloss.NewStyle().Bold(true)
@@ -89,20 +85,6 @@ func comma(n int) string {
 		s = s[:i] + "," + s[i:]
 	}
 	return s
-}
-
-func statusStyle(status int) lipgloss.Style {
-	switch status / 100 {
-	case 2:
-		return green
-	case 3:
-		return blue
-	case 4:
-		return yellow
-	case 5:
-		return red
-	}
-	return lipgloss.NewStyle()
 }
 
 type column struct {
@@ -266,36 +248,92 @@ func (m *Model) requestLine(r logs.Record, columns []column, longTimes, selected
 		cells[i] = cell(c, values[c.title])
 	}
 	line := strings.Join(cells, " ")
+	home := m.isHome(r.Client)
 	switch {
-	case selected:
+	case selected && (home || r.NoRoute()):
 		return cursor.Render(fit(line, m.width, false))
-	case m.isHome(r.Client):
+	case home:
 		return muted.Render(line)
 	case r.NoRoute():
 		return noRoute.Render(line)
 	}
+	// What says something is in a colour: the status, a path that failed at the server, a duration that's long.
+	// What's the same on most rows is faint, so that the rest is found sooner: the date, GET and HEAD, and the
+	// "Mozilla/5.0" that nearly every agent starts with. The row with the cursor keeps the colours, turned
+	// around as the rest of it is, and leaves the faint out: on a reversed row it only makes the text harder to read.
+	plain, quiet := lipgloss.NewStyle(), muted
+	if selected {
+		plain, quiet = cursor, cursor
+	}
+	on := func(style lipgloss.Style) lipgloss.Style { return style.Reverse(selected) }
 	for i, c := range columns {
+		style := plain
 		switch {
 		case c.title == "St":
-			cells[i] = statusStyle(r.Status).Render(cells[i])
+			style = on(m.look.status(r.Status))
 		case c.title == "ms" && r.Duration >= Slow:
-			cells[i] = red.Render(cells[i])
+			style = on(m.look.red)
+		case c.title == "ms" && r.Duration >= Slowish:
+			style = on(m.look.yellow)
+		case c.title == "Host / path" && r.Status >= 500 && r.Status <= 599:
+			style = on(m.look.red)
+		case c.title == "Method" && (r.Method == "GET" || r.Method == "HEAD"):
+			style = quiet
+		case c.title == "Time" && longTimes:
+			date := len("01-02 ")
+			cells[i] = quiet.Render(cells[i][:date]) + plain.Render(cells[i][date:])
+			continue
+		case c.title == "Agent" && strings.HasPrefix(cells[i], usualAgent):
+			cells[i] = quiet.Render(usualAgent) + plain.Render(cells[i][len(usualAgent):])
+			continue
 		}
+		// The colour is for the text, not for the room around it: on the cursor's row that would be a block of it.
+		text := strings.TrimSpace(cells[i])
+		before, after, _ := strings.Cut(cells[i], text)
+		if text == "" {
+			cells[i] = style.Render(cells[i])
+			continue
+		}
+		cells[i] = plain.Render(before) + style.Render(text) + plain.Render(after)
 	}
-	return strings.Join(cells, " ")
+	line = strings.Join(cells, plain.Render(" "))
+	if rest := m.width - ansi.StringWidth(line); selected && rest > 0 {
+		line += cursor.Render(strings.Repeat(" ", rest))
+	}
+	return line
+}
+
+// usualAgent is how nearly every browser's agent starts, and many a crawler's: it says nothing.
+const usualAgent = "Mozilla/5.0 "
+
+// filterView is the filter line while it isn't edited. Without a filter it says so, in place of an example that
+// reads as a filter; with one it's bold, since everything below is only what it lets through.
+func (m *Model) filterView() string {
+	prompt := m.input.Prompt
+	if m.filterText == "" {
+		return prompt + muted.Render(ansi.Truncate("none · f or / to filter, for example status:4xx host:shop.*", max(m.width-len(prompt), 0), "…"))
+	}
+	text, room := Clean(m.filterText), m.width-len(prompt)
+	line := prompt + bold.Render(ansi.Truncate(text, max(room, 0), "…"))
+	if hint := "  · x clears, f changes"; ansi.StringWidth(text)+ansi.StringWidth(hint) <= room {
+		line += muted.Render(hint)
+	}
+	return line
 }
 
 // View draws the browser.
 func (m *Model) View() tea.View {
-	lines := []string{m.barView(), m.input.View(), m.tabsView()}
+	lines := []string{m.barView(), m.filterView(), m.tabsView()}
 	if m.editing {
 		lines[1] = m.filterLine()
 		if _, reason := m.badWords(); reason != "" {
-			lines[2] = red.Render(" " + Clean(reason)) // why the word in red can't be used, right under it
+			lines[2] = m.look.red.Render(" " + Clean(reason)) // why the word in red can't be used, right under it
 		}
 	}
 	var content []string
 	switch {
+	case m.help && m.ask == nil && !m.editing:
+		content = m.helpView()
 	case m.ask != nil:
 		content = m.askView()
 	case m.editing && m.menu.open:
@@ -324,6 +362,7 @@ func (m *Model) View() tea.View {
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	v.WindowTitle = "tlog — " + m.cfg.Name
+	v.ProgressBar = m.progressBar()
 	return v
 }
 
@@ -387,11 +426,11 @@ func (m *Model) barView() string {
 		parts = slices.DeleteFunc(parts, func(part string) bool { return part == memory })
 		return m.narrowBar(parts, with)
 	}
-	// Near the limit it's yellow, as a warning before tlog asks.
+	// Near the limit it's m.look.yellow, as a warning before tlog asks.
 	before, after, _ := strings.Cut(fit(line, m.width, false), memory)
 	style := barLine
 	if m.memoryNear() {
-		style = barLine.Foreground(yellow.GetForeground())
+		style = barLine.Foreground(m.look.yellow.GetForeground())
 	}
 	return barLine.Render(before) + style.Render(memory) + barLine.Render(after)
 }
@@ -408,12 +447,17 @@ func (m *Model) narrowBar(parts []string, with string) string {
 func (m *Model) tabsView() string {
 	var b strings.Builder
 	b.WriteString(" ")
+	// Each tab with the key that shows it, so the keys line doesn't have to name them.
 	for i, name := range tabNames {
-		if tab(i) == m.tab && m.details == nil {
-			b.WriteString(cursor.Render(" " + name + " "))
-		} else {
-			b.WriteString(" " + name + " ")
+		style, key := lipgloss.NewStyle(), keyName
+		if tab(i) == m.tab && m.details == nil && !m.help {
+			style, key = cursor, cursor.Bold(true)
 		}
+		label := style.Render(" ")
+		if tabKeys[i] != "" {
+			label += key.Render(tabKeys[i]) + style.Render(" ")
+		}
+		b.WriteString(label + style.Render(name+" "))
 	}
 	return b.String()
 }
@@ -432,27 +476,27 @@ func (m *Model) countsView() string {
 		return line + muted.Render(credit)
 	}
 	if m.notice != "" {
-		return fit(red.Render(" " + m.notice))
+		return fit(m.look.red.Render(" " + m.notice))
 	}
+	// The classes in their colours as the rows have them, and the rest faint: a faint colour is a paler one, which
+	// is hard to read on a light background.
 	var b strings.Builder
 	b.WriteString(" ")
-	for _, c := range []struct {
-		name  string
-		style lipgloss.Style
-	}{{"2xx", green}, {"3xx", blue}, {"4xx", yellow}, {"5xx", red}} {
-		b.WriteString(c.style.Render(c.name) + " " + comma(m.summary.Statuses[c.name]) + "  ")
+	for i, name := range [...]string{"2xx", "3xx", "4xx", "5xx"} {
+		b.WriteString(m.look.classes()[i].Render(name) + muted.Render(" "+comma(m.summary.Statuses[name])+"  "))
 	}
+	var rest strings.Builder
 	if m.routes() {
-		b.WriteString(fmt.Sprintf("· no route %s  ", comma(m.summary.NoRoute)))
+		rest.WriteString(fmt.Sprintf("· no route %s  ", comma(m.summary.NoRoute)))
 	}
-	b.WriteString(fmt.Sprintf("· %s shown", comma(len(m.view))))
+	rest.WriteString(fmt.Sprintf("· %s shown", comma(len(m.view))))
 	if m.tab != tabPatterns && m.chosen != nil && m.chosen.HasKinds() {
-		b.WriteString("  · kind: is for Patterns, not the requests")
+		rest.WriteString("  · kind: is for Patterns, not the requests")
 	}
 	if m.log != nil && m.log.Skipped > 0 {
-		b.WriteString(fmt.Sprintf("  · skipped %s lines that aren't JSON", comma(m.log.Skipped)))
+		rest.WriteString(fmt.Sprintf("  · skipped %s lines that aren't JSON", comma(m.log.Skipped)))
 	}
-	return fit(muted.Render(b.String()))
+	return fit(b.String() + muted.Render(rest.String()))
 }
 
 func (m *Model) keysView() string {
@@ -462,8 +506,10 @@ func (m *Model) keysView() string {
 		keys = m.askKeys()
 	case m.editing:
 		keys = m.editKeys()
+	case m.help:
+		keys = [][2]string{{"esc", "Back"}, {"↑↓", "Scroll"}, {"q", "Close"}}
 	case m.details != nil:
-		keys = [][2]string{{"esc", "Back"}, {"c", "This client"}, {"h", "This host"}, {"p", "This path"}, {"r", "Raw JSON"}}
+		keys = [][2]string{{"esc", "Back"}, {"c", "This client"}, {"h", "This host"}, {"p", "This path"}, {"r", "Raw JSON"}, {"?", "Help"}}
 	default:
 		switch m.tab {
 		case tabRequests:
@@ -473,13 +519,13 @@ func (m *Model) keysView() string {
 		case tabGroups:
 			keys = [][2]string{{"enter", "Filter on it"}, {"g", "Next field"}, {"esc", "Back"}}
 		case tabPatterns:
-			keys = [][2]string{{"enter", "Requests"}, {"?", "Kinds"}, {"esc", "Back"}}
+			keys = [][2]string{{"enter", "Requests"}, {"esc", "Back"}}
 		}
 		keys = append(keys, [][2]string{{"f", "Filter"}, {"x", "Clear"}, {"4", "4xx"}, {"5", "5xx"}, {"n", "No route"}, {"t", "Time"},
-			{"s", "Summary"}, {"g", "Group by"}, {"p", "Patterns"}, {"F", "Follow"}, {"r", "Reload"}, {"q", "Quit"}}...)
+			{"F", "Follow"}, {"r", "Reload"}, {"q", "Quit"}, {"?", "Help"}}...)
+		// The tabs have their own keys beside their names, in the line above the lists.
 		keys = slices.DeleteFunc(keys, func(k [2]string) bool {
-			return k[1] == "Group by" && m.tab == tabGroups || k[1] == "Summary" && m.tab == tabSummary || k[1] == "No route" && m.log != nil && !m.routes() ||
-				k[1] == "Patterns" && m.tab == tabPatterns || k[1] == "Clear" && m.filterText == "" && m.rangeIndex == 0
+			return k[1] == "No route" && m.log != nil && !m.routes() || k[1] == "Clear" && m.filterText == "" && m.rangeIndex == 0
 		})
 	}
 	// As many as fit: in a narrow window the ones that are needed least go first, and the rest keeps its order.
@@ -490,18 +536,35 @@ func (m *Model) keysView() string {
 		}
 		return " " + strings.Join(parts, "  ")
 	}
+	all := len(keys)
+	help := len(keys) - 1
+	if keys[help][1] != "Help" {
+		help = -1
+	}
 	for _, rare := range rareKeys {
 		if ansi.StringWidth(line()) <= m.width {
 			break
 		}
+		before := len(keys)
 		keys = slices.DeleteFunc(keys, func(k [2]string) bool { return k[1] == rare })
+		if help >= 0 && len(keys) < before {
+			// The help says how many keys aren't named here: they still work, and it lists them.
+			help = len(keys) - 1
+			keys[help][1] = fmt.Sprintf("Help, %d more keys", all-len(keys))
+			if all-len(keys) == 1 {
+				keys[help][1] = "Help, 1 more key"
+			}
+		}
+	}
+	if help >= 0 && ansi.StringWidth(line()) > m.width {
+		keys[help][1] = "Help" // no room to say how many
 	}
 	return line()
 }
 
 // rareKeys are the keys that the keys line leaves out when it doesn't fit, the first one first. They still work.
-var rareKeys = []string{"Reload", "Follow", "No route", "5xx", "4xx", "Time", "Next list", "Next field", "Kinds", "Clear",
-	"Group by", "Summary", "Patterns", "Raw JSON", "This path", "This host", "Back",
+var rareKeys = []string{"Reload", "Follow", "No route", "5xx", "4xx", "Time", "Next list", "Next field", "Clear",
+	"Raw JSON", "This path", "This host", "Scroll", "Back", "Quit", "Filter",
 	"to narrow", "Delete word", "Word", "Complete", "Fields", "Field", "Value", "Close", "Add as not"}
 
 func (m *Model) requestsView() []string {
@@ -538,11 +601,21 @@ func (m *Model) groupsView() []string {
 	if m.groupsBy != by || m.groupsGen != m.gen {
 		return append(lines, "", "  grouping…")
 	}
-	fixed := []column{{"Requests", 9, true}, {"2xx", 7, true}, {"3xx", 7, true}, {"4xx", 7, true}, {"5xx", 7, true},
-		{"Hosts", 6, true}, {"First", 11, false}, {"Last", 11, false}}
-	valueWidth := m.width - 2 - len(fixed)
-	for _, c := range fixed {
-		valueWidth -= c.width
+	fixed := []column{{"Requests", 9, true}, {"Mix", mixWidth, false}, {"2xx", 7, true}, {"3xx", 7, true}, {"4xx", 7, true},
+		{"5xx", 7, true}, {"Hosts", 6, true}, {"First", 11, false}, {"Last", 11, false}}
+	// What a window has no room for goes, the least needed first: the mix, which the numbers beside it say too,
+	// then when a group was first seen, then how many hosts it has. So the last column is never cut off.
+	valueWidth := 0
+	for _, least := range []string{"", "Mix", "First", "Hosts"} {
+		fixed = slices.DeleteFunc(fixed, func(c column) bool { return c.title == least })
+		valueWidth = m.width - 2 - len(fixed)
+		for _, c := range fixed {
+			valueWidth -= c.width
+		}
+		// The mix is only there when the group's own name keeps room: a path or an agent needs it more.
+		if valueWidth >= 40 || valueWidth >= 12 && least != "" {
+			break
+		}
 	}
 	name := strings.SplitN(summary.FieldNames[by], " (", 2)[0]
 	columns := append([]column{{strings.ToUpper(name[:1]) + name[1:], max(valueWidth, 12), false}}, fixed...)
@@ -567,28 +640,35 @@ func (m *Model) groupsView() []string {
 		if by == "country" {
 			value = m.country(g.Value)
 		}
-		values := []string{value, comma(g.Requests)}
-		for _, n := range g.Statuses {
-			if n == 0 {
-				values = append(values, "")
-			} else {
-				values = append(values, comma(n))
+		values := map[string]string{columns[0].title: value, "Requests": comma(g.Requests), "Mix": mixBar(g.Statuses, mixWidth, nil),
+			"Hosts": comma(g.Hosts), "First": time.Unix(0, g.First).Format("01-02 15:04"), "Last": time.Unix(0, g.Last).Format("01-02 15:04")}
+		for j, n := range g.Statuses {
+			if n > 0 {
+				values[classNames[j]] = comma(n)
 			}
 		}
-		values = append(values, comma(g.Hosts), time.Unix(0, g.First).Format("01-02 15:04"),
-			time.Unix(0, g.Last).Format("01-02 15:04"))
+		selected := i == m.groupList.cursor
 		cells := make([]string, len(columns))
 		for j, c := range columns {
-			cells[j] = cell(c, values[j])
+			cells[j] = cell(c, values[c.title])
+			if class := slices.Index(classNames[:], c.title); class >= 0 && !selected && j > 0 {
+				cells[j] = m.look.classes()[class].Render(cells[j])
+			}
+			if selected {
+				cells[j] = cursor.Render(cells[j])
+			}
+			// The bar is as it is on the cursor's row too: reversed, its light shade would be the dark one.
+			if c.title == "Mix" && j > 0 {
+				styles := m.look.classes()
+				cells[j] = mixBar(g.Statuses, mixWidth, &styles)
+			}
 		}
 		line := " " + strings.Join(cells, " ")
-		if i == m.groupList.cursor {
-			line = cursor.Render(fit(line, m.width, false))
-		} else {
-			for j, style := range []lipgloss.Style{green, blue, yellow, red} {
-				cells[2+j] = style.Render(cells[2+j])
+		if selected {
+			line = cursor.Render(" ") + strings.Join(cells, cursor.Render(" "))
+			if rest := m.width - ansi.StringWidth(line); rest > 0 {
+				line += cursor.Render(strings.Repeat(" ", rest))
 			}
-			line = " " + strings.Join(cells, " ")
 		}
 		lines = append(lines, line)
 	}
@@ -604,8 +684,29 @@ type section struct {
 
 type sectionRow struct {
 	values []string
-	term   string // the filter words for Enter
-	mark   lipgloss.Style
+	term   string                 // the filter words for Enter
+	mark   lipgloss.Style         // for the last column
+	styles map[int]lipgloss.Style // for other columns, by their place
+	drawn  map[int]string         // columns that are drawn already, as a bar of several colours is
+	bar    int                    // the column that's a bar, which the cursor leaves as it is; 0 without one
+}
+
+// classNames are the classes that have a colour, in the order of a look's classes.
+var classNames = [4]string{"2xx", "3xx", "4xx", "5xx"}
+
+// The widths of the bars in the summary and in Group by.
+const shareWidth, mixWidth = 10, 12
+
+// share is n of total as a whole percentage: nothing for none, and "<1 %" for what would round to none.
+func share(n, total int) string {
+	switch p := 100 * float64(n) / float64(max(total, 1)); {
+	case n <= 0:
+		return ""
+	case p < 0.5:
+		return "<1 %"
+	default:
+		return fmt.Sprintf("%.0f %%", p)
+	}
 }
 
 func percent(n, total int) string {
@@ -617,8 +718,14 @@ func percent(n, total int) string {
 
 func (m *Model) sections() []section {
 	s := m.summary
+	// How much of the window's width there is decides what's shown beside the numbers: from 100 columns the
+	// hosts' shares of errors, and from 150 the bars.
+	shares, bars := m.width >= 100, m.width >= 150
 	statuses := section{title: "Status", columns: []column{{"Status", 9, false}, {"Requests", 9, true}, {"%", 6, true}}}
-	for _, class := range summary.Classes {
+	if bars {
+		statuses.columns = append(statuses.columns, column{"", shareWidth, false})
+	}
+	for i, class := range summary.Classes {
 		n := s.Statuses[class]
 		if class == "other" && n == 0 {
 			continue
@@ -627,17 +734,52 @@ func (m *Model) sections() []section {
 		if class == "other" {
 			term = ""
 		}
-		statuses.rows = append(statuses.rows, sectionRow{values: []string{class, comma(n), percent(n, s.Total)}, term: term})
+		row := sectionRow{values: []string{class, comma(n), percent(n, s.Total)}, term: term}
+		if i < 4 {
+			// The class in its colour, as everywhere; the bar in it too.
+			row.styles = map[int]lipgloss.Style{0: m.look.classes()[i], 3: m.look.classes()[i].Bold(false)}
+		}
+		if bars {
+			row.values = append(row.values, shareBar(n, s.Total, shareWidth))
+			row.bar = len(row.values) - 1
+		}
+		statuses.rows = append(statuses.rows, row)
 	}
 	if m.routes() {
-		statuses.rows = append(statuses.rows, sectionRow{
-			values: []string{"no route", comma(s.NoRoute), percent(s.NoRoute, s.Total)}, term: "route:none",
-		})
+		row := sectionRow{values: []string{"no route", comma(s.NoRoute), percent(s.NoRoute, s.Total)}, term: "route:none"}
+		if bars {
+			row.values = append(row.values, shareBar(s.NoRoute, s.Total, shareWidth))
+			row.bar = len(row.values) - 1
+		}
+		statuses.rows = append(statuses.rows, row)
 	}
 
+	// A host with the share of its requests that failed, and how they're divided over the classes: which host
+	// the errors belong to.
 	hosts := section{title: "Host", columns: []column{{"Host", 20, false}, {"Requests", 9, true}}}
-	for _, h := range s.Hosts {
-		hosts.rows = append(hosts.rows, sectionRow{values: []string{orDash(h.Value), comma(h.N)}, term: summary.Term("host", h.Value)})
+	if shares {
+		hosts.columns = append(hosts.columns, column{"4xx", 5, true}, column{"5xx", 5, true})
+	}
+	if bars {
+		hosts.columns = append(hosts.columns, column{"Mix", mixWidth, false})
+	}
+	for i, h := range s.Hosts {
+		row := sectionRow{values: []string{orDash(h.Value), comma(h.N)}, term: summary.Term("host", h.Value)}
+		var classes [4]int
+		if i < len(s.HostClasses) {
+			classes = s.HostClasses[i]
+		}
+		if shares {
+			row.values = append(row.values, share(classes[2], h.N), share(classes[3], h.N))
+			row.styles = map[int]lipgloss.Style{2: m.look.yellow, 3: m.look.red}
+		}
+		if bars {
+			styles := m.look.classes()
+			row.values = append(row.values, mixBar(classes, mixWidth, nil))
+			row.drawn = map[int]string{len(row.values) - 1: mixBar(classes, mixWidth, &styles)}
+			row.bar = len(row.values) - 1
+		}
+		hosts.rows = append(hosts.rows, row)
 	}
 	clients := section{title: "Client", columns: []column{{"Client", 20, false}, {"Requests", 9, true}, {"4xx", 6, true}, {"", 11, false}}}
 	for _, c := range s.Clients {
@@ -646,7 +788,7 @@ func (m *Model) sections() []section {
 		case c.Home:
 			mark, style = "home", muted
 		case c.Scanner():
-			mark, style = "⚑ scanner?", red
+			mark, style = "⚑ scanner?", m.look.red
 		}
 		errors := fmt.Sprintf("%.0f %%", 100*float64(c.Errors)/float64(max(c.Requests, 1)))
 		clients.rows = append(clients.rows, sectionRow{
@@ -716,11 +858,35 @@ func (m *Model) renderSection(index int, s section, width int) []string {
 		c := cells(row.values)
 		line := strings.Join(c, " ")
 		switch {
+		case index == m.section && i == m.sumRows[index] && row.bar > 0 && row.bar < len(c):
+			// The cursor is on what's before the bar. The bar is as on the other rows: reversed, a block would
+			// be a hole and a light shade the dark one.
+			bar := c[row.bar]
+			if style, ok := row.styles[row.bar]; ok {
+				bar = style.Render(bar)
+			}
+			if drawn, ok := row.drawn[row.bar]; ok {
+				bar = drawn
+			}
+			line = cursor.Render(strings.Join(c[:row.bar], " ")) + " " + bar
+			if row.bar+1 < len(c) {
+				line += " " + strings.Join(c[row.bar+1:], " ")
+			}
 		case index == m.section && i == m.sumRows[index]:
 			line = cursor.Render(line)
-		case row.mark.GetForeground() != nil || row.mark.GetFaint():
-			last := len(c) - 1
-			c[last] = row.mark.Render(c[last])
+		default:
+			if row.mark.GetForeground() != nil || row.mark.GetFaint() {
+				last := len(c) - 1
+				c[last] = row.mark.Render(c[last])
+			}
+			for at, style := range row.styles {
+				if at < len(c) {
+					c[at] = style.Render(c[at])
+				}
+			}
+			for at, drawn := range row.drawn {
+				c[at] = drawn
+			}
 			line = strings.Join(c, " ")
 		}
 		lines = append(lines, line)
@@ -758,7 +924,8 @@ func joinColumns(parts ...[]string) []string {
 	return out
 }
 
-// Sparkline draws values as bars, height lines high and width wide.
+// Sparkline draws values as bars, height lines high and width wide. Where that's fewer columns than values, a
+// column has the highest of its values.
 func Sparkline(values []int, width, height int) []string {
 	if len(values) == 0 || width <= 0 {
 		return nil
@@ -768,9 +935,9 @@ func Sparkline(values []int, width, height int) []string {
 		peak = max(peak, v)
 	}
 	bars := []rune(" ▁▂▃▄▅▆▇█")
-	cols := make([]int, width) // in eighths of a line
-	for x := range cols {
-		v := values[x*len(values)/width]
+	cols := columnsOf(values, width) // in eighths of a line
+	for x, v := range cols {
+		cols[x] = 0
 		if peak > 0 {
 			cols[x] = (v*8*height + peak - 1) / peak
 		}
@@ -785,6 +952,52 @@ func Sparkline(values []int, width, height int) []string {
 		lines[row] = b.String()
 	}
 	return lines
+}
+
+// timelineView is the requests over time: every request in three lines of bars, without a colour of its own; under
+// them a line for the 4xx and one for the 5xx, in their colours and with their names; and the times. Before each
+// is the most it has in one bar, as on the axis of a chart: the lines have their own scales (see ErrorRow), so
+// only these numbers compare them.
+func (m *Model) timelineView(width int) []string {
+	s := m.summary
+	rows := [][]int{s.Timeline}
+	if len(s.Errors[0]) == len(s.Timeline) && len(s.Errors[1]) == len(s.Timeline) {
+		rows = append(rows, s.Errors[0], s.Errors[1]) // not for a summary that's only counted, without its lists
+	}
+	peaks, digits := make([]string, len(rows)), 0
+	for i, row := range rows {
+		peaks[i] = comma(slices.Max(row))
+		digits = max(digits, len(peaks[i]))
+	}
+	const name = 4 // "4xx " before a line
+	gutter := name + digits + 1
+	// Each bucket as wide as the others: a whole number of columns, or one column for several buckets.
+	sparkWidth := max(width-gutter, 1)
+	if per := sparkWidth / len(s.Timeline); per >= 1 {
+		sparkWidth = per * len(s.Timeline)
+	}
+	before := func(name, peak string) string {
+		return " " + fit(name, 4, false) + muted.Render(fit(peak, digits, true)) + " "
+	}
+	var lines []string
+	for i, line := range Sparkline(s.Timeline, sparkWidth, 3) {
+		peak := ""
+		if i == 0 {
+			peak = peaks[0]
+		}
+		lines = append(lines, before("", peak)+line)
+	}
+	for i, values := range rows[1:] {
+		style := m.look.classes()[2+i]
+		bars, peak, usual := ErrorRow(values, sparkWidth)
+		line := before(style.Render(classNames[2+i]), peaks[1+i]) + style.Bold(false).Render(bars)
+		if about := "usually " + comma(usual); peak > 0 && m.width-1-gutter-sparkWidth-2 >= len(about) {
+			line += "  " + muted.Render(about)
+		}
+		lines = append(lines, line)
+	}
+	start := time.Unix(0, s.First.UnixNano()-s.First.UnixNano()%int64(s.Bucket))
+	return append(lines, strings.Repeat(" ", gutter+1)+muted.Render(timeAxis(start, s.Bucket, len(s.Timeline), sparkWidth)))
 }
 
 func (m *Model) summaryView() []string {
@@ -803,19 +1016,21 @@ func (m *Model) summaryView() []string {
 		s.First.Format("01-02 15:04"), s.Last.Format("01-02 15:04"), comma(peak))
 	lines := []string{bold.Render(title)}
 	width := m.width - 2
-	// Each bucket as wide as the others: a whole number of columns, or one column for several buckets.
-	sparkWidth := width
-	if per := width / len(s.Timeline); per >= 1 {
-		sparkWidth = per * len(s.Timeline)
-	}
-	for _, line := range Sparkline(s.Timeline, sparkWidth, 3) {
-		lines = append(lines, " "+blue.Render(line))
-	}
+	lines = append(lines, m.timelineView(width)...)
 	lines = append(lines, "")
 	sections := m.sections()
 	inner := width - 6
 	statusWidth := 26
 	hostWidth := max((inner-statusWidth)*2/5, 20)
+	switch {
+	case m.width >= 150:
+		// With the bars: the status has its own, and the hosts and the clients share the rest.
+		statusWidth += 1 + shareWidth
+		hostWidth = (inner - statusWidth) / 2
+	case m.width >= 100:
+		// With the hosts' shares of errors: the clients keep what an address and their columns take.
+		hostWidth = max(inner-statusWidth-46, hostWidth)
+	}
 	clientWidth := max(inner-statusWidth-hostWidth, 30)
 	top := joinColumns(m.renderSection(0, sections[0], statusWidth), m.renderSection(1, sections[1], hostWidth),
 		m.renderSection(2, sections[2], clientWidth))

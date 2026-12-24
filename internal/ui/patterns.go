@@ -1,38 +1,19 @@
 package ui
 
 import (
+	"charm.land/lipgloss/v2"
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/infrahackers/tlog/internal/patterns"
 )
 
 func (m *Model) patternsKey(k string) tea.Cmd {
-	if k == "?" {
-		m.foundHelp, m.helpTop = !m.foundHelp, 0
-		return nil
-	}
-	if m.foundHelp {
-		last := max(len(m.helpLines())-(m.contentHeight()-2), 0)
-		switch k {
-		case "esc", "enter":
-			m.foundHelp = false
-		case "up", "k":
-			m.helpTop = max(m.helpTop-1, 0)
-		case "down", "j":
-			m.helpTop = min(m.helpTop+1, last)
-		case "pgup", "home":
-			m.helpTop = 0
-		case "pgdown", "space", "end":
-			m.helpTop = last
-		}
-		return nil
-	}
-	rows, height := len(m.found), m.contentHeight()-2
+	rows, height := len(m.found), m.foundHeight()
 	switch k {
 	case "up", "k":
 		m.foundList.move(-1, rows, height)
@@ -54,23 +35,9 @@ func (m *Model) patternsKey(k string) tea.Cmd {
 	return nil
 }
 
-// kindStyle colours a kind by what it is: what attacks or breaks in red, what's odd in yellow, crawlers in blue.
-func kindStyle(kind patterns.Kind) lipgloss.Style {
-	switch kind {
-	case patterns.Scanner, patterns.Logins, patterns.ScanTool, patterns.Overload, patterns.Scraper, patterns.Quiet:
-		return red
-	case patterns.AICrawler, patterns.SEOCrawler, patterns.SearchCrawler, patterns.OtherBot:
-		return blue
-	}
-	return yellow
-}
-
 func (m *Model) patternsView() []string {
 	if m.log == nil {
 		return []string{"", "  " + m.unread()}
-	}
-	if m.foundHelp {
-		return m.patternsHelp()
 	}
 	title := fmt.Sprintf(" Patterns · %s findings in the requests of this filter", comma(len(m.found)))
 	if len(m.found) == 1 {
@@ -103,96 +70,132 @@ func (m *Model) patternsView() []string {
 	if len(m.found) == 0 {
 		return append(lines, "", "  Nothing stands out in these requests.")
 	}
-	whoWidth := len("Who")
-	for _, f := range m.found {
-		whoWidth = max(whoWidth, len(Clean(f.Who)))
-	}
-	columns := []column{{"Score", 5, true}, {"Kind", 14, false}, {"Who", min(whoWidth, 39), false}}
-	if m.cfg.Countries != nil {
-		columns = append(columns, column{countryColumn, 2, false})
-	}
-	columns = append(columns, column{"Last", 11, false})
-	rest := m.width - 2 - len(columns)
-	for _, c := range columns {
-		rest -= c.width
-	}
-	columns = append(columns, column{"Why", max(rest, 20), false})
+	columns := m.foundColumns()
 	titles := make([]string, len(columns))
 	for i, c := range columns {
 		titles[i] = fit(c.title, c.width, c.right)
 	}
 	lines = append(lines, bold.Render(" "+strings.Join(titles, " ")))
-	end := min(m.foundList.top+m.contentHeight()-2, len(m.found))
+	top := m.found[0].Score // the findings are in the order of their scores
+	end := min(m.foundList.top+m.foundHeight(), len(m.found))
 	for i := m.foundList.top; i < end; i++ {
 		f := m.found[i]
 		values := map[string]string{
-			"Score": fmt.Sprintf("%.1f", f.Score), "Kind": f.Kind.String(), "Who": Clean(f.Who), countryColumn: Clean(f.Country),
-			"Last": time.Unix(0, f.Last).Format("01-02 15:04"), "Why": Clean(f.Reason),
+			"Score": fmt.Sprintf("%.1f", f.Score), scoreBar: shareBar(int(f.Score*10), int(top*10), scoreWidth), "Kind": f.Kind.String(),
+			"Who": Clean(f.Who), countryColumn: Clean(f.Country), "Last": time.Unix(0, f.Last).Format("01-02 15:04"), "Why": Clean(f.Reason),
+		}
+		// The kind in its colour, and the bar of the score in it too; on the row with the cursor reversed, as the
+		// rest of that row is.
+		selected := i == m.foundList.cursor
+		plain, quiet := lipgloss.NewStyle(), muted
+		if selected {
+			plain, quiet = cursor, cursor
 		}
 		cells := make([]string, len(columns))
 		for j, c := range columns {
-			cells[j] = fit(values[c.title], c.width, c.right)
-			if c.title == "Who" {
-				cells[j] = fitMiddle(values[c.title], c.width)
+			text := fit(values[c.title], c.width, c.right)
+			switch c.title {
+			case "Who":
+				cells[j] = plain.Render(fitMiddle(values[c.title], c.width))
+			case "Kind":
+				name := strings.TrimRight(text, " ")
+				cells[j] = m.look.kind(f.Kind).Reverse(selected).Render(name) + plain.Render(text[len(name):])
+			case scoreBar:
+				cells[j] = m.look.kind(f.Kind).Bold(false).Reverse(selected).Render(text)
+				if selected {
+					// Reversed, a block would be a hole in the row. Reversed spaces in the kind's colour are a
+					// bar again, in whole cells.
+					filled := 0
+					for _, r := range text {
+						if r == '█' || r >= '▌' && r <= '▉' {
+							filled++
+						}
+					}
+					filled = max(filled, 1)
+					cells[j] = m.look.kind(f.Kind).Bold(false).Reverse(true).Render(strings.Repeat(" ", filled)) +
+						plain.Render(strings.Repeat(" ", c.width-filled))
+				}
+			case "Score":
+				cells[j] = quiet.Render(text)
+			default:
+				cells[j] = plain.Render(text)
 			}
 		}
-		if i == m.foundList.cursor {
-			lines = append(lines, cursor.Render(fit(" "+strings.Join(cells, " "), m.width, false)))
-			continue
+		line := plain.Render(" ") + strings.Join(cells, plain.Render(" "))
+		if rest := m.width - ansi.StringWidth(line); selected && rest > 0 {
+			line += cursor.Render(strings.Repeat(" ", rest))
 		}
-		cells[1] = kindStyle(f.Kind).Render(cells[1])
-		cells[0] = muted.Render(cells[0])
-		lines = append(lines, " "+strings.Join(cells, " "))
+		lines = append(lines, line)
+	}
+	if whole := m.foundWhole(); whole > 0 {
+		for len(lines) < m.contentHeight()-whole {
+			lines = append(lines, "")
+		}
+		// The finding with the cursor in full, under a line: its Why as far as it takes.
+		f := m.found[min(m.foundList.cursor, len(m.found)-1)]
+		lines = append(lines, muted.Render(" "+strings.Repeat("─", max(m.width-2, 0))))
+		text := wrap(Clean(f.Kind.String()+" · "+f.Who+" · "+f.Reason), max(m.width-2, 20))
+		for i := range whole - 1 {
+			line := ""
+			if i < len(text) {
+				line = text[i]
+			}
+			if i == whole-2 && len(text) > whole-1 {
+				line = ansi.Truncate(line+" …", max(m.width-2, 0), "…")
+			}
+			lines = append(lines, " "+line)
+		}
 	}
 	return lines
 }
 
-// patternsHelp explains the kinds of findings, and how they're ranked: as much of it as fits, from helpTop on.
-func (m *Model) patternsHelp() []string {
-	title := bold.Render(" Patterns · the kinds of findings") + muted.Render(" · ? or esc goes back")
-	lines, room := m.helpLines(), m.contentHeight()-2
-	if len(lines) > room {
-		title += muted.Render(" · ↑ ↓ for the rest")
+// scoreBar is the column with the score as a bar; scoreWidth is how wide it is.
+const scoreBar, scoreWidth = "", 5
+
+// foundColumns are the columns of the findings: the bar of the score from 100 columns, and Why with what's left.
+// It never goes past the window's edge, so that the … of a Why that's cut short is there to see.
+func (m *Model) foundColumns() []column {
+	whoWidth := len("Who")
+	for _, f := range m.found {
+		whoWidth = max(whoWidth, len(Clean(f.Who)))
 	}
-	top := min(m.helpTop, max(len(lines)-room, 0))
-	return append([]string{title, ""}, lines[top:]...)
+	columns := []column{{"Score", 5, true}}
+	if m.width >= 100 {
+		columns = append(columns, column{scoreBar, scoreWidth, false})
+	}
+	columns = append(columns, column{"Kind", 14, false}, column{"Who", min(whoWidth, 39), false})
+	if m.cfg.Countries != nil {
+		columns = append(columns, column{countryColumn, 2, false})
+	}
+	columns = append(columns, column{"Last", 11, false})
+	room := func() int {
+		rest := m.width - 2 - len(columns)
+		for _, c := range columns {
+			rest -= c.width
+		}
+		return rest
+	}
+	if room() < 20 {
+		columns = columns[:len(columns)-1] // a narrow window: the Why says more than when it was last seen
+	}
+	return append(columns, column{"Why", max(room(), 8), false})
 }
 
-func (m *Model) helpLines() []string {
-	var lines []string
-	width := max(m.width-22, 30)
-	for kind := patterns.Kind(1); int(kind) < len(patterns.Kinds); kind++ {
-		about := patterns.Kinds[kind]
-		for i, line := range wrap(about.Means, width) {
-			name := ""
-			if i == 0 {
-				name = about.Name
-			}
-			lines = append(lines, "  "+kindStyle(kind).Render(fit(name, 16, false))+" "+line)
+// foundWhole is how many lines under the findings show the one with the cursor in full: none when every Why fits
+// its column, or in a window that's too low to spare them.
+func (m *Model) foundWhole() int {
+	if len(m.found) == 0 || m.contentHeight() < 12 {
+		return 0
+	}
+	columns := m.foundColumns()
+	why := columns[len(columns)-1].width
+	for _, f := range m.found {
+		if len([]rune(Clean(f.Reason))) > why {
+			return 3 // the line, and two of text
 		}
 	}
-	lines = append(lines, "")
-	for _, line := range wrap("Rules of thumb, not proof: a finding is worth a look, and can be wrong. The score is the kind's "+
-		"weight (10 for a scanner, down to 2) times one more than the number of digits of how much there is of it; a "+
-		"network of addresses acting together scores a fifth more. Home addresses are left out.", max(m.width-4, 30)) {
-		lines = append(lines, "  "+muted.Render(line))
-	}
-	return lines
+	return 0
 }
 
-// wrap breaks text into lines of at most width characters, at spaces.
-func wrap(text string, width int) []string {
-	var lines []string
-	line := ""
-	for _, word := range strings.Fields(text) {
-		if line != "" && len(line)+1+len(word) > width {
-			lines = append(lines, line)
-			line = ""
-		}
-		if line != "" {
-			line += " "
-		}
-		line += word
-	}
-	return append(lines, line)
-}
+// foundHeight is how many findings show.
+func (m *Model) foundHeight() int { return max(m.contentHeight()-2-m.foundWhole(), 1) }

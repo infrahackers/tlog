@@ -5,6 +5,7 @@ package summary
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -74,9 +75,11 @@ type Summary struct {
 	First, Last time.Time
 	Bucket      time.Duration
 	Timeline    []int
+	Errors      [2][]int // the 4xx and the 5xx of the timeline: as many as Timeline has
 	Statuses    map[string]int
 	NoRoute     int
-	Hosts       []Count // "" for requests without a host
+	Hosts       []Count  // "" for requests without a host
+	HostClasses [][4]int // of each of Hosts: its 2xx, 3xx, 4xx and 5xx
 	Clients     []Client
 	ErrorPaths  []ErrorPath
 	Agents      []Count
@@ -166,6 +169,7 @@ func Make(log *logs.Log, view []uint32, isHome func(string) bool, top int) Summa
 	bucket := int64(s.Bucket)
 	start := first - first%bucket
 	s.Timeline = make([]int, (last-start)/bucket+1)
+	s.Errors = [2][]int{make([]int, len(s.Timeline)), make([]int, len(s.Timeline))}
 
 	table := log.Strings
 	size := table.Len()
@@ -175,9 +179,13 @@ func Make(log *logs.Log, view []uint32, isHome func(string) bool, top int) Summa
 	var statuses [len(classes)]int
 	for _, at := range view {
 		r := log.At(int(at))
-		s.Timeline[(r.Time()-start)/bucket]++
+		at := (r.Time() - start) / bucket
+		s.Timeline[at]++
 		class := class(r.Status)
 		statuses[class]++
+		if class == errors || class == errors+1 {
+			s.Errors[class-errors][at]++
+		}
 		hosts[r.Host]++
 		agents[r.Agent]++
 		c := &clients[r.Client]
@@ -196,8 +204,19 @@ func Make(log *logs.Log, view []uint32, isHome func(string) bool, top int) Summa
 			s.Statuses[classes[i]] = n
 		}
 	}
-	for _, h := range most(hosts, table, top) {
+	// The classes of these few hosts are counted in a second round over the requests: two bytes for each text to
+	// tell which host is which, where counting every host's classes in the first round would take sixteen.
+	which := make([]uint16, size)
+	for i, h := range most(hosts, table, min(top, math.MaxUint16)) {
 		s.Hosts = append(s.Hosts, Count{table.Text(h.id), int(h.n)})
+		which[h.id] = uint16(i + 1)
+	}
+	s.HostClasses = make([][4]int, len(s.Hosts))
+	for _, at := range view {
+		r := log.At(int(at))
+		if i, class := which[r.Host], class(r.Status); i != 0 && class < 4 {
+			s.HostClasses[i-1][class]++
+		}
 	}
 	for _, a := range most(agents, table, top) {
 		s.Agents = append(s.Agents, Count{table.Text(a.id), int(a.n)})
