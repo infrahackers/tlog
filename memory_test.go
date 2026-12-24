@@ -251,3 +251,40 @@ func TestMemoryAskedThroughTheTerminal(t *testing.T) {
 		t.Errorf("%d, %q, %q", code, tty.String(), errOut)
 	}
 }
+
+// While patterns looks, after reading: the answers on a terminal, and the end without one.
+func TestMemoryWatcherCarriesOn(t *testing.T) {
+	oldUsed, oldLift := heapUsed, liftLimit
+	defer func() { heapUsed, liftLimit = oldUsed, oldLift }()
+	used := int64(460 << 20)
+	heapUsed = func() int64 { return used }
+	lifted := 0
+	liftLimit = func() { lifted++ }
+	limit := memory.Limit{Bytes: 450 << 20, Available: 900 << 20}
+	const text = "Looking for patterns has tlog at 460 MB of memory by now, more than the limit of 450 MB (900 MB available)."
+	for answer, want := range map[string]bool{"c\n": true, "q\n": false, "\n": false, "": false, "s\n": false} {
+		var tty bytes.Buffer
+		lifted = 0
+		w := &watcher{limit: limit, looked: true, in: bufio.NewReader(strings.NewReader(answer)), out: &tty}
+		if got := w.carryOn(); got != want || w.free != want || w.quit == want || (lifted == 1) != want {
+			t.Errorf("%q: %v, free %v, quit %v", answer, got, w.free, w.quit)
+		}
+		if tty.String() != "tlog: "+text+"\nRead less with -f since:24h, or raise the limit with --max-memory 2G (0 for none) or "+
+			"TLOG_MAX_MEMORY.\nc continue without a limit, q quit [c/Q] " {
+			t.Errorf("%q: %q", answer, tty.String())
+		}
+		// It's asked once: after yes it goes on, after no it stops.
+		if got := w.carryOn(); got != want || strings.Count(tty.String(), "[c/Q]") != 1 {
+			t.Errorf("%q, again: %v", answer, got)
+		}
+	}
+	// Without a terminal it stops, with what to do; under the limit, and once it was agreed, it goes on.
+	w := &watcher{limit: limit, looked: true}
+	if w.carryOn() || w.failed != text+" Read less with -f since:24h, or raise the limit with --max-memory 2G (0 for none) or TLOG_MAX_MEMORY." {
+		t.Errorf("without a terminal: %q", w.failed)
+	}
+	used = 400 << 20
+	if !(&watcher{limit: limit, looked: true}).carryOn() || !(&watcher{limit: limit, free: true}).carryOn() {
+		t.Error("stopped under the limit, or after a yes")
+	}
+}

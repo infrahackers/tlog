@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"hash/crc32"
@@ -13,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/infrahackers/tlog/internal/sample"
 )
 
 // cacheDay is a day of made-up lines, as text.
@@ -228,7 +231,7 @@ func TestCacheGrown(t *testing.T) {
 func cacheBody(t *testing.T, cache *Cache, path string) header {
 	t.Helper()
 	abs, _ := filepath.Abs(path)
-	cf := cache.open(abs, strings.HasSuffix(path, ".gz"))
+	cf := cache.open(abs, strings.HasSuffix(path, ".gz"), false)
 	if cf == nil {
 		t.Fatalf("no cache file of %s", path)
 	}
@@ -436,7 +439,7 @@ func TestCacheSize(t *testing.T) {
 		}
 	}
 	cache := newCache(t)
-	nameOf := func(path string) string { return filepath.Join(cache.dir, cacheKey(path)) }
+	nameOf := func(path string) string { return filepath.Join(cache.dir, cacheKey(path, false)) }
 	there := func(paths ...string) {
 		t.Helper()
 		var want []string
@@ -521,7 +524,7 @@ func TestCacheAtOnce(t *testing.T) {
 			c := NewCache(cache, 0)
 			if i%2 == 0 {
 				// One that writes all of it anew, each time.
-				os.Remove(filepath.Join(cache, cacheKey(filepath.Join(dir, "access.log"))))
+				os.Remove(filepath.Join(cache, cacheKey(filepath.Join(dir, "access.log"), false)))
 			}
 			for range 3 {
 				if got := seeOf(readWith(t, dir, c, Options{})); !reflect.DeepEqual(got, want) {
@@ -557,17 +560,17 @@ func TestMeasureWithCache(t *testing.T) {
 	dir := cacheFolder(t)
 	cache := newCache(t)
 	inputs, _ := Inputs([]string{dir})
-	plain := MeasureWith(inputs, 0, cache)
+	plain := MeasureWith(inputs, 0, cache, false)
 	if plain.Requests != 0 || plain.Cached != 0 || plain != Measure(inputs, 0) {
 		t.Errorf("before: %+v", plain)
 	}
 	readWith(t, dir, cache, Options{})
-	got := MeasureWith(inputs, 0, cache)
+	got := MeasureWith(inputs, 0, cache, false)
 	if got.Requests != 3000+3500+4000 || got.Cached != got.Bytes || got.Memory() != BaseBytes+got.Requests*RequestBytes {
 		t.Errorf("after: %+v", got)
 	}
 	appendTo(t, filepath.Join(dir, "access.log"), cacheDay(time.Date(2026, 12, 23, 22, 0, 0, 0, time.UTC), 50, 4))
-	if grown := MeasureWith(inputs, 0, cache); grown.Requests != got.Requests || grown.Bytes <= grown.Cached {
+	if grown := MeasureWith(inputs, 0, cache, false); grown.Requests != got.Requests || grown.Bytes <= grown.Cached {
 		t.Errorf("grown: %+v", grown)
 	}
 	if slices.ContainsFunc(inputs, Input.Stdin) {
@@ -683,4 +686,237 @@ func TestCacheUmask(t *testing.T) {
 	if warning := refused.Warning(); !strings.Contains(warning, "others can write in it (mode 0775)") {
 		t.Errorf("%q", warning)
 	}
+}
+
+// Counting while reading counts what the log would have, from the files and from the cache, and the cache that
+// counting made is whole: reading without counting loads all of it.
+func TestCacheCounting(t *testing.T) {
+	t.Parallel()
+	dir := cacheFolder(t)
+	cache := newCache(t)
+	want := seeOf(readWith(t, dir, nil, Options{}))
+	for round, wantCounts := range [][3]int64{{0, 0, 3}, {3, 0, 0}} {
+		var mu sync.Mutex
+		var got []Record
+		log := readWith(t, dir, cache, Options{Count: func(log *Log, requests []Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			for i := range requests {
+				got = append(got, log.Record(&requests[i]))
+			}
+		}})
+		if c := counts(cache); c != wantCounts {
+			t.Errorf("round %d: read %v", round, c)
+		}
+		slices.SortFunc(got, func(a, b Record) int { return cmp.Compare(a.Time, b.Time) })
+		if log.Len() != 0 || len(got) != len(want.Records) || log.Skipped != want.Skipped || log.Routes != want.Routes {
+			t.Fatalf("round %d: %d kept, %d counted of %d, %d skipped", round, log.Len(), len(got), len(want.Records), log.Skipped)
+		}
+		wanted := slices.Clone(want.Records)
+		slices.SortStableFunc(wanted, func(a, b Record) int { return cmp.Compare(a.Time, b.Time) })
+		for i := range got {
+			if got[i].Time != wanted[i].Time {
+				t.Fatalf("round %d: the %dth counted is %+v, not %+v", round, i, got[i], wanted[i])
+			}
+		}
+	}
+	if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{3, 0, 0} {
+		t.Errorf("after counting: %v", got)
+	}
+}
+
+// Without query strings, the paths are cut at their ?, while reading lines; the cache has cache files of their
+// own for that, with the paths cut, beside those with the whole paths. The filter asks about the cut paths.
+func TestNoQueryString(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	start := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	var lines []string
+	for i := range 3000 {
+		lines = append(lines, sample.Line(start.Add(time.Duration(i)*time.Second), "192.0.2.1", "www.example.org", "web1", "GET",
+			[]string{fmt.Sprintf("/search?q=%d", i), "/about", "?only=query", fmt.Sprintf("/a?b=%d?c", i%7)}[i%4], 200, "Mozilla/5.0", "", nil))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cut := func(records []Record) []Record {
+		out := slices.Clone(records)
+		for i := range out {
+			out[i].Path, _, _ = strings.Cut(out[i].Path, "?")
+		}
+		return out
+	}
+	whole := records(readWith(t, dir, nil, Options{}))
+	cache := newCache(t)
+	searches := func() func(*Line) bool {
+		return func(l *Line) bool { return string(l.Text(Path)) == "/search" }
+	}
+	for round, c := range []struct {
+		options Options
+		counts  [3]int64
+		want    []Record
+	}{
+		{Options{NoQueryString: true}, [3]int64{0, 0, 1}, cut(whole)},
+		{Options{NoQueryString: true}, [3]int64{1, 0, 0}, cut(whole)},
+		{Options{}, [3]int64{0, 0, 1}, whole}, // a cache file of its own, with the whole paths
+		{Options{}, [3]int64{1, 0, 0}, whole},
+		{Options{NoQueryString: true, Keep: searches}, [3]int64{1, 0, 0}, slices.DeleteFunc(cut(whole), func(r Record) bool { return r.Path != "/search" })},
+	} {
+		log := readWith(t, dir, cache, c.options)
+		if got := records(log); !slices.Equal(got, c.want) || log.NoQueryString != c.options.NoQueryString {
+			t.Errorf("round %d: %d requests, not %d", round, len(got), len(c.want))
+		}
+		if got := counts(cache); got != c.counts {
+			t.Errorf("round %d: read %v", round, got)
+		}
+		if got := records(readWith(t, dir, nil, c.options)); !slices.Equal(got, c.want) {
+			t.Errorf("round %d, without the cache: %d requests, not %d", round, len(got), len(c.want))
+		}
+	}
+	if files := cacheFiles(t, cache); len(files) != 2 {
+		t.Errorf("cache files: %v", files)
+	}
+	// What's followed later is cut as well.
+	log := readWith(t, dir, nil, Options{NoQueryString: true})
+	f, err := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(sample.Line(start.Add(time.Hour*2), "192.0.2.1", "www.example.org", "web1", "GET", "/later?x=1", 200, "Mozilla/5.0", "", nil) + "\n")
+	f.Close()
+	if err := log.Follow(func(from, before int) {}); err != nil {
+		t.Fatal(err)
+	}
+	if got := log.Record(log.At(log.Len() - 1)).Path; got != "/later" {
+		t.Errorf("followed: %q", got)
+	}
+}
+
+// A file that was renamed is loaded from the cache file of its old name, and gets one of its own; a new file at
+// the old name is read. As logrotate does with dateext and delaycompress: access.log becomes access.log-DATE, a
+// new access.log is made, and a day later access.log-DATE is gzipped (a new file: read once) and the next one
+// renamed.
+func TestCacheRenamed(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	write := func(t *testing.T, name string, day, requests int) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(cacheDay(start.AddDate(0, 0, day), requests, uint64(day+1))), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rename := func(t *testing.T, from, to string) {
+		t.Helper()
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("renamed", func(t *testing.T) {
+		dir, cache := t.TempDir(), newCache(t)
+		log := filepath.Join(dir, "access.log")
+		write(t, log, 0, 2000)
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{0, 0, 1} {
+			t.Errorf("first: %v", got)
+		}
+		rename(t, log, filepath.Join(dir, "access.log-20261222"))
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{1, 0, 0} {
+			t.Errorf("renamed: %v", got)
+		}
+		// It has one of its own now, which is used from then on; the old one goes when the cache is trimmed.
+		if _, err := os.Stat(filepath.Join(cache.dir, cacheKey(filepath.Join(dir, "access.log-20261222"), false))); err != nil {
+			t.Error(err)
+		}
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{1, 0, 0} {
+			t.Errorf("again: %v", got)
+		}
+		cache.trim()
+		if files := cacheFiles(t, cache); len(files) != 1 {
+			t.Errorf("after trimming: %v", files)
+		}
+	})
+	t.Run("renamed, and a new file", func(t *testing.T) {
+		dir, cache := t.TempDir(), newCache(t)
+		log := filepath.Join(dir, "access.log")
+		write(t, log, 0, 2000)
+		sameAsWithout(t, dir, cache, Options{})
+		rename(t, log, filepath.Join(dir, "access.log-20261222"))
+		write(t, log, 1, 1500)
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{1, 0, 1} {
+			t.Errorf("renamed, and a new one: %v", got)
+		}
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{2, 0, 0} {
+			t.Errorf("again: %v", got)
+		}
+		// With a filter, and counting, the same.
+		notFound := func() func(*Line) bool { return func(l *Line) bool { return l.Status() == 404 } }
+		if got := sameAsWithout(t, dir, cache, Options{Keep: notFound}); got != [3]int64{2, 0, 0} {
+			t.Errorf("with a filter: %v", got)
+		}
+	})
+	t.Run("logrotate", func(t *testing.T) {
+		dir, cache := t.TempDir(), newCache(t)
+		log := filepath.Join(dir, "access.log")
+		write(t, log, 0, 2000)
+		sameAsWithout(t, dir, cache, Options{Since: start.Add(time.Hour).UnixNano()}) // made while reading
+		// The first night: renamed, not yet gzipped (delaycompress), and a new one.
+		first := filepath.Join(dir, "access.log-20261222")
+		rename(t, log, first)
+		write(t, log, 1, 1500)
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{1, 0, 1} {
+			t.Errorf("the first night: %v", got)
+		}
+		// During the day the new one grows; it's renamed in the next night, and the one before is gzipped.
+		f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.WriteString(cacheDay(start.AddDate(0, 0, 1).Add(20*time.Hour), 300, 9))
+		f.Close()
+		data, err := os.ReadFile(first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(first+".gz", gzipped(t, string(data)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(first)
+		rename(t, log, filepath.Join(dir, "access.log-20261223"))
+		write(t, log, 2, 1000)
+		// The gzipped one and today's are read, yesterday's has grown.
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{0, 1, 2} {
+			t.Errorf("the second night: %v", got)
+		}
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{3, 0, 0} {
+			t.Errorf("again: %v", got)
+		}
+		// What reading will take is known of all three.
+		inputs, _ := Inputs([]string{dir})
+		if sizes := MeasureWith(inputs, 0, cache, false); sizes.Cached == 0 || sizes.Requests != 2000+1800+1000 {
+			t.Errorf("measured: %+v", sizes)
+		}
+	})
+	t.Run("renamed and written over", func(t *testing.T) {
+		// The same inode with another start isn't the file that was cached.
+		dir, cache := t.TempDir(), newCache(t)
+		log := filepath.Join(dir, "access.log")
+		write(t, log, 0, 2000)
+		sameAsWithout(t, dir, cache, Options{})
+		renamed := filepath.Join(dir, "access.log-20261222")
+		rename(t, log, renamed)
+		write(t, renamed, 5, 2000)
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{0, 0, 1} {
+			t.Errorf("written over: %v", got)
+		}
+	})
+	t.Run("measured after a rename", func(t *testing.T) {
+		dir, cache := t.TempDir(), newCache(t)
+		log := filepath.Join(dir, "access.log")
+		write(t, log, 0, 2000)
+		sameAsWithout(t, dir, cache, Options{})
+		rename(t, log, filepath.Join(dir, "access.log-20261222"))
+		inputs, _ := Inputs([]string{dir})
+		if sizes := MeasureWith(inputs, 0, cache, false); sizes.Requests != 2000 {
+			t.Errorf("measured: %+v", sizes)
+		}
+	})
 }

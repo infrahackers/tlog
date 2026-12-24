@@ -60,3 +60,21 @@ func TestProgress(t *testing.T) {
 		t.Errorf("%d reports in less than an hour", len(reports))
 	}
 }
+
+// Asked whether to go on, Find stops when told not to, with no findings, and goes on otherwise.
+func TestFindWatched(t *testing.T) {
+	log := demoLog()
+	asked := 0
+	found, counts, ok := FindWatched(log, all(log), nobody, nil, 0, nil, func() bool { asked++; return true })
+	want, _ := FindUpTo(log, all(log), nobody, nil, 0, nil)
+	if !ok || len(found) == 0 || len(found) != len(want) || counts.All != len(want) || asked < 4 {
+		t.Errorf("going on: %v, %d of %d findings, asked %d times", ok, len(found), len(want), asked)
+	}
+	for _, at := range []int{1, 2, 3} {
+		asked = 0
+		found, counts, ok = FindWatched(log, all(log), nobody, nil, 0, nil, func() bool { asked++; return asked < at })
+		if ok || found != nil || counts.All != 0 || asked != at {
+			t.Errorf("stopped at %d: %v, %d findings, asked %d times", at, ok, len(found), asked)
+		}
+	}
+}

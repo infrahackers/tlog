@@ -38,6 +38,12 @@ func TestShapes(t *testing.T) {
 		"/api/items": "data", "/api/items.png": "asset", "/v1/items/7": "data", "/graphql": "data", "/feed": "data",
 		"/sitemap.xml": "data", "/robots.txt": "data", "/data/export.json": "data", "/wp-json/wp/v2/posts": "data",
 		"/health": "data", "/.well-known/security.txt": "data",
+		// The names of data are whole segments: these are pages.
+		"/feedback": "page", "/healthy-recipes": "page", "/pinguin": "page", "/metrics-dashboard": "page",
+		"/graphql-guide": "page", "/blog/feeding-birds": "page", "/shop/ping-pong-table": "page", "/healthcare/": "page",
+		// And these are data, at the end of the path or further on, with an extension or a query.
+		"/feed/rss": "data", "/blog/feed/": "data", "/feeds": "data", "/feed.php": "data", "/ping": "data",
+		"/ping?x=1": "data", "/metrics": "data", "/HEALTH": "data", "/healthz": "data", "/graphql/v1": "data",
 	} {
 		got := "page"
 		switch {
@@ -76,6 +82,29 @@ func TestScraper(t *testing.T) {
 	}
 	if got := find(Scraper, sorted(uneven)...); len(got) != 1 || !strings.Contains(got[0].Reason, "10 assets, a referrer on 2.5 %, 1 per 3 s") {
 		t.Errorf("a less tidy scraper: %+v", got)
+	}
+
+	// Pages whose names only start like those of data are pages: /feedback/7 is no feed, /healthy-recipes/7 no
+	// health check.
+	for _, folder := range []string{"/feedback/", "/healthy-recipes/", "/pinguin/", "/metrics-dashboard/"} {
+		named := pages("203.0.113.9", 400, 3*time.Second, browser, "")
+		for i := range named {
+			named[i].Path = fmt.Sprintf("%s%d", folder, i)
+		}
+		if got := find(Scraper, named...); len(got) != 1 || !strings.HasPrefix(got[0].Reason, "400 pages, 0 assets") {
+			t.Errorf("pages in %s: %+v", folder, got)
+		}
+	}
+	// A program that reads feeds and health checks reads no pages.
+	feeds := pages("203.0.113.9", 400, 3*time.Second, browser, "")
+	for i := range feeds {
+		feeds[i].Path = []string{"/feed", "/blog/%d/feed/", "/health", "/ping", "/metrics/%d"}[i%5]
+		if strings.Contains(feeds[i].Path, "%d") {
+			feeds[i].Path = fmt.Sprintf(feeds[i].Path, i)
+		}
+	}
+	if got := find(Scraper, feeds...); got != nil {
+		t.Errorf("feeds and health checks: %+v", got)
 	}
 
 	// Not one: too few pages, too short, the same pages over and over, or a crawler that names itself.

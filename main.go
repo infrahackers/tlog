@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -59,23 +60,28 @@ Options:
     --min-score N       for patterns: only the findings with a score of N or more
     --limit N           for patterns: at most N findings, the highest scores; 0 for all of them (default 500)
     --no-cache          don't use the cache: read every file from the log, and keep nothing (TLOG_CACHE=off)
+    --no-query-string   leave the query string (from ?) out of the paths while reading, to save memory where
+                        nearly every request has a query of its own (TLOG_NO_QUERY_STRING=1). Never on by
+                        itself: it hides what scanners send in queries, so Patterns finds less (attacks in the
+                        query, such as ?q=../../etc/passwd), and path: and the browser see only the paths.
     --max-memory SIZE   how much memory tlog, the whole process, may take before it asks, such as 512M, 2G or
                         1.5G; 0 for no limit
                         (TLOG_MAX_MEMORY). Without it: half of the memory that's available when tlog starts
                         (on macOS: half of what the machine has), and 512 MB at most.
     -v, --version       the version
 
-When reading a log would take tlog past the limit, it asks first: the browser before reading, by the sizes of
+tlog summary and tlog top count the requests while reading and keep none, so they take far less memory than the
+browser and tlog patterns, which keep them. When reading a log would take tlog past the limit, it asks first: the browser before reading, by the sizes of
 the files, and again while reading if it does take more; you can read on, read only the last day or week, or
 stop and look at what's read. The commands ask the same at the terminal they were started from, also when a
-pipe is on standard input. Without a terminal (cron) they stop with exit status 1 and say how much is needed:
+pipe is on standard input, and tlog patterns asks again when looking for patterns takes it past the limit. Without a terminal (cron) they stop with exit status 1 and say how much is needed:
 read less with -f since:24h, or raise the limit.
 
 tlog keeps what it read of each file in a cache, so that reading the same files again is quick: a file that
-didn't change is loaded from there, one that grew is loaded and only what was added is read. The cache holds log
-data (addresses, paths, agents). It's in TLOG_CACHE, or else /var/cache/tlog for root and ~/.cache/tlog
-($XDG_CACHE_HOME/tlog; on macOS ~/Library/Caches/tlog) for others; it takes at most 1 GB, or TLOG_CACHE_SIZE (such
-as 2G, 0 for no limit), and removes what was used longest ago first. TLOG_CACHE=off or --no-cache leave it alone;
+didn't change is loaded from there, also after logrotate renamed it, one that grew is loaded and only what was
+added is read. The cache holds log data (addresses, paths, agents). It's in TLOG_CACHE, or else /var/cache/tlog
+for root and ~/.cache/tlog ($XDG_CACHE_HOME/tlog; on macOS ~/Library/Caches/tlog) for others; it takes at most
+1 GB, or TLOG_CACHE_SIZE (such as 2G, 0 for no limit), and removes what was used longest ago first. TLOG_CACHE=off or --no-cache leave it alone;
 removing the folder clears it. Standard input is never cached.
 
 tlog patterns prints the score, the kind, who, the country (with a country database), when it was last seen and
@@ -103,11 +109,18 @@ type options struct {
 	maxMemory string
 	// noCache leaves the cache alone: it's neither read nor written.
 	noCache bool
+	// noQuery leaves the query strings out of the paths while reading.
+	noQuery bool
 }
 
 func parseArgs(args []string) (options, error) {
 	o := options{limit: patterns.Limit, home: os.Getenv("TLOG_HOME"), name: os.Getenv("TLOG_NAME"), geoip: os.Getenv("TLOG_GEOIP"),
 		maxMemory: os.Getenv("TLOG_MAX_MEMORY")}
+	switch strings.ToLower(os.Getenv("TLOG_NO_QUERY_STRING")) {
+	case "", "0", "no", "off", "false":
+	default:
+		o.noQuery = true
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "list", "summary", "top", "patterns", "help":
@@ -173,6 +186,8 @@ func parseArgs(args []string) (options, error) {
 			}
 		case arg == "--no-cache":
 			o.noCache = true
+		case arg == "--no-query-string":
+			o.noQuery = true
 		case arg == "-v" || arg == "--version":
 			o.command = "version"
 		case arg == "-h" || arg == "--help":
@@ -282,10 +297,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if name == "" {
 			name, _ = os.Hostname()
 		}
+		notice := geoNote
+		if o.noQuery {
+			notice = strings.Join(slices.DeleteFunc([]string{geoNote, noQueryNote}, func(s string) bool { return s == "" }), "; ")
+		}
 		model := ui.New(ui.Config{
 			Inputs: resolve,
-			Stdin:  stdin, Folder: folder, Home: home, Name: name, Filter: text, Countries: countries, Notice: geoNote,
-			Memory: limit, Cache: cache,
+			Stdin:  stdin, Folder: folder, Home: home, Name: name, Filter: text, Countries: countries, Notice: notice,
+			Memory: limit, Cache: cache, NoQueryString: o.noQuery,
 		})
 		if _, err := tea.NewProgram(model).Run(); err != nil {
 			fmt.Fprintln(stderr, "tlog:", err)
@@ -299,14 +318,28 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	// What's outside the filter isn't kept while reading: its times, and its words about the requests.
-	options := logs.Options{Since: chosen.Since, Until: chosen.Until, Cache: cache}
+	options := logs.Options{Since: chosen.Since, Until: chosen.Until, Cache: cache, NoQueryString: o.noQuery}
 	credit := ""
 	if countries != nil {
 		options.Country, credit = countries.Of, ui.Clean(countries.Credit())
 	}
 	options.Keep, options.Kept = chosen.Reading(options.Country), chosen.ReadingWords()
+	// summary and top only need totals: they count while reading, and the log keeps no requests.
+	var counter *summary.Counter
+	switch o.command {
+	case "summary":
+		counter = summary.CountSummary()
+	case "top":
+		counter = summary.CountGroups(o.field, options.Country)
+	}
+	if counter != nil {
+		options.Count = counter.Count
+	}
 	if geoNote != "" {
 		fmt.Fprintln(stderr, "tlog:", geoNote)
+	}
+	if o.noQuery {
+		fmt.Fprintln(stderr, "tlog:", noQueryNote)
 	}
 	bar := newReadingBar(stderr)
 	if bar != nil {
@@ -314,9 +347,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	// The memory limit: what would take more isn't read without asking, and without a terminal not at all.
 	applyLimit(limit)
+	if o.command == "patterns" && os.Getenv("GOGC") == "" {
+		// Patterns keeps the requests and makes a lot while it looks: collecting more often took 16 to 22 % less
+		// memory at most, for 0 to 11 % more time. For the others it saved less, or cost more time.
+		setGC(patternsGC)
+	}
 	watch := newWatcher(limit, stdin, stderr, bar)
+	watch.noQuery = o.noQuery
 	defer watch.close()
-	if !watch.before(inputs, chosen.Since, cache) {
+	if !watch.before(inputs, chosen.Since, cache, counter != nil) {
 		return 1
 	}
 	if limit.Bytes > 0 {
@@ -341,15 +380,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	for _, note := range log.Notes {
 		fmt.Fprintln(stderr, "tlog:", note)
 	}
-	matching := chosen.On(log).All()
+	var matching []uint32
+	if counter == nil {
+		matching = chosen.On(log).All()
+	}
 	isHome := func(client string) bool { return filter.InNetworks(client, home) }
 	switch o.command {
 	case "list":
 		err = printList(stdout, log, matching)
 	case "summary":
-		err = printSummary(stdout, summary.Make(log, matching, isHome, 10), log.Routes, countries, credit)
+		err = printSummary(stdout, counter.Summary(log, isHome, 10), log.Routes, countries, credit)
 	case "top":
-		rows, count := summary.GroupBy(log, matching, o.field, 100)
+		rows, count := counter.Groups(100)
 		err = printGroups(stdout, rows, count, o.field, countries, credit)
 	case "patterns":
 		var report func(patterns.Progress) // on a terminal: how far it is, in the place of how far reading was
@@ -357,8 +399,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			report = bar.looking
 		}
 		// All of them: which are printed is decided after --min-score, and how many there were is said.
-		found, _ := patterns.FindUpTo(log, matching, isHome, chosen, 0, report)
+		var carryOn func() bool // past the memory limit, it asks as reading does
+		if limit.Bytes > 0 {
+			carryOn = watch.carryOn
+		}
+		found, _, ok := patterns.FindWatched(log, matching, isHome, chosen, 0, report, carryOn)
 		bar.clear()
+		if !ok {
+			if watch.failed != "" {
+				fmt.Fprintln(stderr, "tlog:", watch.failed)
+			}
+			return 1
+		}
 		if len(found) == 0 && chosen.KindsTogether() {
 			fmt.Fprintln(stderr, "tlog: several kind: words all have to match, and a finding has one kind: kind:a,b shows those of either")
 		}
@@ -378,6 +430,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	return 0
 }
+
+// patternsGC is the garbage collector's percentage (GOGC) for tlog patterns, unless GOGC says otherwise.
+const patternsGC = 25
+
+// noQueryNote says, once, that the paths are without their query strings.
+const noQueryNote = "the paths are without their query strings (--no-query-string): what scanners send in them isn't seen"
 
 // cacheOf gives the cache: in TLOG_CACHE, or else the usual folder (logs.CacheDir), of at most TLOG_CACHE_SIZE
 // or else logs.DefaultCacheSize; nil with --no-cache or TLOG_CACHE=off.

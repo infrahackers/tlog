@@ -135,7 +135,7 @@ type builder struct {
 
 // newBuilder starts a cache file; nil when it can't be written. A builder that numbers the texts as they come
 // has texts.
-func (c *Cache) newBuilder(path string, id identity, gzipped, numbered bool) *builder {
+func (c *Cache) newBuilder(path string, id identity, gzipped, numbered, noQuery bool) *builder {
 	if !c.writable() {
 		return nil
 	}
@@ -145,7 +145,7 @@ func (c *Cache) newBuilder(path string, id identity, gzipped, numbered bool) *bu
 		return nil
 	}
 	b := &builder{cache: c, path: path, file: f, w: bufio.NewWriterSize(f, 256<<10)}
-	b.head = header{version: cacheVersion, gzipped: gzipped, identity: id}
+	b.head = header{version: cacheVersion, gzipped: gzipped, noQuery: noQuery, identity: id}
 	if numbered {
 		texts, err := os.CreateTemp(c.dir, tempPrefix+"*")
 		if err != nil {
@@ -296,7 +296,7 @@ func (b *builder) commit(end int64, skipped int, lengths []uint32, texts func(wr
 	}
 	b.file = nil
 	b.discard() // the texts' own file
-	if err := os.Rename(name, filepath.Join(b.cache.dir, cacheKey(b.path))); err != nil {
+	if err := os.Rename(name, filepath.Join(b.cache.dir, cacheKey(b.path, b.head.noQuery))); err != nil {
 		os.Remove(name)
 		b.cache.fail(err)
 	}

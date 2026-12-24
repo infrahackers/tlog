@@ -202,33 +202,47 @@ func GroupBy(log *logs.Log, view []uint32, by string, limit int) ([]Group, int) 
 		case "referrer":
 			group = g.text(r.Referrer, nil)
 		default:
-			if int(r.Status) < len(statuses) && statuses[r.Status] != 0 {
-				group = &g.groups[statuses[r.Status]-1]
-				break
-			}
-			n := g.named(strconv.Itoa(int(r.Status)))
-			if int(r.Status) < len(statuses) {
-				statuses[r.Status] = n
-			}
-			group = &g.groups[n-1]
+			group = g.status(r.Status, &statuses)
 		}
-		if group.Requests == 0 {
-			group.First, group.Last, group.host, group.Hosts = r.Time(), r.Time(), r.Host, 1
-		}
-		group.Requests++
-		if r.Status >= 200 && r.Status < 600 {
-			group.Statuses[r.Status/100-2]++
-		}
-		if r.Host != group.host {
-			if group.hosts == nil {
-				group.hosts = map[uint32]struct{}{group.host: {}}
-			}
-			group.hosts[r.Host] = struct{}{}
-			group.Hosts = len(group.hosts)
-		}
-		group.First = min(group.First, r.Time())
-		group.Last = max(group.Last, r.Time())
+		group.add(r)
 	}
+	return g.best(limit)
+}
+
+// status is the group of a status; statuses keeps those that were seen.
+func (g *grouper) status(status uint16, statuses *[600]uint32) *Group {
+	if int(status) < len(statuses) && statuses[status] != 0 {
+		return &g.groups[statuses[status]-1]
+	}
+	n := g.named(strconv.Itoa(int(status)))
+	if int(status) < len(statuses) {
+		statuses[status] = n
+	}
+	return &g.groups[n-1]
+}
+
+// add counts a request in its group.
+func (group *Group) add(r *logs.Request) {
+	if group.Requests == 0 {
+		group.First, group.Last, group.host, group.Hosts = r.Time(), r.Time(), r.Host, 1
+	}
+	group.Requests++
+	if r.Status >= 200 && r.Status < 600 {
+		group.Statuses[r.Status/100-2]++
+	}
+	if r.Host != group.host {
+		if group.hosts == nil {
+			group.hosts = map[uint32]struct{}{group.host: {}}
+		}
+		group.hosts[r.Host] = struct{}{}
+		group.Hosts = len(group.hosts)
+	}
+	group.First = min(group.First, r.Time())
+	group.Last = max(group.Last, r.Time())
+}
+
+// best gives the groups with the most requests, at most limit, and how many there are.
+func (g *grouper) best(limit int) ([]Group, int) {
 	// The busiest, without sorting them all: there can be as many groups as requests.
 	order := func(a, b *Group) int {
 		return cmp.Or(cmp.Compare(b.Requests, a.Requests), cmp.Compare(a.Value, b.Value))

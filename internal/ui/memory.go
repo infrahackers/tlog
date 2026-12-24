@@ -64,6 +64,12 @@ func MemoryUsed(used int64, limit memory.Limit, p logs.Progress) string {
 		limit, p.Done, p.Inputs, files, comma(p.Requests))
 }
 
+// MemoryAfter says that what comes after reading has tlog past the limit: "Looking for patterns has tlog at 460
+// MB of memory by now, more than the limit of 450 MB (900 MB available)."
+func MemoryAfter(used int64, limit memory.Limit, what string) string {
+	return fmt.Sprintf("%s has tlog at %s of memory by now, more than %s.", what, memory.Size(used), limit)
+}
+
 // MemoryRemedy is how to not run into the limit.
 const MemoryRemedy = "Read less with -f since:24h, or raise the limit with --max-memory 2G (0 for none) or TLOG_MAX_MEMORY."
 
@@ -74,6 +80,8 @@ type guard struct {
 	ch    chan tea.Msg
 	ctx   context.Context
 	free  bool
+	// noQuery is set when the paths are read without their query strings.
+	noQuery bool
 }
 
 // ask puts the question to whoever is at the keys, and waits for the answer; ok is false when reading was
@@ -103,7 +111,7 @@ func (g *guard) before(inputs []logs.Input, since int64, cache *logs.Cache) bool
 	if g.limit.Bytes <= 0 {
 		return true
 	}
-	sizes := logs.MeasureWith(inputs, since, cache)
+	sizes := logs.MeasureWith(inputs, since, cache, g.noQuery)
 	if sizes.Files == 0 || !g.limit.Over(sizes.Memory()) {
 		return true
 	}

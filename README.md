@@ -282,7 +282,7 @@ A filter is a row of words. A request is shown when **all** words match it.
 | `path:` | The path, with wildcards. Case matters. | `path:/wp-*` `path:/.env` |
 | `method:` | The method, ignoring case. | `method:POST` |
 | `route:` | The router's name, with wildcards; `none` for requests that matched no route. | `route:shop-1` `route:none` |
-| `client:` | An address, a network, or `home` for your own addresses (`--home`). | `client:203.0.113.7` `client:203.0.113.0/24` `client:home` |
+| `client:` | An address, a network, or `home` for your own addresses (`--home`). An IPv4 address written as IPv6 is the IPv4 address, in the filter, in `--home` and in the log: `client:::ffff:203.0.113.7` is `client:203.0.113.7`, `::ffff:203.0.113.0/120` is `203.0.113.0/24`. A server that listens on IPv6 for IPv4 too logs such clients as `::ffff:203.0.113.7`: tlog shows, counts and groups them as `203.0.113.7`, one client with those that were logged as IPv4; only the raw line (`r`) has what was logged. | `client:203.0.113.7` `client:203.0.113.0/24` `client:home` |
 | `country:` | The client's country, one or several; `none` for an address without one. Needs a [country database](#countries). | `country:NL` `country:NL,DE` `country:none` |
 | `ua:` | Text in the user agent, ignoring case; `~` for a regular expression. | `ua:bot` `ua:~^python` |
 | `ref:` | Text in the referrer, ignoring case. | `ref:search` |
@@ -553,7 +553,10 @@ and what the rest of a wider range did in that minute isn't kept.
 
 - An asset has the extension of a style sheet, a script, a picture, a font or a video, or is in a folder such as
   `/static/` or `/assets/`.
-- Data is what programs ask for: `/api/`, `/graphql`, `/v1/`, a feed, or a `.json`, `.xml` or `.txt`.
+- Data is what programs ask for: a folder such as `/api/` or `/v1/`, a `.json`, `.xml` or `.txt`, or a segment
+  of the path that is `graphql`, `feed` or `feeds`, `health` (also `healthz`, `healthcheck`), `metrics` or `ping`,
+  as a whole, with or without an extension: `/blog/feed/` and `/feed.php` are data, `/feedback`, `/healthy-recipes`
+  and `/pinguin` are pages.
 - A page is any other path that was asked for with GET and got a 2xx or 3xx.
 
 So an API client reads no pages, and a site that is only an API has no scrapers.
@@ -583,6 +586,10 @@ different agents of many agents; the requests of the others.
 ### Rules of thumb
 
 These are rules of thumb on what is in the log, and they can be wrong both ways:
+
+- **With `--no-query-string` it sees less.** The queries are gone before Patterns looks: an attack that's only in
+  the query (`/?file=../../etc/passwd`, `?q=union select`) isn't an attack path then, and many different searches
+  are one page.
 
 - **An agent is what a client says it is.** A request with a crawler's name can come from anyone. tlog doesn't check
   its network or its DNS name: a finding says that it names itself so, not that it is.
@@ -694,6 +701,7 @@ Debian's default), with or without `.gz`.
 | `--min-score N` | | For `tlog patterns`: only the findings with a score of N or more. |
 | `--limit N` | | For `tlog patterns`: at most N findings, the highest scores; 0 for all of them. 500 without it. |
 | `--max-memory SIZE` | `TLOG_MAX_MEMORY` | How much memory tlog, the whole process, may take before it asks: `512M`, `2G`, `1.5G`, or bytes; `0` for no limit. See [Memory](#memory). |
+| `--no-query-string` | `TLOG_NO_QUERY_STRING=1` | Leave the query string (from the first `?`) out of the paths while reading, to save memory on a site where nearly every request has a query of its own. Never on by itself, and only for that: it **hides what scanners send in queries**, so [Patterns](#patterns) sees less (an attack that's only in the query, such as `/?file=../../etc/passwd`, isn't found), and `path:`, the groups and the browser see the paths without their queries. tlog says so on standard error, and in the browser at the start. See [The cache](#the-cache) for how it's cached. |
 | `--no-cache` | `TLOG_CACHE=off` | Leave the cache alone: every file is read from the log, and nothing is kept. See [The cache](#the-cache). |
 | | `TLOG_CACHE` | The cache's folder, instead of the usual one. |
 | | `TLOG_CACHE_SIZE` | The most that the cache takes: `1G` without it, `0` for no limit. |
@@ -809,10 +817,18 @@ Good to know:
 - One cache serves every filter and command: it has all requests of a file, and the filter (also `since:` and
   `until:`) is applied while loading. So `tlog summary` after `tlog patterns -f status:4xx` loads from the cache too.
 - A file counts as the same when its device, inode, size, modification time and its first 4 KB are; it grew when
-  it's the same file, larger, and starts the same. Anything else (rotated, truncated, written over, replaced) is read
-  in full and written to the cache anew. A gzipped file is only ever the same or another one.
+  it's the same file, larger, and starts the same. Anything else (truncated, written over, replaced) is read in
+  full and written to the cache anew. A gzipped file is only ever the same or another one.
+- A file that was renamed, as logrotate renames `access.log` to `access.log-20261224` (`dateext`), is recognised:
+  when its own name has no cache file that fits, the cache file of the same device and inode, with the same first
+  4 KB, is used, also when the file grew after it was renamed, and the file gets one of its own. The new
+  `access.log` is another file, and is read. A gzipped copy (`access.log-20261224.gz`, a day later with
+  `delaycompress`) is a new file too: it's read once, and then loaded from its own cache file.
 - A cache file that's damaged, cut short or of another version of tlog is read from the log and written anew.
 - Standard input is never cached.
+- With `--no-query-string` a file has a cache file of its own, with the paths cut, beside the one with the whole
+  paths: loading it takes as little as reading without query strings does. A run with it and a run without don't
+  load each other's, so each reads the file in full once.
 - Two tlogs at once don't get in each other's way: a cache file is written in full under another name, and then
   put in place.
 - The details of a request (`enter`, `r` for the raw line) are still read from the log file itself, also of a
@@ -822,7 +838,8 @@ Good to know:
 
 ## Memory
 
-tlog keeps the requests in memory, and a log server often has little to spare. So there is a limit, and tlog asks
+tlog keeps the requests in memory (the browser and `tlog patterns`; `tlog summary` and `tlog top` only count
+them), and a log server often has little to spare. So there is a limit, and tlog asks
 before it goes past it. What it does to need little is in [How tlog keeps memory low](#how-tlog-keeps-memory-low).
 
 **The limit** is half of the memory that is available when tlog starts, and 512 MB at most. It is about all the
@@ -837,7 +854,8 @@ memory that the tlog process takes, not only the requests it keeps.
 
 **Before reading**, tlog estimates the most that the process will take from the sizes of the files: of a gzipped
 file what it unpacks to, and not the files that `since:` leaves out. It counts how long the lines are in the start
-of the newest file, and takes about 100 bytes of memory for each request, plus 16 MB. Of a file that's in the
+of the newest file, and takes about 100 bytes of memory for each request, plus 16 MB; for `tlog summary` and
+`tlog top`, which count while reading and keep no requests, 50 bytes (see below). Of a file that's in the
 [cache](#the-cache), the cache says how many requests it has. That is an estimate: in the
 logs it was measured on, what the process really took was between a fifth less and a third more. It is the most
 for a filter with other words than `since:`: how many requests those leave out isn't known before reading, so tlog
@@ -878,9 +896,18 @@ Good to know:
 - What the process takes is what Go's runtime has of the system: in the measurements within a few MB of what the
   system itself reported for the process. tlog can be past the limit by what 4 MB of log takes, less than 1 MB of
   requests, or 4 MB more from standard input, which is kept as well.
+- `tlog patterns` has Go's garbage collector clean up more often than usual (`GOGC` 25, unless `GOGC` is set):
+  it keeps the requests and makes a lot while it looks. In the measurements that took 12 to 24 % less memory at
+  most, for 0 to 11 % more time. For the browser, `summary` and `top` it saved less, or cost more time, so they
+  don't.
 - tlog also tells Go's runtime about the limit, which then cleans up more often near it. Just under the limit that
-  makes reading slower, up to twice as slow in the measurements.
-- What comes after reading (the summary, the groups, the patterns) is not asked about.
+  makes reading slower: in the measurements up to a third slower, on 2 processors, for a log that took 1 to 3 %
+  less than the limit; further under it, and past it (where tlog asks), there was no difference. Telling the
+  runtime a higher limit than tlog's would take that away, but then such a log is asked about instead of read.
+- **`tlog patterns`** looks at the memory while it looks for patterns too, after reading, and asks the same:
+  `c` continue without a limit, `q` quit; without a terminal it stops with exit status 1. Once it was agreed to
+  go past the limit, it doesn't ask again. `tlog summary` and `tlog top` count while reading, so reading's
+  question covers them. The browser's Patterns tab and Group by aren't asked about yet.
 - The remedies: read less (`-f since:24h`, or `2` in the browser), or raise the limit (`--max-memory 2G`, or `0`).
 
 ### How tlog keeps memory low
@@ -932,13 +959,19 @@ for byte, on top of the requests. A file is cheaper than a pipe.
 
 **The limit** (see above) is about the whole process.
 
-- Before reading: 16 MB and 100 bytes for each request, with the number of requests taken from the sizes of the
-  files and the length of the lines at the start of the newest.
+- Before reading: 16 MB and 100 bytes for each request (50 for `tlog summary` and `tlog top`), with the number of
+  requests taken from the sizes of the files and the length of the lines at the start of the newest.
 - While reading: what Go's runtime has of the system (`runtime/metrics`: the total, less what it gave back),
   looked at every 100 ms and after every 4 MB of lines.
 - The runtime is told as well (`debug.SetMemoryLimit`), and collects harder near it.
 - The default is the lower of 512 MB and half of what is available: on Linux `MemAvailable`, or what a control
   group (version 2) leaves when that is less; on macOS half of all the memory.
+
+**Counting while reading.** `tlog summary` and `tlog top` only need totals, so they count the requests as they
+are read, and keep none: what they take grows with the number of different texts (and, for the paths with most
+4xx, of different pairs of path and client with a 4xx), not with the number of requests. They print the same as
+when the requests were kept. The cache works as always: they load from it and count, and what they read is
+written to it whole, for every command. The browser and `tlog patterns` keep the requests: they need them.
 
 **What it comes to.** Measured on made-up logs, on a laptop with 18 cores; it differs with the log, mostly by how
 many different paths and agents it has.
@@ -949,20 +982,23 @@ many different paths and agents it has.
 | The texts | under 1 MB | 12 MB |
 | The table around them (the strings' headers, the index) | under 1 MB | 22 MB |
 | Kept after reading | 127 MB | 76 MB |
-| The most the process took for `tlog summary` | 215 to 230 MB | 138 to 148 MB |
+| The most the process took for `tlog summary` before it counted while reading, and for `tlog patterns` before it collected more often | 215 to 230 MB | 138 to 148 MB |
+| The most the process took for `tlog patterns`, collecting more often | 184 to 206 MB | 158 to 172 MB |
+| The most the process took for `tlog summary`, counting while reading | 48 to 56 MB | 110 to 116 MB |
+| The same for `tlog top client`, `tlog top path` | 43 to 44 MB | 99 to 161 MB |
 
-The difference between the last two is passing: the blocks that are being read, the list of what is in the filter
-(4 bytes for each request), the summary, and what the garbage collector hasn't cleaned up yet. With a filter less
-is kept: `tlog summary -f status:4xx` on the first log (458,499 of its requests) took 68 to 72 MB at most.
+The difference between kept and the most is passing: the blocks that are being read, the list of what is in the
+filter (4 bytes for each request), the summary, and what the garbage collector hasn't cleaned up yet. With a filter
+less is kept: `tlog summary -f status:4xx` on the first log (458,499 of its requests) took 68 to 72 MB at most, and
+47 MB now that it counts.
 
 **What tlog doesn't do.**
 
 - **No table of combinations.** A client with its agent and referrer could be one number instead of three. In a
   real log of 2.8 million requests there were 0.7 million different pairs of client and agent (26 % of the
   requests), and 1.2 million with the referrer (43 %): too many for a table of them to pay off.
-- **No counting without keeping.** `summary` and `top` could count while reading and keep no requests at all. They
-  don't yet.
-- **No cutting off of query strings.** It would save the most in a log full of them, and hide what a scanner sends.
+- **No cutting off of query strings, unless asked.** It saves the most in a log full of them (see
+  `--no-query-string`), and hides what a scanner sends, so it is never done by itself.
 
 ## Log formats
 

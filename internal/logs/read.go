@@ -260,14 +260,15 @@ type source struct {
 	// when a request in it turned out to be wrong. loads is held while a cache file's texts are read and its
 	// requests handed out: they're in memory until the readers are done with them, so one file at a time, which
 	// keeps all readers busy all the same.
-	cache  *Cache
-	save   bool
-	path   string
-	ident  identity
-	build  *builder
-	loaded string
-	bad    atomic.Bool
-	loads  chan struct{}
+	cache   *Cache
+	noQuery bool // its paths are without their query string
+	save    bool
+	path    string
+	ident   identity
+	build   *builder
+	loaded  string
+	bad     atomic.Bool
+	loads   chan struct{}
 }
 
 // done takes what a block held; the blocks before it may still be busy.
@@ -338,6 +339,17 @@ type Options struct {
 	Ask  func(Progress) Decision
 	// Cache, when not nil, keeps what's read of each file, to be loaded from there the next time: see Cache.
 	Cache *Cache
+	// Count, when not nil, is handed the requests instead of the log: each reader gives it what it read of a
+	// block, as it's read, and the log keeps none of them (its Len is 0), so that its memory is that of the
+	// different texts only. For what only needs totals, such as a summary. It's called by several readers at
+	// once, in no particular order; the requests are only good during the call, and are those that the log
+	// would have had.
+	Count func(log *Log, requests []Request)
+	// NoQueryString leaves the query string (from the first ?) out of the paths while reading, so that the
+	// different paths take less memory where there are many queries. The filter asks about the paths without
+	// it, and so does what's followed later. The cache has cache files of their own for it, with the paths cut:
+	// loading those takes less too.
+	NoQueryString bool
 }
 
 // Decision is what to do when reading takes more memory than it may.
@@ -389,6 +401,7 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 	if options.Keep != nil {
 		log.keep, log.Kept = options.Keep, options.Kept
 	}
+	log.NoQueryString = options.NoQueryString
 	procs := max(runtime.GOMAXPROCS(0), 1)
 	work := make(chan block, procs)
 	var total atomic.Int64
@@ -397,7 +410,8 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			p := &parser{cache: &cache{table: log.Strings}, short: newShortCache(log.short), since: options.Since, until: options.Until}
+			p := &parser{cache: &cache{table: log.Strings}, short: newShortCache(log.short), since: options.Since, until: options.Until,
+				noQuery: options.NoQueryString}
 			if options.Keep != nil {
 				p.keep = options.Keep()
 			}
@@ -427,6 +441,10 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 					recycle(b.data)
 				}
 				total.Add(int64(len(result.requests)))
+				if options.Count != nil && len(result.requests) > 0 {
+					options.Count(log, result.requests)
+					result.requests = result.requests[:0]
+				}
 				b.source.done(b.seq, result)
 			}
 		}()
@@ -483,8 +501,8 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 	}
 	limit := make(chan struct{}, procs)
 	// Without anything left out while reading, a file's cache file is made from its list afterwards; else as it's
-	// read, with every request.
-	whole := options.Since == 0 && options.Until == 0 && options.Keep == nil
+	// read, with every request. Requests that are counted are in no list.
+	whole := options.Since == 0 && options.Until == 0 && options.Keep == nil && options.Count == nil
 	cache := options.Cache
 	if !cache.ready() {
 		cache = nil
@@ -498,7 +516,8 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 		}
 	}()
 	for i, in := range inputs {
-		sources[i] = &source{index: i, growing: !in.Stdin() && !in.gzipped(), gate: &gate, handed: handed}
+		sources[i] = &source{index: i, growing: !in.Stdin() && !in.gzipped(), gate: &gate, handed: handed,
+			noQuery: options.NoQueryString}
 		if !in.Stdin() {
 			sources[i].cache, sources[i].loads = cache, loads
 		}

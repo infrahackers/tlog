@@ -383,12 +383,18 @@ func ParseNetworks(text string) ([]netip.Prefix, error) {
 	return networks, nil
 }
 
-// ParseNetwork reads an address (as a network of one) or a network; host bits are allowed.
+// ParseNetwork reads an address (as a network of one) or a network; host bits are allowed. An IPv4 address
+// written as IPv6 (::ffff:203.0.113.7) is the IPv4 address, as the addresses of the log are when they're
+// compared, and so is such a network of /96 or narrower: ::ffff:203.0.113.0/120 is 203.0.113.0/24. A wider one
+// stays IPv6, as it's written.
 func ParseNetwork(text string) (netip.Prefix, error) {
 	if strings.Contains(text, "/") {
 		prefix, err := netip.ParsePrefix(text)
 		if err != nil {
 			return netip.Prefix{}, err
+		}
+		if address := prefix.Addr(); address.Is4In6() && prefix.Bits() >= 96 {
+			prefix = netip.PrefixFrom(address.Unmap(), prefix.Bits()-96)
 		}
 		return prefix.Masked(), nil
 	}
@@ -396,7 +402,7 @@ func ParseNetwork(text string) (netip.Prefix, error) {
 	if err != nil {
 		return netip.Prefix{}, err
 	}
-	address = address.WithZone("")
+	address = address.Unmap().WithZone("")
 	return netip.PrefixFrom(address, address.BitLen()), nil
 }
 

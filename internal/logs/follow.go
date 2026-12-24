@@ -86,7 +86,8 @@ func (l *Log) Follow(changed func(from, before int)) error {
 	}
 	defer l.mu.Unlock()
 	if l.follower == nil {
-		l.follower = &parser{cache: &cache{table: l.Strings}, short: newShortCache(l.short), since: l.Since, until: l.Until}
+		l.follower = &parser{cache: &cache{table: l.Strings}, short: newShortCache(l.short), since: l.Since, until: l.Until,
+			noQuery: l.NoQueryString}
 		if l.keep != nil {
 			l.follower.keep = l.keep()
 		}

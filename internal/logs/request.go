@@ -194,6 +194,8 @@ type Log struct {
 	// requests it left out aren't there, and aren't counted.
 	Kept string
 	keep func() func(*Line) bool
+	// NoQueryString means the paths are without their query string: see Options.NoQueryString.
+	NoQueryString bool
 	// Stopped means reading was stopped before its end, at the memory limit: not all requests are there, of
 	// each file that was being read only its start. Such a log can't be followed.
 	Stopped bool
@@ -295,14 +297,24 @@ func (l *Log) locate(from int) {
 		return
 	}
 	for i := from; i < l.n; i++ {
-		client := l.At(i).Client
-		if int(client) >= len(l.country) {
-			l.country = append(l.country, make([]uint32, l.Strings.Len()-len(l.country))...)
-		}
-		if l.country[client] == 0 {
-			l.country[client] = l.Strings.ID(l.countryOf(l.Text(client))) + 1
-		}
+		l.Place(l.At(i).Client)
 	}
+}
+
+// Place is the number of the code of a client's country, by the client's number, as CountryOf; it finds it when
+// it wasn't found yet. For what counts the requests as they're read, of which the log has none to find them of.
+// Not while the log is followed.
+func (l *Log) Place(client uint32) uint32 {
+	if l.countryOf == nil {
+		return 0
+	}
+	if int(client) >= len(l.country) {
+		l.country = append(l.country, make([]uint32, l.Strings.Len()-len(l.country))...)
+	}
+	if l.country[client] == 0 {
+		l.country[client] = l.Strings.ID(l.countryOf(l.Text(client))) + 1
+	}
+	return l.country[client] - 1
 }
 
 // From is the place of the first request at or after a time; Len when there's none.

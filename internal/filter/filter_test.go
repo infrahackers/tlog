@@ -100,6 +100,43 @@ func TestClient(t *testing.T) {
 	check(t, "-client:home", true, nil)
 	check(t, "client:192.0.2.0/24", false, client("not an address"))
 	check(t, "client:198.51.100.200", true, client("::ffff:198.51.100.200"))
+	// An IPv4 address written as IPv6 is the IPv4 address, in the filter as in the log.
+	check(t, "client:::ffff:192.0.2.1", true, nil)
+	check(t, "client:::ffff:192.0.2.1", true, client("::ffff:192.0.2.1"))
+	check(t, "client:::FFFF:192.0.2.1", true, nil)
+	check(t, "client:::ffff:192.0.2.0/120", true, nil)
+	check(t, "client:::ffff:192.0.2.0/120", true, client("::ffff:192.0.2.77"))
+	check(t, "client:::ffff:192.0.2.0/120", false, client("192.0.3.1"))
+	check(t, "-client:::ffff:192.0.2.1", false, nil)
+	check(t, "-client:::ffff:192.0.2.1", false, client("::ffff:192.0.2.1"))
+	check(t, "-client:::ffff:192.0.2.0/120", false, nil)
+	check(t, "-client:::ffff:192.0.2.1", true, client("192.0.2.2"))
+}
+
+func TestMappedNetworks(t *testing.T) {
+	for text, want := range map[string]string{
+		"::ffff:203.0.113.7":     "203.0.113.7/32",
+		"::ffff:203.0.113.0/120": "203.0.113.0/24",
+		"::ffff:203.0.113.9/120": "203.0.113.0/24",
+		"::ffff:203.0.113.7/128": "203.0.113.7/32",
+		"::ffff:0.0.0.0/96":      "0.0.0.0/0",
+		"::ffff:0:0/80":          "::/80", // wider than /96: IPv6, as written
+		"203.0.113.7":            "203.0.113.7/32",
+		"2001:db8::1":            "2001:db8::1/128",
+	} {
+		got, err := ParseNetwork(text)
+		if err != nil || got.String() != want {
+			t.Errorf("%s: %v %v, not %s", text, got, err, want)
+		}
+	}
+	networks := must(ParseNetworks("::ffff:203.0.113.7, ::ffff:198.51.100.0/120"))
+	for client, want := range map[string]bool{
+		"203.0.113.7": true, "::ffff:203.0.113.7": true, "198.51.100.9": true, "::ffff:198.51.100.9": true, "203.0.113.8": false,
+	} {
+		if InNetworks(client, networks) != want {
+			t.Errorf("home %s: not %v", client, want)
+		}
+	}
 }
 
 func TestAgentAndReferrer(t *testing.T) {

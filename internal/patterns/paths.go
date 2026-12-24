@@ -124,12 +124,17 @@ var AssetFolders = []string{
 	"/js/", "/media/", "/wp-content/themes/", "/wp-includes/",
 }
 
-// DataExtensions and DataFolders are what programs ask for: APIs and feeds. A client that only asks for these is
-// an API client, not a reader, and a site that only has these has no pages to scrape.
+// DataExtensions, DataFolders and DataNames are what programs ask for: APIs, feeds and health checks. A client
+// that only asks for these is an API client, not a reader, and a site that only has these has no pages to scrape.
+//
+// A folder is in the path anywhere, slashes and all. A name is a whole segment of the path, anywhere in it, with
+// or without an extension: /feed, /blog/feed/, /feed.php and /graphql/v1 are data, while /feedback,
+// /healthy-recipes, /pinguin and /metrics-dashboard are pages.
 var (
 	DataExtensions = []string{".json", ".xml", ".rss", ".atom", ".txt", ".csv", ".ics"}
-	DataFolders    = []string{"/api/", "/graphql", "/rest/", "/rpc/", "/wp-json/", "/feed", "/v1/", "/v2/", "/v3/",
-		"/.well-known/", "/health", "/metrics", "/ping"}
+	DataFolders    = []string{"/api/", "/rest/", "/rpc/", "/wp-json/", "/v1/", "/v2/", "/v3/", "/.well-known/"}
+	DataNames      = []string{"graphql", "feed", "feeds", "health", "healthz", "healthcheck", "health-check", "metrics",
+		"ping"}
 )
 
 // shape tells whether a path (in lower case, without its query) is an asset or data.
@@ -149,12 +154,35 @@ func shape(bare string) uint8 {
 			return pathData
 		}
 	}
+	if dataName(bare) {
+		return pathData
+	}
 	for _, folder := range AssetFolders {
 		if strings.Contains(bare, folder) {
 			return pathAsset
 		}
 	}
 	return 0
+}
+
+// dataName reports whether a segment of a path is one of DataNames, as a whole: up to the end of the segment, or
+// to a dot (an extension).
+func dataName(bare string) bool {
+	for rest := bare; rest != ""; {
+		segment := rest
+		if i := strings.IndexByte(rest, '/'); i >= 0 {
+			segment, rest = rest[:i], rest[i+1:]
+		} else {
+			rest = ""
+		}
+		if dot := strings.IndexByte(segment, '.'); dot >= 0 {
+			segment = segment[:dot]
+		}
+		if segment != "" && slices.Contains(DataNames, segment) {
+			return true
+		}
+	}
+	return false
 }
 
 // Asset reports whether a path is something a page loads; Data, whether it's what a program asks for.

@@ -3,6 +3,7 @@ package logs
 import (
 	"bytes"
 	"encoding/json"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -93,6 +94,9 @@ type parser struct {
 	found   found
 	// rec, when not nil, is told of every request, in the times or not, kept or not: for a cache file.
 	rec *recorder
+	// noQuery leaves the query string out of the paths: see Options.NoQueryString. The cache file is of those
+	// paths too.
+	noQuery bool
 }
 
 // read finds the request in a line; false when it isn't a JSON request of Traefik or nginx.
@@ -108,6 +112,7 @@ func (p *parser) read(line []byte, f *found) bool {
 	if !ok {
 		return false
 	}
+	f.texts[Client] = unmapped(f.texts[Client])
 	for _, field := range [...]Field{Path, Agent, Referrer} {
 		// These can be as long as their sender likes.
 		if b := f.texts[field]; len(b) > MaxText {
@@ -127,6 +132,9 @@ func (p *parser) parse(line []byte, where uint64, r *Request) (ok, kept bool) {
 	f := &p.found // not one for each line: keep is asked about it, so it would be made anew each time
 	if !p.read(line, f) {
 		return false, false
+	}
+	if p.noQuery {
+		f.texts[Path] = withoutQuery(f.texts[Path])
 	}
 	if p.rec != nil {
 		p.rec.add(f, int64(where&(1<<offsetBits-1)))
@@ -254,4 +262,30 @@ func took(seconds float64) time.Duration {
 		return 0
 	}
 	return time.Duration(seconds * float64(time.Second))
+}
+
+// unmapped is a client's address with an IPv4 address that's written as IPv6 (::ffff:203.0.113.7, as a server
+// that listens on IPv6 for both logs it) written as IPv4: it's the same client as 203.0.113.7, and is counted,
+// grouped, filtered and shown as one. Anything else stays as it is; the line itself keeps what was logged.
+func unmapped(client []byte) []byte {
+	const prefix = "::ffff:"
+	if len(client) <= len(prefix) || client[0] != ':' || !bytes.EqualFold(client[:len(prefix)], []byte(prefix)) {
+		return client
+	}
+	address, err := netip.ParseAddr(string(client))
+	if err != nil || !address.Is4In6() || address.Zone() != "" {
+		return client
+	}
+	if rest := client[len(prefix):]; bytes.IndexByte(rest, ':') < 0 {
+		return rest // written with dots already: no need to write it again
+	}
+	return []byte(address.Unmap().String())
+}
+
+// withoutQuery is a path without its query string: up to the first ?.
+func withoutQuery(path []byte) []byte {
+	if i := bytes.IndexByte(path, '?'); i >= 0 {
+		return path[:i]
+	}
+	return path
 }

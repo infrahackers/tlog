@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 
 	"github.com/charmbracelet/x/term"
@@ -20,6 +21,7 @@ var (
 	heapUsed   = memory.Used
 	applyLimit = memory.Limit.Apply
 	liftLimit  = memory.Lift
+	setGC      = debug.SetGCPercent
 	// console gives where to ask someone: standard input and standard error when both are a terminal, and else
 	// the terminal that tlog was started from (/dev/tty, as sudo and ssh use it), which is there when only a
 	// pipe or a file is in the way: zcat access.log-*.gz | tlog list -. Without one, as from cron, in is nil.
@@ -53,9 +55,11 @@ type watcher struct {
 	in     *bufio.Reader
 	out    io.Writer
 	done   func()
-	free   bool   // it was agreed to go past the limit
-	failed string // why it stopped; "" when it didn't, or was told to quit
-	quit   bool
+	free   bool // it was agreed to go past the limit
+	// noQuery is set when the paths are read without their query strings.
+	noQuery bool
+	failed  string // why it stopped; "" when it didn't, or was told to quit
+	quit    bool
 }
 
 func newWatcher(limit memory.Limit, stdin io.Reader, stderr io.Writer, bar *readingBar) *watcher {
@@ -93,12 +97,13 @@ func (w *watcher) answer() string {
 }
 
 // before looks at how much reading the inputs would take, with what the cache knows of them; false when they
-// aren't to be read.
-func (w *watcher) before(inputs []logs.Input, since int64, cache *logs.Cache) bool {
+// aren't to be read. counted is set when the requests are counted while reading, and not kept.
+func (w *watcher) before(inputs []logs.Input, since int64, cache *logs.Cache, counted bool) bool {
 	if w.limit.Bytes <= 0 {
 		return true
 	}
-	sizes := logs.MeasureWith(inputs, since, cache)
+	sizes := logs.MeasureWith(inputs, since, cache, w.noQuery)
+	sizes.Counted = counted
 	if sizes.Files == 0 || !w.limit.Over(sizes.Memory()) {
 		return true
 	}
@@ -138,4 +143,30 @@ func (w *watcher) ask(p logs.Progress) logs.Decision {
 	}
 	w.quit = true
 	return logs.Stop
+}
+
+// carryOn is for what comes after reading, tlog patterns' looking: whether to go on when it has tlog past the
+// limit. It asks once, at a terminal; without one, it stops, with what to do about it. Once it was agreed to go
+// past the limit, it doesn't ask.
+func (w *watcher) carryOn() bool {
+	if w.quit || w.failed != "" {
+		return false
+	}
+	if w.free || !w.limit.Over(heapUsed()) {
+		return true
+	}
+	w.bar.clear()
+	text := ui.MemoryAfter(heapUsed(), w.limit, "Looking for patterns")
+	if !w.someone() {
+		w.failed = text + " " + ui.MemoryRemedy
+		return false
+	}
+	fmt.Fprintf(w.out, "tlog: %s\n%s\nc continue without a limit, q quit [c/Q] ", text, ui.MemoryRemedy)
+	if w.answer() == "c" {
+		w.free = true
+		liftLimit()
+		return true
+	}
+	w.quit = true
+	return false
 }

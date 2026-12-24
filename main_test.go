@@ -29,9 +29,13 @@ func TestMain(m *testing.M) {
 	os.Unsetenv("TLOG_CACHE_SIZE")
 	applyLimit = func(memory.Limit) {} // the limit of a test isn't one for the tests themselves
 	liftLimit = func() {}
+	setGC = func(percent int) int { gcSet = append(gcSet, percent); return 100 }
 	console = nobody // not the terminal that the tests are run from
 	os.Exit(m.Run())
 }
+
+// gcSet is what the commands set the garbage collector's percentage to.
+var gcSet []int
 
 func folder(t *testing.T) string {
 	t.Helper()
@@ -84,6 +88,11 @@ func TestSummary(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
+	}
+	// The home address written as IPv6 is the same address.
+	_, mapped, _ := runMain("", "summary", "--home", "::ffff:"+sample.Home)
+	if mapped != out {
+		t.Errorf("with --home ::ffff:%s:\n%s", sample.Home, mapped)
 	}
 	_, out, _ = runMain("", "summary", "--filter=status:599")
 	if !strings.Contains(out, "No requests.") {
@@ -713,5 +722,57 @@ func TestPatternsColumns(t *testing.T) {
 	}
 	if !strings.Contains(all, "\n 6.2  address as host  192.0.2.10 ") || !strings.Contains(all, "  2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff  2026") {
 		t.Errorf("the widest don't fit exactly:\n%s", all)
+	}
+}
+
+// --no-query-string and TLOG_NO_QUERY_STRING cut the paths at their ?, and say so; without them nothing is cut.
+func TestNoQueryString(t *testing.T) {
+	dir := t.TempDir()
+	when := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	var lines []string
+	for i := range 30 {
+		lines = append(lines, sample.Line(when.Add(time.Duration(i)*time.Second), "192.0.2.1", "www.example.org", "web1", "GET",
+			fmt.Sprintf("/search?q=%d", i), 200, "Mozilla/5.0", "", nil))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TLOG_NO_QUERY_STRING", "")
+	if _, out, errOut := runMain("", "top", "path", dir); !strings.Contains(out, "/search?q=7") || strings.Contains(errOut, "query") {
+		t.Errorf("without the option: %q %q", out, errOut)
+	}
+	for _, env := range []string{"", "1"} {
+		t.Setenv("TLOG_NO_QUERY_STRING", env)
+		args := []string{"top", "path", dir}
+		if env == "" {
+			args = append(args, "--no-query-string")
+		}
+		code, out, errOut := runMain("", args...)
+		if code != 0 || !strings.Contains(out, "      30      30      0      0      0      1") || !strings.HasSuffix(out, "/search\n") ||
+			errOut != "tlog: "+noQueryNote+"\n" {
+			t.Errorf("%v %q: %d %q %q", args, env, code, out, errOut)
+		}
+	}
+	t.Setenv("TLOG_NO_QUERY_STRING", "0")
+	if o, _ := parseArgs(nil); o.noQuery {
+		t.Error("TLOG_NO_QUERY_STRING=0 is on")
+	}
+}
+
+// tlog patterns collects garbage more often, unless GOGC says otherwise; the other commands leave it.
+func TestPatternsGC(t *testing.T) {
+	folder(t)
+	t.Setenv("GOGC", "")
+	gcSet = nil
+	runMain("", "summary")
+	runMain("", "patterns")
+	if len(gcSet) != 1 || gcSet[0] != patternsGC {
+		t.Errorf("%v", gcSet)
+	}
+	t.Setenv("GOGC", "100")
+	gcSet = nil
+	runMain("", "patterns")
+	if len(gcSet) != 0 {
+		t.Errorf("with GOGC: %v", gcSet)
 	}
 }
