@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 
+	"github.com/infrahackers/tlog/internal/memory"
 	"github.com/infrahackers/tlog/internal/patterns"
 )
 
@@ -38,18 +39,23 @@ func (m *Model) helpLines() (lines []string, kinds int) {
 		}
 		add(bold.Render(text))
 	}
+	row := func(key, text string) {
+		for i, line := range wrap(text, max(width-helpKeyWidth-1, 20)) {
+			name := ""
+			if i == 0 {
+				name = key
+			}
+			add(keyName.Render(fit(name, helpKeyWidth, false)) + " " + line)
+		}
+	}
 	for _, group := range helpKeys {
 		title(group.title)
 		for _, k := range group.keys {
-			for i, line := range wrap(k[1], max(width-helpKeyWidth-1, 20)) {
-				name := ""
-				if i == 0 {
-					name = k[0]
-				}
-				add(keyName.Render(fit(name, helpKeyWidth, false)) + " " + line)
-			}
+			row(k[0], k[1])
 		}
 	}
+	title("The cache")
+	row("--no-cache", m.cacheHelp())
 
 	// What a colour or a mark means: each with its example, drawn as it is in the lists.
 	title("Colours and marks")
@@ -102,6 +108,22 @@ func (m *Model) helpLines() (lines []string, kinds int) {
 		add(muted.Render(line))
 	}
 	return lines, kinds
+}
+
+// cacheHelp says where the cache is, and how to do without it.
+func (m *Model) cacheHelp() string {
+	c := m.cfg.Cache
+	if c == nil {
+		return "the cache is off: tlog was started with --no-cache or TLOG_CACHE=off. Without them it keeps what it read of " +
+			"each file, so that reading the same files again only reads what's new."
+	}
+	limit := "no limit (TLOG_CACHE_SIZE)"
+	if c.Limit() > 0 {
+		limit = "at most " + memory.Size(c.Limit()) + " (TLOG_CACHE_SIZE), what was used longest ago goes first"
+	}
+	return "start tlog with it, or with TLOG_CACHE=off, to leave the cache alone. It keeps what was read of each file in " +
+		c.Dir() + ", so that reading the same files again (r, or tlog started again) only reads what's new. It holds log " +
+		"data: addresses, paths, agents. It takes " + limit + "; remove the folder to clear it."
 }
 
 // helpRoom is how many lines of the help show.

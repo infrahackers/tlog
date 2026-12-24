@@ -16,6 +16,7 @@ import (
 	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/memory"
 	"github.com/infrahackers/tlog/internal/patterns"
 	"github.com/infrahackers/tlog/internal/summary"
 	"github.com/infrahackers/tlog/internal/ui"
@@ -57,6 +58,7 @@ Options:
                         without one, everything but the countries works.
     --min-score N       for patterns: only the findings with a score of N or more
     --limit N           for patterns: at most N findings, the highest scores; 0 for all of them (default 500)
+    --no-cache          don't use the cache: read every file from the log, and keep nothing (TLOG_CACHE=off)
     --max-memory SIZE   how much memory tlog, the whole process, may take before it asks, such as 512M, 2G or
                         1.5G; 0 for no limit
                         (TLOG_MAX_MEMORY). Without it: half of the memory that's available when tlog starts
@@ -68,6 +70,13 @@ the files, and again while reading if it does take more; you can read on, read o
 stop and look at what's read. The commands ask the same at the terminal they were started from, also when a
 pipe is on standard input. Without a terminal (cron) they stop with exit status 1 and say how much is needed:
 read less with -f since:24h, or raise the limit.
+
+tlog keeps what it read of each file in a cache, so that reading the same files again is quick: a file that
+didn't change is loaded from there, one that grew is loaded and only what was added is read. The cache holds log
+data (addresses, paths, agents). It's in TLOG_CACHE, or else /var/cache/tlog for root and ~/.cache/tlog
+($XDG_CACHE_HOME/tlog; on macOS ~/Library/Caches/tlog) for others; it takes at most 1 GB, or TLOG_CACHE_SIZE (such
+as 2G, 0 for no limit), and removes what was used longest ago first. TLOG_CACHE=off or --no-cache leave it alone;
+removing the folder clears it. Standard input is never cached.
 
 tlog patterns prints the score, the kind, who, the country (with a country database), when it was last seen and
 why, the most unusual first; nothing when nothing stands out. It ends with 0 either way, so it fits in cron. What's
@@ -92,6 +101,8 @@ type options struct {
 	limit int
 	// maxMemory is the memory limit as it was given; "" for the usual one.
 	maxMemory string
+	// noCache leaves the cache alone: it's neither read nor written.
+	noCache bool
 }
 
 func parseArgs(args []string) (options, error) {
@@ -160,6 +171,8 @@ func parseArgs(args []string) (options, error) {
 			if o.maxMemory, err = value(); err == nil && o.maxMemory == "" {
 				err = fmt.Errorf("--max-memory needs a size, such as 512M or 2G, or 0 for no limit")
 			}
+		case arg == "--no-cache":
+			o.noCache = true
 		case arg == "-v" || arg == "--version":
 			o.command = "version"
 		case arg == "-h" || arg == "--help":
@@ -254,6 +267,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "tlog: --max-memory:", err)
 		return 2
 	}
+	cache, err := cacheOf(o.noCache)
+	if err != nil {
+		fmt.Fprintln(stderr, "tlog:", err)
+		return 2
+	}
+	if cache == nil && !o.noCache && os.Getenv("TLOG_CACHE") != "off" {
+		fmt.Fprintln(stderr, "tlog: the cache can't be used, tlog goes on without it: there's no home folder for it "+
+			"(set TLOG_CACHE)")
+	}
 
 	if o.command == "" {
 		name := o.name
@@ -263,7 +285,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		model := ui.New(ui.Config{
 			Inputs: resolve,
 			Stdin:  stdin, Folder: folder, Home: home, Name: name, Filter: text, Countries: countries, Notice: geoNote,
-			Memory: limit,
+			Memory: limit, Cache: cache,
 		})
 		if _, err := tea.NewProgram(model).Run(); err != nil {
 			fmt.Fprintln(stderr, "tlog:", err)
@@ -277,7 +299,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	// What's outside the filter isn't kept while reading: its times, and its words about the requests.
-	options := logs.Options{Since: chosen.Since, Until: chosen.Until}
+	options := logs.Options{Since: chosen.Since, Until: chosen.Until, Cache: cache}
 	credit := ""
 	if countries != nil {
 		options.Country, credit = countries.Of, ui.Clean(countries.Credit())
@@ -294,7 +316,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	applyLimit(limit)
 	watch := newWatcher(limit, stdin, stderr, bar)
 	defer watch.close()
-	if !watch.before(inputs, chosen.Since) {
+	if !watch.before(inputs, chosen.Since, cache) {
 		return 1
 	}
 	if limit.Bytes > 0 {
@@ -302,6 +324,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	log, err := logs.Read(inputs, stdin, options)
 	bar.clear()
+	if warning := cache.Warning(); warning != "" {
+		fmt.Fprintln(stderr, "tlog:", warning)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "tlog:", explain(err))
 		return 1
@@ -352,6 +377,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "(skipped %d lines that aren't JSON)\n", log.Skipped)
 	}
 	return 0
+}
+
+// cacheOf gives the cache: in TLOG_CACHE, or else the usual folder (logs.CacheDir), of at most TLOG_CACHE_SIZE
+// or else logs.DefaultCacheSize; nil with --no-cache or TLOG_CACHE=off.
+func cacheOf(off bool) (*logs.Cache, error) {
+	if off {
+		return nil, nil
+	}
+	dir, err := logs.CacheDir()
+	if err != nil || dir == "" {
+		// Off, or no folder to keep it in: tlog does without, as it does when the folder can't be written.
+		return nil, nil
+	}
+	size := int64(logs.DefaultCacheSize)
+	if text := os.Getenv("TLOG_CACHE_SIZE"); text != "" {
+		if size, err = memory.ParseSize(text); err != nil {
+			return nil, fmt.Errorf("TLOG_CACHE_SIZE: %w", err)
+		}
+	}
+	return logs.NewCache(dir, size), nil
 }
 
 func stdinCount(inputs []logs.Input) int {

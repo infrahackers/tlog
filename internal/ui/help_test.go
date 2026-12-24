@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/patterns"
 )
 
@@ -242,3 +243,26 @@ func TestFindingsInFull(t *testing.T) {
 }
 
 func f1(score float64) string { return fmt.Sprintf("%.1f", score) }
+
+// The help says where the cache is, or that it's off.
+func TestHelpCache(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, c := range []struct {
+		cache *logs.Cache
+		want  []string
+	}{
+		{nil, []string{"The cache", "--no-cache", "the cache is off"}},
+		{logs.NewCache(dir, 1<<30), []string{"The cache", "--no-cache", "TLOG_CACHE=off", dir, "at most 1.0 GB", "log data", "remove the folder"}},
+	} {
+		m := New(Config{Cache: c.cache})
+		m.width = 400
+		lines, _ := m.helpLines()
+		all := ansi.Strip(strings.Join(lines, "\n"))
+		for _, want := range c.want {
+			if !strings.Contains(all, want) {
+				t.Errorf("no %q in\n%s", want, all)
+			}
+		}
+	}
+}
