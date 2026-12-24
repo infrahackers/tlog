@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
@@ -133,23 +134,27 @@ func countryName(countries *geo.Countries, code string) string {
 
 // printPatterns prints the findings with at least a score, a line each: the score, the kind, who, the country
 // (when there's a country database: credit is whose data that is), when it was last seen, and why. At most limit
-// of them, the highest scores, and all with a limit of 0: left is how many that leaves out.
+// of them, the highest scores, and all with a limit of 0: left is how many that leaves out. The columns line up.
 func printPatterns(out io.Writer, found []patterns.Finding, least float64, limit int, credit string) (left int, err error) {
 	w := bufio.NewWriter(out)
 	found = slices.DeleteFunc(slices.Clone(found), func(f patterns.Finding) bool { return f.Score < least })
 	if limit > 0 && len(found) > limit {
 		left, found = len(found)-limit, found[:limit]
 	}
-	width := 0
+	// Each column is as wide as the widest of what's printed: not of the findings that the score or the limit
+	// leave out, and not a width that's right for most.
+	var score, kind, who int
 	for _, f := range found {
-		width = max(width, len(ui.Clean(f.Who)))
+		score = max(score, len(fmt.Sprintf("%.1f", f.Score)))
+		kind = max(kind, utf8.RuneCountInString(f.Kind.String()))
+		who = max(who, utf8.RuneCountInString(ui.Clean(f.Who)))
 	}
 	for _, f := range found {
 		country := ""
 		if credit != "" {
 			country = fmt.Sprintf("  %-2s", ui.Clean(f.Country))
 		}
-		fmt.Fprintf(w, "%5.1f  %-14s  %-*s%s  %s  %s\n", f.Score, f.Kind, width, ui.Clean(f.Who), country,
+		fmt.Fprintf(w, "%*.1f  %-*s  %-*s%s  %s  %s\n", score, f.Score, kind, f.Kind, who, ui.Clean(f.Who), country,
 			time.Unix(0, f.Last).Format("2006-01-02 15:04"), ui.Clean(f.Reason))
 	}
 	if credit != "" && len(found) > 0 {

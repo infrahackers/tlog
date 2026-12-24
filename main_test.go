@@ -417,8 +417,8 @@ func TestPatterns(t *testing.T) {
 		t.Fatalf("%d, %d findings, %q\n%s", code, len(found), errOut, out)
 	}
 	for _, want := range []string{
-		" 27.9  scanner         203.0.113.7       ", "  38 paths, 38 × 4xx, 8 attack paths, in 3 min\n",
-		" 24.3  scraper         2001:db8:30::1    ", "  300 pages, 0 assets, no referrer, 1 per 2 s, for 9 min\n",
+		"\n27.9  scanner         203.0.113.7       ", "  38 paths, 38 × 4xx, 8 attack paths, in 3 min\n",
+		"\n24.3  scraper         2001:db8:30::1    ", "  300 pages, 0 assets, no referrer, 1 per 2 s, for 9 min\n",
 		"  overload        api.example.net   ", " (420 requests, usually 30), 5xx 14 % (usually 0 %)\n",
 		"  quiet           blog.example.net  ", "  240 requests in 1 min, 240× its usual (1 per min)\n",
 	} {
@@ -426,11 +426,11 @@ func TestPatterns(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
 	}
-	if !strings.HasPrefix(found[0], " 34.8  scanner         198.51.100.0/24   20") || !strings.Contains(found[23], "old browser") {
+	if !strings.HasPrefix(found[0], "34.8  scanner         198.51.100.0/24   20") || !strings.Contains(found[23], "old browser") {
 		t.Errorf("the first and the last:\n%s\n%s", found[0], found[23])
 	}
 	// The scanner whose addresses are all over a /16 is one finding, with the range as who.
-	if !strings.HasPrefix(found[1], " 32.2  scanner         198.18.0.0/16     20") ||
+	if !strings.HasPrefix(found[1], "32.2  scanner         198.18.0.0/16     20") ||
 		!strings.HasSuffix(found[1], "  6 networks, 6 addresses: 2 paths, 12 × 4xx, 2 attack paths, in 9 min") {
 		t.Errorf("the second:\n%s", found[1])
 	}
@@ -544,8 +544,9 @@ func TestPatternsOfAKind(t *testing.T) {
 	dir := demoFolder(t)
 	kindsOf := func(out string) (kinds []string) {
 		for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
-			if len(line) > 23 {
-				kinds = append(kinds, strings.TrimSpace(line[7:21]))
+			// The columns have two spaces between them, and a kind has at most one in it.
+			if fields := strings.Split(strings.TrimSpace(line), "  "); len(fields) > 1 {
+				kinds = append(kinds, strings.TrimSpace(fields[1]))
 			}
 		}
 		return kinds
@@ -630,7 +631,7 @@ func TestPatternsLimit(t *testing.T) {
 				t.Fatalf("%v: line %d: %q", c.args, i, line)
 			}
 		}
-		if !strings.HasPrefix(out, " 25.6  scanner         3fff:1::1 ") && c.args[len(c.args)-1] != "1" {
+		if !strings.HasPrefix(out, "25.6  scanner") && c.args[len(c.args)-1] != "1" {
 			t.Errorf("%v: the first is %q", c.args, strings.SplitN(out, "\n", 2)[0])
 		}
 	}
@@ -639,5 +640,75 @@ func TestPatternsLimit(t *testing.T) {
 		if code, _, errOut := runMain("", append(args, dir)...); code != 2 || !strings.Contains(errOut, "--limit") {
 			t.Errorf("%v: %d %q", args, code, errOut)
 		}
+	}
+}
+
+// The columns of tlog patterns are as wide as what's printed takes: a finding that the limit or the score leaves
+// out doesn't make them wider, and nothing is cut or pushed out of its column.
+func TestPatternsColumns(t *testing.T) {
+	dir := t.TempDir()
+	until := time.Date(2026, 12, 23, 12, 17, 0, 0, time.UTC)
+	var lines []string
+	add := func(seconds int, client, method, host, path string, status int) {
+		lines = append(lines, sample.Line(until.Add(time.Duration(seconds-4000)*time.Second), client, host, "shop-1", method, path, status,
+			sample.Agents[0], "", nil))
+	}
+	// The highest scores have short names: two scanners with one address each.
+	for i := range 300 {
+		add(i, "192.0.2.7", "GET", "shop.example.org", "/.env", 404)
+	}
+	for i := range 40 {
+		add(400+i, "192.0.2.8", "GET", "shop.example.org", "/.git/config", 404)
+	}
+	// Then a long who, and the kind with the longest name with a score under 10.
+	for i := range 4 {
+		add(500+i, "2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff", "GET", "shop.example.org", "/.env", 404)
+	}
+	for i := range 12 {
+		add(600+i, "192.0.2.9", "GET", "192.0.2.10", "/", 200)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, all, _ := runMain("", "patterns", "--limit", "0", dir)
+	if !strings.Contains(all, "2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff") || !strings.Contains(all, "address as host") {
+		t.Fatalf("not the findings this needs:\n%s", all)
+	}
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		// Two short ones: no room for the long address or the long kind that aren't there.
+		{[]string{"--limit", "2"}, []string{"40.8  scanner  192.0.2.7  2026-12-23 ", "32.0  scanner  192.0.2.8  2026-12-23 "}},
+		{[]string{"--min-score", "30"}, []string{"40.8  scanner  192.0.2.7  2026-12-23 ", "32.0  scanner  192.0.2.8  2026-12-23 "}},
+		// The third is the long address: the others get its width.
+		{[]string{"--limit", "3"}, []string{
+			"40.8  scanner  192.0.2.7                               2026-12-23 ",
+			"32.0  scanner  192.0.2.8                               2026-12-23 ",
+			"22.0  scanner  2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff  2026-12-23 "}},
+		// One with a score under 10 by itself has no room for a longer score.
+		{[]string{"-f", "kind:address-as-host"}, []string{"6.2  address as host  192.0.2.10  2026-12-23 "}},
+	} {
+		_, out, _ := runMain("", append(append([]string{"patterns"}, c.args...), dir)...)
+		got := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		if len(got) != len(c.want) {
+			t.Fatalf("%v:\n%s", c.args, out)
+		}
+		for i, want := range c.want {
+			if !strings.HasPrefix(got[i], want) {
+				t.Errorf("%v: line %d is %q, not %q…", c.args, i, got[i], want)
+			}
+		}
+	}
+	// All of them: every column starts at the same place on every line, and the widest of each fits exactly.
+	rows := strings.Split(strings.TrimRight(all, "\n"), "\n")
+	date := strings.Index(rows[0], "2026-12-23")
+	for _, row := range rows {
+		if strings.Index(row, "2026-12-23") != date || row[4:6] != "  " || row[date-2:date] != "  " {
+			t.Errorf("out of line: %q", row)
+		}
+	}
+	if !strings.Contains(all, "\n 6.2  address as host  192.0.2.10 ") || !strings.Contains(all, "  2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff  2026") {
+		t.Errorf("the widest don't fit exactly:\n%s", all)
 	}
 }
