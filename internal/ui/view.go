@@ -517,7 +517,16 @@ func (m *Model) keysView() string {
 		case tabSummary:
 			keys = [][2]string{{"enter", "Filter on it"}, {"tab", "Next list"}, {"esc", "Back"}}
 		case tabGroups:
-			keys = [][2]string{{"enter", "Filter on it"}, {"g", "Next field"}, {"esc", "Back"}}
+			keys = [][2]string{{"enter", "Filter on it"}, {"g", "Next field"}}
+			if summary.Fields[m.groupField] == "network" {
+				if m.groupWide < len(summary.Widths)-1 {
+					keys = append(keys, [2]string{"+", "Wider"})
+				}
+				if m.groupWide > 0 {
+					keys = append(keys, [2]string{"-", "Narrower"})
+				}
+			}
+			keys = append(keys, [2]string{"esc", "Back"})
 		case tabPatterns:
 			keys = [][2]string{{"enter", "Requests"}, {"esc", "Back"}}
 		}
@@ -563,7 +572,7 @@ func (m *Model) keysView() string {
 }
 
 // rareKeys are the keys that the keys line leaves out when it doesn't fit, the first one first. They still work.
-var rareKeys = []string{"Reload", "Follow", "No route", "5xx", "4xx", "Time", "Next list", "Next field", "Clear",
+var rareKeys = []string{"Reload", "Follow", "No route", "5xx", "4xx", "Time", "Next list", "Clear", "Narrower", "Wider", "Next field",
 	"Raw JSON", "This path", "This host", "Scroll", "Back", "Quit", "Filter",
 	"to narrow", "Delete word", "Word", "Complete", "Fields", "Field", "Value", "Close", "Add as not"}
 
@@ -592,12 +601,17 @@ func (m *Model) groupsView() []string {
 	if m.log == nil {
 		return []string{"", "  " + m.unread()}
 	}
-	by := summary.Fields[m.groupField]
-	title := fmt.Sprintf(" Grouped by %s · %s groups", summary.FieldNames[by], comma(m.groupCount))
+	by := m.groupBy()
+	network := summary.Fields[m.groupField] == "network"
+	title := fmt.Sprintf(" Grouped by %s · %s groups", summary.FieldName(by), comma(m.groupCount))
 	if m.groupCount > len(m.groups) {
 		title += fmt.Sprintf(", the %s with the most requests", comma(len(m.groups)))
 	}
-	lines := []string{bold.Render(title) + muted.Render(" · g next field · enter filters on a row")}
+	hint := " · g next field · enter filters on a row"
+	if network {
+		hint = " · g next field · + - wider, narrower · enter filters on it"
+	}
+	lines := []string{bold.Render(title) + muted.Render(hint)}
 	if m.groupsBy != by || m.groupsGen != m.gen {
 		return append(lines, "", "  grouping…")
 	}
@@ -617,7 +631,11 @@ func (m *Model) groupsView() []string {
 			break
 		}
 	}
-	name := strings.SplitN(summary.FieldNames[by], " (", 2)[0]
+	name := strings.SplitN(summary.FieldName(by), " (", 2)[0]
+	if network {
+		// The widths are in the column's title too: a row is that wide, whatever its address looks like.
+		name = fmt.Sprintf("network /%d, IPv6 /%d", summary.Widths[m.groupWide][0], summary.Widths[m.groupWide][1])
+	}
 	columns := append([]column{{strings.ToUpper(name[:1]) + name[1:], max(valueWidth, 12), false}}, fixed...)
 	titles := make([]string, len(columns))
 	for i, c := range columns {

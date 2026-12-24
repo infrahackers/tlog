@@ -101,6 +101,30 @@ func TestTop(t *testing.T) {
 	if code, _, errOut := runMain("", "top", "county"); code != 2 || !strings.Contains(errOut, "top needs a field") {
 		t.Error(errOut)
 	}
+	// Wider networks: the width is in the field, and in the title of its column. The plain field is as it was.
+	_, narrow, _ := runMain("", "top", "network")
+	if _, same, _ := runMain("", "top", "network/24"); strings.Replace(same, "network/24", "network", 1) != narrow {
+		t.Errorf("network/24 isn't network:\n%s", same)
+	}
+	code, out, _ = runMain("", "top", "network/16")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || !strings.HasSuffix(lines[0], "  network/16") || len(lines) < 4 {
+		t.Errorf("%d\n%s", code, out)
+	}
+	for _, line := range lines[1:] {
+		if !strings.HasSuffix(line, ".0.0/16") && !strings.HasSuffix(line, "/32") {
+			t.Errorf("not a /16 or a /32: %q", line)
+		}
+	}
+	if code, out, _ = runMain("", "top", "network/8,48"); code != 0 || !strings.Contains(out, ".0.0.0/8\n") || !strings.Contains(out, "/48\n") ||
+		strings.Contains(out, "/32\n") {
+		t.Errorf("%d\n%s", code, out)
+	}
+	for _, field := range []string{"network/17", "network/16,41", "network/", "host/16"} {
+		if code, _, errOut := runMain("", "top", field); code != 2 || !strings.Contains(errOut, "network/16,40") {
+			t.Errorf("%s: %d %s", field, code, errOut)
+		}
+	}
 }
 
 func TestFilesAndStdin(t *testing.T) {

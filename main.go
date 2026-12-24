@@ -31,7 +31,8 @@ with escape=json).
     tlog list [OPTIONS] [FILE...]         print the requests, oldest first
     tlog summary [OPTIONS] [FILE...]      print the summary
     tlog top FIELD [OPTIONS] [FILE...]    print the requests grouped by client, network, country, host, path,
-                                          route, agent or status
+                                          route, agent or status; network/16 for wider networks than /24
+                                          (/20, /16, /12 or /8; IPv6 goes along, or network/16,40)
     tlog patterns [OPTIONS] [FILE...]     print what stands out: scanners, scrapers, crawlers, login attempts,
                                           bursts and hosts that are overloaded or quiet, a line each
     tlog help [filter]                    this, or the filter words
@@ -101,11 +102,11 @@ func parseArgs(args []string) (options, error) {
 	}
 	if o.command == "top" {
 		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-			return o, fmt.Errorf("top needs a field: %s", strings.Join(summary.Fields, ", "))
+			return o, fmt.Errorf("top needs a field: %s", summary.FieldHelp)
 		}
 		o.field, args = args[0], args[1:]
-		if _, ok := summary.FieldNames[o.field]; !ok {
-			return o, fmt.Errorf("top needs a field: %s", strings.Join(summary.Fields, ", "))
+		if _, _, _, ok := summary.ParseField(o.field); !ok {
+			return o, fmt.Errorf("top needs a field: %s", summary.FieldHelp)
 		}
 	}
 	for i := 0; i < len(args); i++ {

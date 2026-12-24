@@ -192,6 +192,7 @@ type Model struct {
 	sumRows    [6]int // the cursor in each of the summary's lists
 	sumScroll  int
 	groupField int
+	groupWide  int // how wide a network is, when grouping by it: its place in summary.Widths
 	groups     []summary.Group
 	groupCount int
 	groupsGen  int // the filter the groups are for; -1 when there are none
@@ -419,10 +420,19 @@ func (m *Model) findPatterns() tea.Cmd {
 // findKinds looks for the patterns; the tests have a slow one.
 var findKinds = patterns.FindReporting
 
+// groupBy is the field that Group by groups by: one of summary.Fields, a network with its width.
+func (m *Model) groupBy() string {
+	by := summary.Fields[m.groupField]
+	if by == "network" {
+		return summary.NetworkField(summary.Widths[m.groupWide][0], summary.Widths[m.groupWide][1])
+	}
+	return by
+}
+
 // makeGroups groups what's in the filter, in the background.
 func (m *Model) makeGroups() tea.Cmd {
 	m.groupsGen = m.gen
-	by := summary.Fields[m.groupField]
+	by := m.groupBy()
 	gen, log, view := m.gen, m.log, m.view
 	return func() tea.Msg {
 		defer log.Reading()()
@@ -523,7 +533,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.counted(msg)
 		return m, nil
 	case groupedMsg:
-		if msg.gen == m.gen && msg.by == summary.Fields[m.groupField] {
+		if msg.gen == m.gen && msg.by == m.groupBy() {
 			m.groups, m.groupCount, m.groupsBy = msg.rows, msg.count, msg.by
 			m.groupList.show(len(m.groups), m.contentHeight()-2)
 		}
@@ -786,6 +796,21 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 			return m.makeGroups()
 		}
 		return m.showTab(tabGroups)
+	case "+", "=", "-":
+		// Wider and narrower networks, when grouping by them. = is + without Shift.
+		if m.tab != tabGroups || summary.Fields[m.groupField] != "network" {
+			return nil
+		}
+		step := 1
+		if k == "-" {
+			step = -1
+		}
+		wide := min(max(m.groupWide+step, 0), len(summary.Widths)-1)
+		if wide == m.groupWide {
+			return nil
+		}
+		m.groupWide, m.groupList = wide, list{}
+		return m.makeGroups()
 	case "p":
 		if m.tab == tabPatterns {
 			m.tab = tabRequests
@@ -822,7 +847,7 @@ func (m *Model) showTab(t tab) tea.Cmd {
 	if t != tabRequests && m.stale && m.log != nil {
 		return m.apply() // what was followed meanwhile is only in the totals; the groups are made after it
 	}
-	if t == tabGroups && (m.groupsGen != m.gen || m.groupsBy != summary.Fields[m.groupField]) && m.log != nil {
+	if t == tabGroups && (m.groupsGen != m.gen || m.groupsBy != m.groupBy()) && m.log != nil {
 		return m.makeGroups()
 	}
 	if t == tabPatterns && m.foundGen != m.gen && m.log != nil {

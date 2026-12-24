@@ -2,6 +2,7 @@ package summary
 
 import (
 	"cmp"
+	"fmt"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -15,7 +16,7 @@ import (
 // Fields are what requests can be grouped by, in the order g goes through them.
 var Fields = []string{"client", "network", "country", "host", "path", "route", "agent", "status"}
 
-// FieldNames are what the fields are called on screen.
+// FieldNames are what the fields are called on screen; see FieldName for a network of another width.
 var FieldNames = map[string]string{
 	"client":  "client",
 	"network": "client network (/24, IPv6 /48)",
@@ -44,20 +45,87 @@ type Group struct {
 	hosts       map[uint32]struct{} // its hosts, when there's more than one
 }
 
+// Widths are how wide a network can be, the narrowest first: for IPv4, and the IPv6 width that goes with it.
+// The first is what "network" means by itself.
+var Widths = [][2]int{{24, 48}, {20, 40}, {16, 32}, {12, 32}, {8, 32}}
+
 // Network is the /24 (IPv4) or /48 (IPv6) of an address; anything else stays as it is.
-func Network(client string) string {
+func Network(client string) string { return NetworkOf(client, Widths[0][0], Widths[0][1]) }
+
+// NetworkOf is the network of an address with a width for IPv4 and one for IPv6; anything else stays as it is.
+func NetworkOf(client string, bits4, bits6 int) string {
 	address, err := netip.ParseAddr(client)
 	if err != nil {
 		return client
 	}
 	address = address.Unmap().WithZone("")
-	bits := 48
+	bits := bits6
 	if address.Is4() {
-		bits = 24
+		bits = bits4
 	}
-	prefix, _ := address.Prefix(bits)
+	prefix, err := address.Prefix(bits)
+	if err != nil {
+		return client
+	}
 	return prefix.String()
 }
+
+// NetworkField is the field that groups by networks of a width: "network" for the usual one, "network/16" for
+// one of Widths, and "network/16,40" for an IPv6 width that isn't the one that goes with the IPv4 one.
+func NetworkField(bits4, bits6 int) string {
+	for i, w := range Widths {
+		if w[0] == bits4 && w[1] == bits6 {
+			if i == 0 {
+				return "network"
+			}
+			return "network/" + strconv.Itoa(bits4)
+		}
+	}
+	return "network/" + strconv.Itoa(bits4) + "," + strconv.Itoa(bits6)
+}
+
+// ParseField reads a field to group by. For a network it gives the widths too: network is /24 and /48,
+// network/16 is /16 with the IPv6 width that goes with it (/32), and network/16,40 names both.
+func ParseField(by string) (field string, bits4, bits6 int, ok bool) {
+	field, width, wide := strings.Cut(by, "/")
+	if _, known := FieldNames[field]; !known || wide && field != "network" {
+		return "", 0, 0, false
+	}
+	if field != "network" || !wide {
+		return field, Widths[0][0], Widths[0][1], true
+	}
+	four, six, both := strings.Cut(width, ",")
+	for _, w := range Widths {
+		if strconv.Itoa(w[0]) != four {
+			continue
+		}
+		if !both {
+			return field, w[0], w[1], true
+		}
+		for _, other := range Widths {
+			if strconv.Itoa(other[1]) == six {
+				return field, w[0], other[1], true
+			}
+		}
+	}
+	return "", 0, 0, false
+}
+
+// FieldName is what a field is called on screen, a network with its widths.
+func FieldName(by string) string {
+	field, bits4, bits6, ok := ParseField(by)
+	if !ok {
+		return by
+	}
+	if field == "network" {
+		return fmt.Sprintf("client network (/%d, IPv6 /%d)", bits4, bits6)
+	}
+	return FieldNames[field]
+}
+
+// FieldHelp says what top can group by, for when it's asked for something else.
+const FieldHelp = "client, network (or network/20, /16, /12, /8; network/16,40 to choose the IPv6 width of 48, 40 or 32 too), " +
+	"country, host, path, route, agent, status"
 
 // grouper finds the group of each request. The groups are numbered as they're first seen; which group a text
 // belongs to is found out once for each different text.
@@ -98,6 +166,13 @@ func (g *grouper) text(id uint32, name func(string) string) *Group {
 func GroupBy(log *logs.Log, view []uint32, by string, limit int) ([]Group, int) {
 	g := &grouper{log: log, byText: make([]uint32, log.Strings.Len()), byName: map[string]uint32{}}
 	var statuses [600]uint32
+	network := Network
+	if field, bits4, bits6, ok := ParseField(by); ok && field == "network" {
+		by = field
+		if bits4 != Widths[0][0] || bits6 != Widths[0][1] {
+			network = func(client string) string { return NetworkOf(client, bits4, bits6) }
+		}
+	}
 	for _, at := range view {
 		r := log.At(int(at))
 		var group *Group
@@ -105,7 +180,7 @@ func GroupBy(log *logs.Log, view []uint32, by string, limit int) ([]Group, int) 
 		case "client":
 			group = g.text(r.Client, nil)
 		case "network":
-			group = g.text(r.Client, Network)
+			group = g.text(r.Client, network)
 		case "country":
 			group = g.text(log.Country(r), nil)
 		case "host":
@@ -194,6 +269,9 @@ func Literal(value string) string {
 // client that isn't an address).
 func Term(by, value string) string {
 	var word string
+	if field, _, _, ok := ParseField(by); ok {
+		by = field
+	}
 	switch by {
 	case "client", "network":
 		if _, err := filter.ParseNetwork(value); err != nil {
