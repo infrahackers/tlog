@@ -144,3 +144,29 @@ func (w *watcher) ask(p logs.Progress) logs.Decision {
 	w.quit = true
 	return logs.Stop
 }
+
+// carryOn is for what comes after reading, tlog patterns' looking: whether to go on when it has tlog past the
+// limit. It asks once, at a terminal; without one, it stops, with what to do about it. Once it was agreed to go
+// past the limit, it doesn't ask.
+func (w *watcher) carryOn() bool {
+	if w.quit || w.failed != "" {
+		return false
+	}
+	if w.free || !w.limit.Over(heapUsed()) {
+		return true
+	}
+	w.bar.clear()
+	text := ui.MemoryAfter(heapUsed(), w.limit, "Looking for patterns")
+	if !w.someone() {
+		w.failed = text + " " + ui.MemoryRemedy
+		return false
+	}
+	fmt.Fprintf(w.out, "tlog: %s\n%s\nc continue without a limit, q quit [c/Q] ", text, ui.MemoryRemedy)
+	if w.answer() == "c" {
+		w.free = true
+		liftLimit()
+		return true
+	}
+	w.quit = true
+	return false
+}

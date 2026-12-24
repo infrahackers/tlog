@@ -29,9 +29,11 @@ var passes = [...]struct {
 // progressStep is how many requests go by between two looks at the clock.
 const progressStep = 1 << 14
 
-// progress tells a callback how far a round of Find is. A nil one tells nothing.
+// progress tells a callback how far a round of Find is, and asks carryOn whether to go on. A nil one tells and
+// asks nothing.
 type progress struct {
 	report      func(Progress)
+	carryOn     func() bool
 	requests    int
 	base, total int
 	weight      int
@@ -40,11 +42,14 @@ type progress struct {
 	last        time.Time
 }
 
-func newProgress(report func(Progress), requests int) *progress {
-	if report == nil {
+func newProgress(report func(Progress), carryOn func() bool, requests int) *progress {
+	if report == nil && carryOn == nil {
 		return nil
 	}
-	p := &progress{report: report, requests: requests, last: time.Now()}
+	if report == nil {
+		report = func(Progress) {}
+	}
+	p := &progress{report: report, carryOn: carryOn, requests: requests, last: time.Now()}
 	for _, pass := range passes {
 		p.total += pass.weight * requests
 	}
@@ -64,10 +69,16 @@ func (p *progress) start(pass int) {
 	p.at(0)
 }
 
+// stopped is what at panics with when carryOn says not to go on; FindWatched recovers it.
+type stopped struct{}
+
 // at is called every progressStep requests of a round, with how many it has done.
 func (p *progress) at(requests int) {
 	if p == nil {
 		return
+	}
+	if p.carryOn != nil && !p.carryOn() {
+		panic(stopped{})
 	}
 	p.done = max(p.done, p.base+p.weight*requests)
 	if now := time.Now(); now.Sub(p.last) >= progressEvery {

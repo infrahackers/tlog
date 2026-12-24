@@ -74,7 +74,7 @@ tlog summary and tlog top count the requests while reading and keep none, so the
 browser and tlog patterns, which keep them. When reading a log would take tlog past the limit, it asks first: the browser before reading, by the sizes of
 the files, and again while reading if it does take more; you can read on, read only the last day or week, or
 stop and look at what's read. The commands ask the same at the terminal they were started from, also when a
-pipe is on standard input. Without a terminal (cron) they stop with exit status 1 and say how much is needed:
+pipe is on standard input, and tlog patterns asks again when looking for patterns takes it past the limit. Without a terminal (cron) they stop with exit status 1 and say how much is needed:
 read less with -f since:24h, or raise the limit.
 
 tlog keeps what it read of each file in a cache, so that reading the same files again is quick: a file that
@@ -399,8 +399,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			report = bar.looking
 		}
 		// All of them: which are printed is decided after --min-score, and how many there were is said.
-		found, _ := patterns.FindUpTo(log, matching, isHome, chosen, 0, report)
+		var carryOn func() bool // past the memory limit, it asks as reading does
+		if limit.Bytes > 0 {
+			carryOn = watch.carryOn
+		}
+		found, _, ok := patterns.FindWatched(log, matching, isHome, chosen, 0, report, carryOn)
 		bar.clear()
+		if !ok {
+			if watch.failed != "" {
+				fmt.Fprintln(stderr, "tlog:", watch.failed)
+			}
+			return 1
+		}
 		if len(found) == 0 && chosen.KindsTogether() {
 			fmt.Fprintln(stderr, "tlog: several kind: words all have to match, and a finding has one kind: kind:a,b shows those of either")
 		}

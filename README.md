@@ -896,8 +896,13 @@ Good to know:
   most, for 0 to 11 % more time. For the browser, `summary` and `top` it saved less, or cost more time, so they
   don't.
 - tlog also tells Go's runtime about the limit, which then cleans up more often near it. Just under the limit that
-  makes reading slower, up to twice as slow in the measurements.
-- What comes after reading (the summary, the groups, the patterns) is not asked about.
+  makes reading slower: in the measurements up to a third slower, on 2 processors, for a log that took 1 to 3 %
+  less than the limit; further under it, and past it (where tlog asks), there was no difference. Telling the
+  runtime a higher limit than tlog's would take that away, but then such a log is asked about instead of read.
+- **`tlog patterns`** looks at the memory while it looks for patterns too, after reading, and asks the same:
+  `c` continue without a limit, `q` quit; without a terminal it stops with exit status 1. Once it was agreed to
+  go past the limit, it doesn't ask again. `tlog summary` and `tlog top` count while reading, so reading's
+  question covers them. The browser's Patterns tab and Group by aren't asked about yet.
 - The remedies: read less (`-f since:24h`, or `2` in the browser), or raise the limit (`--max-memory 2G`, or `0`).
 
 ### How tlog keeps memory low

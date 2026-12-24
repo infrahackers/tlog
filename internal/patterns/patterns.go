@@ -350,9 +350,26 @@ type Counts struct {
 // The counts are of all there are, so that leaving some out is never silent.
 func FindUpTo(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter, limit int,
 	report func(Progress)) (found []Finding, counts Counts) {
-	p := newProgress(report, len(view))
-	defer p.end()
+	found, counts, _ = FindWatched(log, view, isHome, chosen, limit, report, nil)
+	return found, counts
+}
+
+// FindWatched is FindUpTo that asks carryOn, every so many requests and between its rounds, whether to go on, as
+// for a memory limit. When it says no, Find stops there: no findings, and ok is false. A nil carryOn is never
+// asked. It's asked from the goroutine that Find is called in.
+func FindWatched(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter, limit int,
+	report func(Progress), carryOn func() bool) (found []Finding, counts Counts, ok bool) {
+	p := newProgress(report, carryOn, len(view))
+	defer func() {
+		if r := recover(); r != nil {
+			if _, is := r.(stopped); !is {
+				panic(r)
+			}
+			found, counts, ok = nil, Counts{}, false
+		}
+	}()
 	found = findAll(log, view, isHome, p)
+	p.end()
 	counts.All = len(found)
 	if chosen != nil && chosen.HasKinds() {
 		found = slices.DeleteFunc(found, func(f Finding) bool { return !chosen.Kind(f.Kind.String()) })
@@ -361,7 +378,7 @@ func FindUpTo(log *logs.Log, view []uint32, isHome func(string) bool, chosen *fi
 	if limit > 0 {
 		found = found[:min(len(found), limit)]
 	}
-	return found, counts
+	return found, counts, true
 }
 
 func init() {

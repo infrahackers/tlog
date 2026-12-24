@@ -64,6 +64,12 @@ func MemoryUsed(used int64, limit memory.Limit, p logs.Progress) string {
 		limit, p.Done, p.Inputs, files, comma(p.Requests))
 }
 
+// MemoryAfter says that what comes after reading has tlog past the limit: "Looking for patterns has tlog at 460
+// MB of memory by now, more than the limit of 450 MB (900 MB available)."
+func MemoryAfter(used int64, limit memory.Limit, what string) string {
+	return fmt.Sprintf("%s has tlog at %s of memory by now, more than %s.", what, memory.Size(used), limit)
+}
+
 // MemoryRemedy is how to not run into the limit.
 const MemoryRemedy = "Read less with -f since:24h, or raise the limit with --max-memory 2G (0 for none) or TLOG_MAX_MEMORY."
 
