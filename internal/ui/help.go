@@ -97,7 +97,8 @@ func (m *Model) helpLines() (lines []string, kinds int) {
 	lines = append(lines, "")
 	for _, line := range wrap("Rules of thumb, not proof: a finding is worth a look, and can be wrong. The score is the kind's "+
 		"weight (10 for a scanner, down to 2) times one more than the number of digits of how much there is of it; a "+
-		"network of addresses acting together scores a fifth more. Home addresses are left out.", width) {
+		"network of addresses acting together scores a fifth more: a /24, or a wider range that's theirs, up to a /16. "+
+		"Home addresses are left out. The list has the 500 highest scores; its title says when there are more.", width) {
 		add(muted.Render(line))
 	}
 	return lines, kinds
