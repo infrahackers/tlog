@@ -45,16 +45,20 @@ func (s *source) fromCache(ctx context.Context, f *os.File, in Input, whole bool
 	s.path, s.ident, s.save = path, id, true
 	cf := s.cache.open(path, in.gzipped(), s.noQuery)
 	defer func() { cf.close() }()
-	grown := false
+	grown, fits := false, false
 	if cf != nil {
-		h := &cf.h
-		switch {
-		case h.identity == id:
-		case !in.gzipped() && h.dev == id.dev && h.ino == id.ino && id.size > h.size && h.end <= id.size && samePrint(f, h):
-			grown = true
-		default:
+		if fits, grown = cf.fits(id, f); !fits {
 			cf.close()
 			cf = nil
+		}
+	}
+	// A file that was renamed, as logrotate does to access.log, has the cache file of its old name: the same
+	// device, inode and start. It's loaded from there, and gets one of its own.
+	madeFor := path
+	if cf == nil {
+		if cf = s.cache.moved(path, id, f, in.gzipped(), s.noQuery); cf != nil {
+			_, grown = cf.fits(id, f)
+			madeFor = cf.path
 		}
 	}
 	building := func() {
@@ -76,7 +80,7 @@ func (s *source) fromCache(ctx context.Context, f *os.File, in Input, whole bool
 	// The texts and the requests are checked before any is used: a damaged cache file is read from the log.
 	s.loads <- struct{}{}
 	defer func() { <-s.loads }()
-	ok = cf.readTexts(path)
+	ok = cf.readTexts(madeFor)
 	var copy func([]byte) error
 	if ok && grown && s.build != nil {
 		s.build.seed(cf)
@@ -104,6 +108,9 @@ func (s *source) fromCache(ctx context.Context, f *os.File, in Input, whole bool
 		s.cache.loaded.Add(1)
 		s.save = false
 		cf.touch()
+		if madeFor != path {
+			s.cache.copyAs(cf, path)
+		}
 		if s.growing {
 			s.file = info
 		}
@@ -111,6 +118,19 @@ func (s *source) fromCache(ctx context.Context, f *os.File, in Input, whole bool
 	}
 	s.cache.grown.Add(1)
 	return cf.h.end, false
+}
+
+// fits reports whether a cache file is of a log file, as it is now: the same, or grown since (not gzipped, the
+// same file, larger, and starting the same).
+func (cf *cached) fits(id identity, f *os.File) (fits, grown bool) {
+	h := &cf.h
+	switch {
+	case h.identity == id:
+		return true, false
+	case !h.gzipped && h.dev == id.dev && h.ino == id.ino && id.size > h.size && h.end <= id.size && samePrint(f, h):
+		return true, true
+	}
+	return false, false
 }
 
 // samePrint reports whether a file starts as it did when its cache file was made.

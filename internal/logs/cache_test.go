@@ -791,3 +791,132 @@ func TestNoQueryString(t *testing.T) {
 		t.Errorf("followed: %q", got)
 	}
 }
+
+// A file that was renamed is loaded from the cache file of its old name, and gets one of its own; a new file at
+// the old name is read. As logrotate does with dateext and delaycompress: access.log becomes access.log-DATE, a
+// new access.log is made, and a day later access.log-DATE is gzipped (a new file: read once) and the next one
+// renamed.
+func TestCacheRenamed(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	write := func(t *testing.T, name string, day, requests int) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(cacheDay(start.AddDate(0, 0, day), requests, uint64(day+1))), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rename := func(t *testing.T, from, to string) {
+		t.Helper()
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("renamed", func(t *testing.T) {
+		dir, cache := t.TempDir(), newCache(t)
+		log := filepath.Join(dir, "access.log")
+		write(t, log, 0, 2000)
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{0, 0, 1} {
+			t.Errorf("first: %v", got)
+		}
+		rename(t, log, filepath.Join(dir, "access.log-20261222"))
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{1, 0, 0} {
+			t.Errorf("renamed: %v", got)
+		}
+		// It has one of its own now, which is used from then on; the old one goes when the cache is trimmed.
+		if _, err := os.Stat(filepath.Join(cache.dir, cacheKey(filepath.Join(dir, "access.log-20261222"), false))); err != nil {
+			t.Error(err)
+		}
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{1, 0, 0} {
+			t.Errorf("again: %v", got)
+		}
+		cache.trim()
+		if files := cacheFiles(t, cache); len(files) != 1 {
+			t.Errorf("after trimming: %v", files)
+		}
+	})
+	t.Run("renamed, and a new file", func(t *testing.T) {
+		dir, cache := t.TempDir(), newCache(t)
+		log := filepath.Join(dir, "access.log")
+		write(t, log, 0, 2000)
+		sameAsWithout(t, dir, cache, Options{})
+		rename(t, log, filepath.Join(dir, "access.log-20261222"))
+		write(t, log, 1, 1500)
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{1, 0, 1} {
+			t.Errorf("renamed, and a new one: %v", got)
+		}
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{2, 0, 0} {
+			t.Errorf("again: %v", got)
+		}
+		// With a filter, and counting, the same.
+		notFound := func() func(*Line) bool { return func(l *Line) bool { return l.Status() == 404 } }
+		if got := sameAsWithout(t, dir, cache, Options{Keep: notFound}); got != [3]int64{2, 0, 0} {
+			t.Errorf("with a filter: %v", got)
+		}
+	})
+	t.Run("logrotate", func(t *testing.T) {
+		dir, cache := t.TempDir(), newCache(t)
+		log := filepath.Join(dir, "access.log")
+		write(t, log, 0, 2000)
+		sameAsWithout(t, dir, cache, Options{Since: start.Add(time.Hour).UnixNano()}) // made while reading
+		// The first night: renamed, not yet gzipped (delaycompress), and a new one.
+		first := filepath.Join(dir, "access.log-20261222")
+		rename(t, log, first)
+		write(t, log, 1, 1500)
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{1, 0, 1} {
+			t.Errorf("the first night: %v", got)
+		}
+		// During the day the new one grows; it's renamed in the next night, and the one before is gzipped.
+		f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.WriteString(cacheDay(start.AddDate(0, 0, 1).Add(20*time.Hour), 300, 9))
+		f.Close()
+		data, err := os.ReadFile(first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(first+".gz", gzipped(t, string(data)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(first)
+		rename(t, log, filepath.Join(dir, "access.log-20261223"))
+		write(t, log, 2, 1000)
+		// The gzipped one and today's are read, yesterday's has grown.
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{0, 1, 2} {
+			t.Errorf("the second night: %v", got)
+		}
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{3, 0, 0} {
+			t.Errorf("again: %v", got)
+		}
+		// What reading will take is known of all three.
+		inputs, _ := Inputs([]string{dir})
+		if sizes := MeasureWith(inputs, 0, cache, false); sizes.Cached == 0 || sizes.Requests != 2000+1800+1000 {
+			t.Errorf("measured: %+v", sizes)
+		}
+	})
+	t.Run("renamed and written over", func(t *testing.T) {
+		// The same inode with another start isn't the file that was cached.
+		dir, cache := t.TempDir(), newCache(t)
+		log := filepath.Join(dir, "access.log")
+		write(t, log, 0, 2000)
+		sameAsWithout(t, dir, cache, Options{})
+		renamed := filepath.Join(dir, "access.log-20261222")
+		rename(t, log, renamed)
+		write(t, renamed, 5, 2000)
+		if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{0, 0, 1} {
+			t.Errorf("written over: %v", got)
+		}
+	})
+	t.Run("measured after a rename", func(t *testing.T) {
+		dir, cache := t.TempDir(), newCache(t)
+		log := filepath.Join(dir, "access.log")
+		write(t, log, 0, 2000)
+		sameAsWithout(t, dir, cache, Options{})
+		rename(t, log, filepath.Join(dir, "access.log-20261222"))
+		inputs, _ := Inputs([]string{dir})
+		if sizes := MeasureWith(inputs, 0, cache, false); sizes.Requests != 2000 {
+			t.Errorf("measured: %+v", sizes)
+		}
+	})
+}

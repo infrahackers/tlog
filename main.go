@@ -78,10 +78,10 @@ pipe is on standard input, and tlog patterns asks again when looking for pattern
 read less with -f since:24h, or raise the limit.
 
 tlog keeps what it read of each file in a cache, so that reading the same files again is quick: a file that
-didn't change is loaded from there, one that grew is loaded and only what was added is read. The cache holds log
-data (addresses, paths, agents). It's in TLOG_CACHE, or else /var/cache/tlog for root and ~/.cache/tlog
-($XDG_CACHE_HOME/tlog; on macOS ~/Library/Caches/tlog) for others; it takes at most 1 GB, or TLOG_CACHE_SIZE (such
-as 2G, 0 for no limit), and removes what was used longest ago first. TLOG_CACHE=off or --no-cache leave it alone;
+didn't change is loaded from there, also after logrotate renamed it, one that grew is loaded and only what was
+added is read. The cache holds log data (addresses, paths, agents). It's in TLOG_CACHE, or else /var/cache/tlog
+for root and ~/.cache/tlog ($XDG_CACHE_HOME/tlog; on macOS ~/Library/Caches/tlog) for others; it takes at most
+1 GB, or TLOG_CACHE_SIZE (such as 2G, 0 for no limit), and removes what was used longest ago first. TLOG_CACHE=off or --no-cache leave it alone;
 removing the folder clears it. Standard input is never cached.
 
 tlog patterns prints the score, the kind, who, the country (with a country database), when it was last seen and

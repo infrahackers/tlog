@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -303,6 +304,8 @@ func fingerprint(f *os.File, n uint32) ([16]byte, bool) {
 type cached struct {
 	file  *os.File
 	name  string
+	path  string // the log file it was made of, when it was found by its identity (moved)
+	size  int64
 	h     header
 	texts []byte   // all of the texts, one after another
 	ends  []uint32 // where each text ends in texts; text i (from 1) starts where i-1 ends
@@ -313,7 +316,11 @@ func (c *Cache) open(path string, gzipped, noQuery bool) *cached {
 	if !c.ready() {
 		return nil
 	}
-	name := filepath.Join(c.dir, cacheKey(path, noQuery))
+	return c.openName(filepath.Join(c.dir, cacheKey(path, noQuery)), gzipped, noQuery)
+}
+
+// openName opens a cache file by its name, and checks its header.
+func (c *Cache) openName(name string, gzipped, noQuery bool) *cached {
 	f, err := os.Open(name)
 	if err != nil {
 		return nil
@@ -330,7 +337,100 @@ func (c *Cache) open(path string, gzipped, noQuery bool) *cached {
 		f.Close()
 		return nil
 	}
+	cf.size = info.Size()
 	return cf
+}
+
+// moved finds the cache file of a log file that was renamed: one that was made of another path, of the same
+// device and inode, with the same start, and that fits the file as it is now (see fits); nil when there's none.
+// It's only looked for when the file's own cache file doesn't fit, by the headers of the cache files.
+func (c *Cache) moved(path string, id identity, f *os.File, gzipped, noQuery bool) *cached {
+	return c.search(path, gzipped, noQuery, func(cf *cached) bool {
+		fits, _ := cf.fits(id, f)
+		return fits
+	})
+}
+
+// search goes through the cache files, but for path's own, for one of the same kind (gzipped, without query
+// strings) whose log file had the same device and inode, and that match says yes to; nil when there's none. The
+// one it gives knows the path it was made for.
+func (c *Cache) search(path string, gzipped, noQuery bool, match func(cf *cached) bool) *cached {
+	if !c.ready() {
+		return nil
+	}
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		return nil
+	}
+	own := cacheKey(path, noQuery)
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), cacheExt) || e.Name() == own {
+			continue
+		}
+		cf := c.openName(filepath.Join(c.dir, e.Name()), gzipped, noQuery)
+		if cf == nil {
+			continue
+		}
+		if match(cf) {
+			if made, ok := cachedPath(cf.name, cf.size); ok && made != path {
+				cf.path = made
+				return cf
+			}
+		}
+		cf.close()
+	}
+	return nil
+}
+
+// copyAs writes a cache file anew for another path of its log file: the same requests and texts, with that path.
+// When that can't be done, the log file has none, and is loaded from where it was found again.
+func (c *Cache) copyAs(cf *cached, path string) {
+	if !c.writable() {
+		return
+	}
+	f, err := os.CreateTemp(c.dir, tempPrefix+"*")
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	done := false
+	defer func() {
+		if !done {
+			f.Close()
+			os.Remove(f.Name())
+		}
+	}()
+	h := cf.h
+	h.pathLen = uint32(len(path))
+	w := bufio.NewWriterSize(f, 256<<10)
+	w.Write(make([]byte, headerSize))
+	if _, err := io.Copy(w, io.NewSectionReader(cf.file, headerSize, int64(h.records)*recordSize)); err != nil {
+		return
+	}
+	crc := crc32.New(castagnoli)
+	texts := io.NewSectionReader(cf.file, h.textsAt(), int64(h.texts)*4+int64(h.textBytes))
+	if _, err := io.Copy(io.MultiWriter(w, crc), texts); err != nil {
+		return
+	}
+	io.WriteString(io.MultiWriter(w, crc), path)
+	h.crcTexts = crc.Sum32()
+	if err := w.Flush(); err != nil {
+		c.fail(err)
+		return
+	}
+	if _, err := f.WriteAt(h.marshal(), 0); err != nil {
+		c.fail(err)
+		return
+	}
+	if err := f.Close(); err != nil {
+		c.fail(err)
+		return
+	}
+	done = true
+	if err := os.Rename(f.Name(), filepath.Join(c.dir, cacheKey(path, h.noQuery))); err != nil {
+		os.Remove(f.Name())
+		c.fail(err)
+	}
 }
 
 // readTexts reads the texts of a cache file and checks them, and that the file is of path.
@@ -409,17 +509,24 @@ func (c *Cache) known(in Input, info os.FileInfo, noQuery bool) (records, bytes 
 	if c == nil || !isUnix || err != nil {
 		return 0, 0, false
 	}
+	fits := func(cf *cached) bool {
+		h := &cf.h
+		return h.dev == uint64(st.Dev) && h.ino == uint64(st.Ino) && info.Size() >= h.size &&
+			!(in.gzipped() && (info.Size() != h.size || info.ModTime().UnixNano() != h.mtime))
+	}
 	cf := c.open(path, in.gzipped(), noQuery)
+	if cf != nil && !fits(cf) {
+		cf.close()
+		cf = nil
+	}
+	if cf == nil {
+		cf = c.search(path, in.gzipped(), noQuery, fits) // renamed
+	}
 	if cf == nil {
 		return 0, 0, false
 	}
 	defer cf.close()
-	h := &cf.h
-	if h.dev != uint64(st.Dev) || h.ino != uint64(st.Ino) || info.Size() < h.size ||
-		in.gzipped() && (info.Size() != h.size || info.ModTime().UnixNano() != h.mtime) {
-		return 0, 0, false
-	}
-	return int64(h.records), h.end, true
+	return int64(cf.h.records), cf.h.end, true
 }
 
 // trim removes the cache files of log files that are gone, temporary files that were left behind, and then the

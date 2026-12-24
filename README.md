@@ -817,8 +817,13 @@ Good to know:
 - One cache serves every filter and command: it has all requests of a file, and the filter (also `since:` and
   `until:`) is applied while loading. So `tlog summary` after `tlog patterns -f status:4xx` loads from the cache too.
 - A file counts as the same when its device, inode, size, modification time and its first 4 KB are; it grew when
-  it's the same file, larger, and starts the same. Anything else (rotated, truncated, written over, replaced) is read
-  in full and written to the cache anew. A gzipped file is only ever the same or another one.
+  it's the same file, larger, and starts the same. Anything else (truncated, written over, replaced) is read in
+  full and written to the cache anew. A gzipped file is only ever the same or another one.
+- A file that was renamed, as logrotate renames `access.log` to `access.log-20261224` (`dateext`), is recognised:
+  when its own name has no cache file that fits, the cache file of the same device and inode, with the same first
+  4 KB, is used, also when the file grew after it was renamed, and the file gets one of its own. The new
+  `access.log` is another file, and is read. A gzipped copy (`access.log-20261224.gz`, a day later with
+  `delaycompress`) is a new file too: it's read once, and then loaded from its own cache file.
 - A cache file that's damaged, cut short or of another version of tlog is read from the log and written anew.
 - Standard input is never cached.
 - With `--no-query-string` a file has a cache file of its own, with the paths cut, beside the one with the whole
