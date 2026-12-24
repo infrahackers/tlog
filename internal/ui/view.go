@@ -654,14 +654,21 @@ func (m *Model) groupsView() []string {
 			if class := slices.Index(classNames[:], c.title); class >= 0 && !selected && j > 0 {
 				cells[j] = m.look.classes()[class].Render(cells[j])
 			}
-			if c.title == "Mix" && !selected && j > 0 {
+			if selected {
+				cells[j] = cursor.Render(cells[j])
+			}
+			// The bar is as it is on the cursor's row too: reversed, its light shade would be the dark one.
+			if c.title == "Mix" && j > 0 {
 				styles := m.look.classes()
 				cells[j] = mixBar(g.Statuses, mixWidth, &styles)
 			}
 		}
 		line := " " + strings.Join(cells, " ")
 		if selected {
-			line = cursor.Render(fit(line, m.width, false))
+			line = cursor.Render(" ") + strings.Join(cells, cursor.Render(" "))
+			if rest := m.width - ansi.StringWidth(line); rest > 0 {
+				line += cursor.Render(strings.Repeat(" ", rest))
+			}
 		}
 		lines = append(lines, line)
 	}
@@ -681,6 +688,7 @@ type sectionRow struct {
 	mark   lipgloss.Style         // for the last column
 	styles map[int]lipgloss.Style // for other columns, by their place
 	drawn  map[int]string         // columns that are drawn already, as a bar of several colours is
+	bar    int                    // the column that's a bar, which the cursor leaves as it is; 0 without one
 }
 
 // classNames are the classes that have a colour, in the order of a look's classes.
@@ -733,6 +741,7 @@ func (m *Model) sections() []section {
 		}
 		if bars {
 			row.values = append(row.values, shareBar(n, s.Total, shareWidth))
+			row.bar = len(row.values) - 1
 		}
 		statuses.rows = append(statuses.rows, row)
 	}
@@ -740,6 +749,7 @@ func (m *Model) sections() []section {
 		row := sectionRow{values: []string{"no route", comma(s.NoRoute), percent(s.NoRoute, s.Total)}, term: "route:none"}
 		if bars {
 			row.values = append(row.values, shareBar(s.NoRoute, s.Total, shareWidth))
+			row.bar = len(row.values) - 1
 		}
 		statuses.rows = append(statuses.rows, row)
 	}
@@ -767,6 +777,7 @@ func (m *Model) sections() []section {
 			styles := m.look.classes()
 			row.values = append(row.values, mixBar(classes, mixWidth, nil))
 			row.drawn = map[int]string{len(row.values) - 1: mixBar(classes, mixWidth, &styles)}
+			row.bar = len(row.values) - 1
 		}
 		hosts.rows = append(hosts.rows, row)
 	}
@@ -847,6 +858,20 @@ func (m *Model) renderSection(index int, s section, width int) []string {
 		c := cells(row.values)
 		line := strings.Join(c, " ")
 		switch {
+		case index == m.section && i == m.sumRows[index] && row.bar > 0 && row.bar < len(c):
+			// The cursor is on what's before the bar. The bar is as on the other rows: reversed, a block would
+			// be a hole and a light shade the dark one.
+			bar := c[row.bar]
+			if style, ok := row.styles[row.bar]; ok {
+				bar = style.Render(bar)
+			}
+			if drawn, ok := row.drawn[row.bar]; ok {
+				bar = drawn
+			}
+			line = cursor.Render(strings.Join(c[:row.bar], " ")) + " " + bar
+			if row.bar+1 < len(c) {
+				line += " " + strings.Join(c[row.bar+1:], " ")
+			}
 		case index == m.section && i == m.sumRows[index]:
 			line = cursor.Render(line)
 		default:

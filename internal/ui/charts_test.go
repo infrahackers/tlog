@@ -195,3 +195,59 @@ func TestGroupsFitTheWindow(t *testing.T) {
 		}
 	}
 }
+
+// On the row with the cursor a bar is as on the other rows: reversed with the row, a block would be a hole in it
+// and the light shade of 2xx the dark one of 4xx.
+func TestBarsOnTheCursorsRow(t *testing.T) {
+	t.Parallel()
+	m, _ := browserOn(t, "", writeDemo)
+	resize(m, 200, 50)
+	styles := m.look.classes()
+	reversed := func(line string) string {
+		var b strings.Builder
+		for _, piece := range strings.Split(line, "\x1b[")[1:] {
+			if params, text, _ := strings.Cut(piece, "m"); strings.Contains(";"+params+";", ";7;") {
+				b.WriteString(text)
+			}
+		}
+		return b.String()
+	}
+	// The summary: the cursor starts on 2xx, whose share is nearly all of the bar.
+	press(m, "s")
+	row := lineWith(t, m, "2xx ")
+	bar := m.look.green.Render(shareBar(m.summary.Statuses["2xx"], m.summary.Total, shareWidth))
+	if !strings.Contains(row, bar) || strings.ContainsAny(reversed(row), "█▉▊▋▌▍▎▏░▒▓") || !strings.Contains(reversed(row), "2xx") {
+		t.Errorf("the status with the cursor: %q", row)
+	}
+	// The hosts: the mix of the one with the cursor.
+	press(m, "tab")
+	host := m.summary.Hosts[0]
+	row = lineWith(t, m, host.Value)
+	if mix := mixBar(m.summary.HostClasses[0], mixWidth, &styles); !strings.Contains(row, mix) ||
+		strings.ContainsAny(reversed(row), "█░▒▓") || !strings.Contains(reversed(row), host.Value) {
+		t.Errorf("the host with the cursor: %q", row)
+	}
+	// Group by: the bar is in the middle of the row, with the cursor on both sides of it.
+	press(m, "esc", "g")
+	group := m.groups[0]
+	row = lineWith(t, m, " "+group.Value+" ")
+	if mix := mixBar(group.Statuses, mixWidth, &styles); !strings.Contains(row, mix) || strings.ContainsAny(reversed(row), "█░▒▓") ||
+		!strings.Contains(reversed(row), group.Value) || !strings.Contains(reversed(row), time.Unix(0, group.Last).Format("01-02 15:04")) {
+		t.Errorf("the group with the cursor: %q", row)
+	}
+	if got := ansi.StringWidth(row); got != 200 {
+		t.Errorf("the row is %d wide", got)
+	}
+}
+
+// lineWith is the first line of the screen with the text in it, with its styles.
+func lineWith(t *testing.T, m *Model, text string) string {
+	t.Helper()
+	for _, line := range strings.Split(m.View().Content, "\n")[4:] {
+		if strings.Contains(ansi.Strip(line), text) {
+			return line
+		}
+	}
+	t.Fatalf("no line with %q in\n%s", text, screen(m))
+	return ""
+}
