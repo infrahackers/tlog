@@ -91,6 +91,8 @@ type parser struct {
 	// traefik is set when a line in those times is Traefik's, kept or not.
 	traefik bool
 	found   found
+	// rec, when not nil, is told of every request, in the times or not, kept or not: for a cache file.
+	rec *recorder
 }
 
 // read finds the request in a line; false when it isn't a JSON request of Traefik or nginx.
@@ -125,6 +127,9 @@ func (p *parser) parse(line []byte, where uint64, r *Request) (ok, kept bool) {
 	f := &p.found // not one for each line: keep is asked about it, so it would be made anew each time
 	if !p.read(line, f) {
 		return false, false
+	}
+	if p.rec != nil {
+		p.rec.add(f, int64(where&(1<<offsetBits-1)))
 	}
 	if p.since != 0 && f.time < p.since || p.until != 0 && f.time >= p.until {
 		return true, false

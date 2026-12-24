@@ -6,6 +6,9 @@
 // Lines that aren't a JSON request, such as those from before the log was switched to JSON, are skipped and
 // counted, and so is a line longer than MaxLine. A request keeps only what tlog shows in its lists, with long
 // texts cut at MaxText; its line, found by file and offset, gives the rest.
+//
+// A Cache keeps the requests of each file that was read, so that a next run loads them from there instead of
+// reading the JSON again.
 package logs
 
 import (
