@@ -286,3 +286,28 @@ func TestSmallScans(t *testing.T) {
 		t.Errorf("beside a big one and an answered one: %q", whos)
 	}
 }
+
+// A scanner's why says on how many days it came, or how long its one visit took; and its attack paths are only
+// what counted.
+func TestScannerWhy(t *testing.T) {
+	kit := func(seconds int) []logs.Record {
+		return []logs.Record{request(seconds, "192.0.2.50", "GET", "/.env", 404, browser), request(seconds+11, "192.0.2.50", "GET", "/.git/config", 404, browser)}
+	}
+	once := append(kit(0), request(5, "192.0.2.50", "GET", "/.aws/credentials", 404, browser))
+	if got := find(Scanner, once...); len(got) != 1 || !strings.HasSuffix(got[0].Reason, ", in 11 s") {
+		t.Errorf("one visit: %+v", got)
+	}
+	twice := append(kit(0), kit(6*24*3600)...)
+	if got := find(Scanner, twice...); len(got) != 1 || !strings.HasSuffix(got[0].Reason, ", on 2 days") {
+		t.Errorf("two visits six days apart: %+v", got)
+	}
+	daily := append(append(kit(0), kit(24*3600)...), kit(2*24*3600)...)
+	if got := find(Scanner, daily...); len(got) != 1 || !strings.HasSuffix(got[0].Reason, ", on 3 days") {
+		t.Errorf("every day: %+v", got)
+	}
+	// A probe path that the host has the software of doesn't count as an attack path.
+	has := append(once, request(20, "192.0.2.50", "GET", "/wp-admin/x", 404, browser), request(21, "192.0.2.1", "GET", "/wp-login.php", 200, browser))
+	if got := find(Scanner, has...); len(got) != 1 || !strings.Contains(got[0].Reason, "4 paths, 4 × 4xx, 3 attack paths") {
+		t.Errorf("a probe path that didn't count: %+v", got)
+	}
+}

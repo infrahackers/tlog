@@ -223,6 +223,8 @@ type actor struct {
 	hits        int    // requests for attack paths, and for probe paths that missed and count: see hit
 	refused     [3]int // its requests that got a 403, a 429 or a 444
 	served      int    // requests for attack paths answered with a 2xx, by a host that doesn't answer everything
+	days        int    // the days, of the clock here, that it was seen on
+	dayEnd      int64  // the end of the last of those days
 }
 
 // answers is what a host answered to attack and probe paths: what software it has, and whether it answers
@@ -621,6 +623,11 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 				pair := uint64(c.actor)<<32 | uint64(r.Path)
 				pairs = append(pairs, pair)
 				a := counted[c.actor-1]
+				if t := r.Time(); t >= a.dayEnd {
+					a.days++
+					y, m, d := time.Unix(0, t).Date()
+					a.dayEnd = time.Date(y, m, d+1, 0, 0, 0, 0, time.Local).UnixNano()
+				}
 				if class := paths[r.Path]; class&(pathAttack|pathProbe) != 0 && hit(r, class, c, hosts) {
 					a.hits++
 					hitPairs = append(hitPairs, pair)
@@ -717,7 +724,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 			s = math.Round(s*ServedBonus*10) / 10
 		}
 		f := Finding{
-			Kind: Scanner, Who: name, Country: country(a.members), Reason: reason + ", in " + Took(last-first),
+			Kind: Scanner, Who: name, Country: country(a.members), Reason: reason + ", " + when(first, last, a.days),
 			Score: s, Requests: all, Addresses: len(a.members),
 			First: first, Last: last, Filter: word,
 		}
@@ -901,6 +908,15 @@ func isAddress(host string) bool {
 		return address.IsValid()
 	}
 	return false
+}
+
+// when writes when something was: in how long, for one visit, and on how many days when it took a day or more.
+// Two visits six days apart are on 2 days, not in 6 days.
+func when(first, last int64, days int) string {
+	if time.Duration(last-first) < 24*time.Hour || days < 2 {
+		return "in " + Took(last-first)
+	}
+	return fmt.Sprintf("on %d days", days)
 }
 
 // Took writes how long something took, in one unit: 40 s, 4 min, 3 h, 2 days.

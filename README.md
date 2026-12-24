@@ -478,6 +478,9 @@ The details per kind:
   always count. Many different paths that aren't there are only those
   with a 404, a 410 or no route: a 403, a 429 or nginx's 444 says that the request was refused, not that the path
   is missing.
+- **A scanner's why** counts the attack paths that counted: attack paths, and probe paths that missed and count as
+  above. It ends with how long its visit took (`in 11 s`), or, when it came over a day or more, on how many days
+  of the clock it was seen (`on 3 days`): two visits a week apart aren't one of a week.
 - **small scans.** A server on the internet gets thousands of small scanners, and each would be a line of its own
   that hides those that matter. A scanner that scores by less than 100 (its misses plus three for each attack
   path: a score of 30 at most) and got no 2xx for an attack path is a small one. When there are 10 or more, they
