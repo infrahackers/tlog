@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -114,6 +115,18 @@ func cacheFiles(t *testing.T, cache *Cache) []string {
 	return names
 }
 
+// newCache gives a cache in a folder of its own, which tlog makes, as it makes the usual one. Not t.TempDir itself:
+// that's made with what the umask leaves of 0777, and with a umask such as 0002 the group can write in it, so tlog
+// doesn't use it.
+func newCache(t *testing.T) *Cache {
+	t.Helper()
+	cache := NewCache(filepath.Join(t.TempDir(), "tlog"), 0)
+	if !cache.ready() {
+		t.Fatal(cache.Warning())
+	}
+	return cache
+}
+
 func TestCacheUnchanged(t *testing.T) {
 	t.Parallel()
 	dir := cacheFolder(t)
@@ -149,7 +162,7 @@ func TestCacheUnchanged(t *testing.T) {
 func TestCacheFilters(t *testing.T) {
 	t.Parallel()
 	dir := cacheFolder(t)
-	cache := NewCache(t.TempDir(), 0)
+	cache := newCache(t)
 	notFound := func() func(*Line) bool {
 		return func(l *Line) bool { return l.Status() == 404 || strings.HasPrefix(string(l.Text(Path)), "/wp") }
 	}
@@ -176,7 +189,7 @@ func TestCacheGrown(t *testing.T) {
 		t.Run(fmt.Sprint(filtered), func(t *testing.T) {
 			t.Parallel()
 			dir := cacheFolder(t)
-			cache := NewCache(t.TempDir(), 0)
+			cache := newCache(t)
 			var options Options
 			if filtered {
 				options.Keep = func() func(*Line) bool { return func(l *Line) bool { return l.Status() != 200 } }
@@ -202,7 +215,7 @@ func TestCacheGrown(t *testing.T) {
 				t.Errorf("read again: %v", got)
 			}
 			// All of it is in the cache file: the same as when it was read in one go.
-			fresh := NewCache(t.TempDir(), 0)
+			fresh := newCache(t)
 			readWith(t, dir, fresh, Options{})
 			if a, b := cacheBody(t, cache, today), cacheBody(t, fresh, today); a.records != b.records || a.end != b.end || a.skipped != b.skipped {
 				t.Errorf("grown: %+v; read in one go: %+v", a, b)
@@ -274,7 +287,7 @@ func TestCacheChanged(t *testing.T) {
 		t.Run(change.name, func(t *testing.T) {
 			t.Parallel()
 			dir := cacheFolder(t)
-			cache := NewCache(t.TempDir(), 0)
+			cache := newCache(t)
 			sameAsWithout(t, dir, cache, Options{})
 			change.do(t, filepath.Join(dir, "access.log"))
 			if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{2, 0, 1} {
@@ -339,7 +352,7 @@ func TestCacheDamaged(t *testing.T) {
 			if err := os.WriteFile(path, []byte(cacheDay(time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), 3000, 5)), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			cache := NewCache(t.TempDir(), 0)
+			cache := newCache(t)
 			sameAsWithout(t, dir, cache, Options{})
 			names := cacheFiles(t, cache)
 			if len(names) != 1 {
@@ -422,7 +435,7 @@ func TestCacheSize(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cache := NewCache(t.TempDir(), 0)
+	cache := newCache(t)
 	nameOf := func(path string) string { return filepath.Join(cache.dir, cacheKey(path)) }
 	there := func(paths ...string) {
 		t.Helper()
@@ -485,7 +498,7 @@ func TestCacheSize(t *testing.T) {
 // Standard input isn't cached.
 func TestCacheStdin(t *testing.T) {
 	t.Parallel()
-	cache := NewCache(t.TempDir(), 0)
+	cache := newCache(t)
 	text := cacheDay(time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), 500, 3)
 	log, err := Read([]Input{{Path: "-"}}, strings.NewReader(text), Options{Cache: cache})
 	if err != nil || log.Len() != 500 {
@@ -500,7 +513,7 @@ func TestCacheStdin(t *testing.T) {
 func TestCacheAtOnce(t *testing.T) {
 	t.Parallel()
 	dir := cacheFolder(t)
-	cache := t.TempDir()
+	cache := filepath.Join(t.TempDir(), "tlog")
 	want := seeOf(readWith(t, dir, nil, Options{}))
 	var wg sync.WaitGroup
 	for i := range 8 {
@@ -518,12 +531,15 @@ func TestCacheAtOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	if names, _ := filepath.Glob(filepath.Join(cache, "*"+cacheExt)); len(names) != 3 {
+		t.Errorf("%d cache files", len(names))
+	}
 }
 
 func TestCacheFollow(t *testing.T) {
 	t.Parallel()
 	dir := cacheFolder(t)
-	cache := NewCache(t.TempDir(), 0)
+	cache := newCache(t)
 	readWith(t, dir, cache, Options{})
 	log := readWith(t, dir, cache, Options{})
 	if got := counts(cache); got != [3]int64{3, 0, 3} {
@@ -539,7 +555,7 @@ func TestCacheFollow(t *testing.T) {
 func TestMeasureWithCache(t *testing.T) {
 	t.Parallel()
 	dir := cacheFolder(t)
-	cache := NewCache(t.TempDir(), 0)
+	cache := newCache(t)
 	inputs, _ := Inputs([]string{dir})
 	plain := MeasureWith(inputs, 0, cache)
 	if plain.Requests != 0 || plain.Cached != 0 || plain != Measure(inputs, 0) {
@@ -568,7 +584,7 @@ func TestCacheGrownLarge(t *testing.T) {
 	if err := os.WriteFile(today, []byte(cacheDay(start, 3*pieceLen, 11)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cache := NewCache(t.TempDir(), 0)
+	cache := newCache(t)
 	keep := Options{Keep: func() func(*Line) bool { return func(l *Line) bool { return l.Status() >= 400 } }}
 	sameAsWithout(t, dir, cache, Options{})
 	appendTo(t, today, cacheDay(start.Add(20*time.Hour), 2000, 12))
@@ -587,7 +603,7 @@ func TestCacheGrownLarge(t *testing.T) {
 func TestCacheProgress(t *testing.T) {
 	t.Parallel()
 	dir := cacheFolder(t)
-	cache := NewCache(t.TempDir(), 0)
+	cache := newCache(t)
 	readWith(t, dir, cache, Options{})
 	var mu sync.Mutex
 	var last Progress
@@ -615,7 +631,7 @@ func TestCacheStopped(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "access.log")
 	os.WriteFile(path, []byte(cacheDay(time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), 20*loadChunk, 21)), 0o644)
-	cache := NewCache(t.TempDir(), 0)
+	cache := newCache(t)
 	readWith(t, dir, cache, Options{})
 	before, _ := os.Stat(cacheFiles(t, cache)[0])
 	appendTo(t, path, cacheDay(time.Date(2026, 12, 23, 23, 0, 0, 0, time.UTC), 100, 22))
@@ -625,5 +641,46 @@ func TestCacheStopped(t *testing.T) {
 	}
 	if after, _ := os.Stat(cacheFiles(t, cache)[0]); !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
 		t.Error("the cache file was written")
+	}
+}
+
+// The cache works whatever the umask, also one that lets the group write, as many systems give their users
+// (0002): tlog makes its folder for its own user alone. A folder that others can write in isn't used, and the
+// warning says why. Not parallel: the umask is the whole process's.
+func TestCacheUmask(t *testing.T) {
+	defer syscall.Umask(syscall.Umask(0o002))
+	dir := cacheFolder(t)
+	cache := newCache(t)
+	if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{0, 0, 3} {
+		t.Errorf("read: %v", got)
+	}
+	if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{3, 0, 0} {
+		t.Errorf("loaded: %v", got)
+	}
+	made := NewCache(filepath.Join(t.TempDir(), "cache", "tlog"), 0)
+	sameAsWithout(t, dir, made, Options{})
+	names := cacheFiles(t, made)
+	for _, name := range append([]string{made.dir, filepath.Dir(made.dir)}, names...) {
+		want := os.FileMode(0o600)
+		if name == made.dir || name == filepath.Dir(made.dir) {
+			want = 0o700
+		}
+		if info, err := os.Stat(name); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: %v, %v", name, info.Mode().Perm(), err)
+		}
+	}
+	if len(names) != 3 {
+		t.Errorf("%d cache files", len(names))
+	}
+	shared := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(shared, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	refused := NewCache(shared, 0)
+	if got := sameAsWithout(t, dir, refused, Options{}); got != [3]int64{} {
+		t.Errorf("a folder the group can write in: %v", got)
+	}
+	if warning := refused.Warning(); !strings.Contains(warning, "others can write in it (mode 0775)") {
+		t.Errorf("%q", warning)
 	}
 }

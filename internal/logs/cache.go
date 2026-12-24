@@ -134,8 +134,8 @@ func (c *Cache) ready() bool {
 			c.fail(errors.New("it belongs to another user"))
 			return
 		}
-		if info.Mode().Perm()&0o022 != 0 {
-			c.fail(errors.New("others can write in it"))
+		if perm := info.Mode().Perm(); perm&0o022 != 0 {
+			c.fail(fmt.Errorf("others can write in it (mode %04o)", perm))
 			return
 		}
 		c.usable = true
