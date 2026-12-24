@@ -53,9 +53,11 @@ type watcher struct {
 	in     *bufio.Reader
 	out    io.Writer
 	done   func()
-	free   bool   // it was agreed to go past the limit
-	failed string // why it stopped; "" when it didn't, or was told to quit
-	quit   bool
+	free   bool // it was agreed to go past the limit
+	// noQuery is set when the paths are read without their query strings.
+	noQuery bool
+	failed  string // why it stopped; "" when it didn't, or was told to quit
+	quit    bool
 }
 
 func newWatcher(limit memory.Limit, stdin io.Reader, stderr io.Writer, bar *readingBar) *watcher {
@@ -98,7 +100,7 @@ func (w *watcher) before(inputs []logs.Input, since int64, cache *logs.Cache, co
 	if w.limit.Bytes <= 0 {
 		return true
 	}
-	sizes := logs.MeasureWith(inputs, since, cache)
+	sizes := logs.MeasureWith(inputs, since, cache, w.noQuery)
 	sizes.Counted = counted
 	if sizes.Files == 0 || !w.limit.Over(sizes.Memory()) {
 		return true

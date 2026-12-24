@@ -194,6 +194,8 @@ type Log struct {
 	// requests it left out aren't there, and aren't counted.
 	Kept string
 	keep func() func(*Line) bool
+	// NoQueryString means the paths are without their query string: see Options.NoQueryString.
+	NoQueryString bool
 	// Stopped means reading was stopped before its end, at the memory limit: not all requests are there, of
 	// each file that was being read only its start. Such a log can't be followed.
 	Stopped bool

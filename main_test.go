@@ -720,3 +720,37 @@ func TestPatternsColumns(t *testing.T) {
 		t.Errorf("the widest don't fit exactly:\n%s", all)
 	}
 }
+
+// --no-query-string and TLOG_NO_QUERY_STRING cut the paths at their ?, and say so; without them nothing is cut.
+func TestNoQueryString(t *testing.T) {
+	dir := t.TempDir()
+	when := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	var lines []string
+	for i := range 30 {
+		lines = append(lines, sample.Line(when.Add(time.Duration(i)*time.Second), "192.0.2.1", "www.example.org", "web1", "GET",
+			fmt.Sprintf("/search?q=%d", i), 200, "Mozilla/5.0", "", nil))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TLOG_NO_QUERY_STRING", "")
+	if _, out, errOut := runMain("", "top", "path", dir); !strings.Contains(out, "/search?q=7") || strings.Contains(errOut, "query") {
+		t.Errorf("without the option: %q %q", out, errOut)
+	}
+	for _, env := range []string{"", "1"} {
+		t.Setenv("TLOG_NO_QUERY_STRING", env)
+		args := []string{"top", "path", dir}
+		if env == "" {
+			args = append(args, "--no-query-string")
+		}
+		code, out, errOut := runMain("", args...)
+		if code != 0 || !strings.Contains(out, "      30      30      0      0      0      1") || !strings.HasSuffix(out, "/search\n") ||
+			errOut != "tlog: "+noQueryNote+"\n" {
+			t.Errorf("%v %q: %d %q %q", args, env, code, out, errOut)
+		}
+	}
+	t.Setenv("TLOG_NO_QUERY_STRING", "0")
+	if o, _ := parseArgs(nil); o.noQuery {
+		t.Error("TLOG_NO_QUERY_STRING=0 is on")
+	}
+}

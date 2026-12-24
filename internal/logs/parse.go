@@ -94,6 +94,9 @@ type parser struct {
 	found   found
 	// rec, when not nil, is told of every request, in the times or not, kept or not: for a cache file.
 	rec *recorder
+	// noQuery leaves the query string out of the paths: see Options.NoQueryString. The cache file is of those
+	// paths too.
+	noQuery bool
 }
 
 // read finds the request in a line; false when it isn't a JSON request of Traefik or nginx.
@@ -129,6 +132,9 @@ func (p *parser) parse(line []byte, where uint64, r *Request) (ok, kept bool) {
 	f := &p.found // not one for each line: keep is asked about it, so it would be made anew each time
 	if !p.read(line, f) {
 		return false, false
+	}
+	if p.noQuery {
+		f.texts[Path] = withoutQuery(f.texts[Path])
 	}
 	if p.rec != nil {
 		p.rec.add(f, int64(where&(1<<offsetBits-1)))
@@ -274,4 +280,12 @@ func unmapped(client []byte) []byte {
 		return rest // written with dots already: no need to write it again
 	}
 	return []byte(address.Unmap().String())
+}
+
+// withoutQuery is a path without its query string: up to the first ?.
+func withoutQuery(path []byte) []byte {
+	if i := bytes.IndexByte(path, '?'); i >= 0 {
+		return path[:i]
+	}
+	return path
 }

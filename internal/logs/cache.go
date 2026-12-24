@@ -180,6 +180,7 @@ type identity struct {
 type header struct {
 	version uint32
 	gzipped bool
+	noQuery bool // its paths are without their query strings: see Options.NoQueryString
 	identity
 	end        int64 // where the last whole line that was read ends: from there on it wasn't read
 	skipped    int64 // lines that aren't a JSON request
@@ -196,9 +197,14 @@ func (h *header) marshal() []byte {
 	copy(b, cacheMagic)
 	le := binary.LittleEndian
 	le.PutUint32(b[8:], h.version)
+	flags := uint32(0)
 	if h.gzipped {
-		le.PutUint32(b[12:], 1)
+		flags |= 1
 	}
+	if h.noQuery {
+		flags |= 2
+	}
+	le.PutUint32(b[12:], flags)
 	le.PutUint64(b[16:], h.dev)
 	le.PutUint64(b[24:], h.ino)
 	le.PutUint64(b[32:], uint64(h.size))
@@ -226,7 +232,7 @@ func (h *header) unmarshal(b []byte, fileSize int64) error {
 		return errBadCache
 	}
 	*h = header{
-		version: le.Uint32(b[8:]), gzipped: le.Uint32(b[12:]) == 1,
+		version: le.Uint32(b[8:]), gzipped: le.Uint32(b[12:])&1 != 0, noQuery: le.Uint32(b[12:])&2 != 0,
 		identity: identity{
 			dev: le.Uint64(b[16:]), ino: le.Uint64(b[24:]), size: int64(le.Uint64(b[32:])), mtime: int64(le.Uint64(b[40:])),
 			printLen: le.Uint32(b[92:]),
@@ -236,7 +242,7 @@ func (h *header) unmarshal(b []byte, fileSize int64) error {
 		crcRecords: le.Uint32(b[112:]), crcTexts: le.Uint32(b[116:]),
 	}
 	copy(h.print[:], b[96:112])
-	if h.version != cacheVersion {
+	if h.version != cacheVersion || le.Uint32(b[12:]) > 3 {
 		return errBadCache
 	}
 	// The sizes have to add up to the file's, before anything is made for them: each is less than the file.
@@ -258,8 +264,12 @@ func (h *header) textsAt() int64 { return headerSize + int64(h.records)*recordSi
 // textsLen is how long the lengths, the texts and the path are together.
 func (h *header) textsLen() int64 { return int64(h.texts)*4 + int64(h.textBytes) + int64(h.pathLen) }
 
-// key is the name of the cache file of a log file, by a hash of its absolute path.
-func cacheKey(path string) string {
+// key is the name of the cache file of a log file, by a hash of its absolute path. Read without query strings,
+// it's another one: it has other paths.
+func cacheKey(path string, noQuery bool) string {
+	if noQuery {
+		path += "\x00no query string"
+	}
 	sum := sha256.Sum256([]byte(path))
 	return fmt.Sprintf("%x", sum[:16]) + cacheExt
 }
@@ -299,11 +309,11 @@ type cached struct {
 }
 
 // open opens the cache file of a log file and checks its header; nil when there's none that can be used.
-func (c *Cache) open(path string, gzipped bool) *cached {
+func (c *Cache) open(path string, gzipped, noQuery bool) *cached {
 	if !c.ready() {
 		return nil
 	}
-	name := filepath.Join(c.dir, cacheKey(path))
+	name := filepath.Join(c.dir, cacheKey(path, noQuery))
 	f, err := os.Open(name)
 	if err != nil {
 		return nil
@@ -315,7 +325,8 @@ func (c *Cache) open(path string, gzipped bool) *cached {
 		f.Close()
 		return nil
 	}
-	if _, err := io.ReadFull(f, b); err != nil || cf.h.unmarshal(b, info.Size()) != nil || cf.h.gzipped != gzipped {
+	if _, err := io.ReadFull(f, b); err != nil || cf.h.unmarshal(b, info.Size()) != nil || cf.h.gzipped != gzipped ||
+		cf.h.noQuery != noQuery {
 		f.Close()
 		return nil
 	}
@@ -392,13 +403,13 @@ func (cf *cached) close() {
 
 // known gives, for the memory that reading a log file will take, how many requests its cache file has and how
 // much of the file they are, without reading them; false when there's no cache file that's still of this file.
-func (c *Cache) known(in Input, info os.FileInfo) (records, bytes int64, ok bool) {
+func (c *Cache) known(in Input, info os.FileInfo, noQuery bool) (records, bytes int64, ok bool) {
 	st, isUnix := info.Sys().(*syscall.Stat_t)
 	path, err := filepath.Abs(in.Path)
 	if c == nil || !isUnix || err != nil {
 		return 0, 0, false
 	}
-	cf := c.open(path, in.gzipped())
+	cf := c.open(path, in.gzipped(), noQuery)
 	if cf == nil {
 		return 0, 0, false
 	}

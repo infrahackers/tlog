@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/infrahackers/tlog/internal/sample"
 )
 
 // cacheDay is a day of made-up lines, as text.
@@ -229,7 +231,7 @@ func TestCacheGrown(t *testing.T) {
 func cacheBody(t *testing.T, cache *Cache, path string) header {
 	t.Helper()
 	abs, _ := filepath.Abs(path)
-	cf := cache.open(abs, strings.HasSuffix(path, ".gz"))
+	cf := cache.open(abs, strings.HasSuffix(path, ".gz"), false)
 	if cf == nil {
 		t.Fatalf("no cache file of %s", path)
 	}
@@ -437,7 +439,7 @@ func TestCacheSize(t *testing.T) {
 		}
 	}
 	cache := newCache(t)
-	nameOf := func(path string) string { return filepath.Join(cache.dir, cacheKey(path)) }
+	nameOf := func(path string) string { return filepath.Join(cache.dir, cacheKey(path, false)) }
 	there := func(paths ...string) {
 		t.Helper()
 		var want []string
@@ -522,7 +524,7 @@ func TestCacheAtOnce(t *testing.T) {
 			c := NewCache(cache, 0)
 			if i%2 == 0 {
 				// One that writes all of it anew, each time.
-				os.Remove(filepath.Join(cache, cacheKey(filepath.Join(dir, "access.log"))))
+				os.Remove(filepath.Join(cache, cacheKey(filepath.Join(dir, "access.log"), false)))
 			}
 			for range 3 {
 				if got := seeOf(readWith(t, dir, c, Options{})); !reflect.DeepEqual(got, want) {
@@ -558,17 +560,17 @@ func TestMeasureWithCache(t *testing.T) {
 	dir := cacheFolder(t)
 	cache := newCache(t)
 	inputs, _ := Inputs([]string{dir})
-	plain := MeasureWith(inputs, 0, cache)
+	plain := MeasureWith(inputs, 0, cache, false)
 	if plain.Requests != 0 || plain.Cached != 0 || plain != Measure(inputs, 0) {
 		t.Errorf("before: %+v", plain)
 	}
 	readWith(t, dir, cache, Options{})
-	got := MeasureWith(inputs, 0, cache)
+	got := MeasureWith(inputs, 0, cache, false)
 	if got.Requests != 3000+3500+4000 || got.Cached != got.Bytes || got.Memory() != BaseBytes+got.Requests*RequestBytes {
 		t.Errorf("after: %+v", got)
 	}
 	appendTo(t, filepath.Join(dir, "access.log"), cacheDay(time.Date(2026, 12, 23, 22, 0, 0, 0, time.UTC), 50, 4))
-	if grown := MeasureWith(inputs, 0, cache); grown.Requests != got.Requests || grown.Bytes <= grown.Cached {
+	if grown := MeasureWith(inputs, 0, cache, false); grown.Requests != got.Requests || grown.Bytes <= grown.Cached {
 		t.Errorf("grown: %+v", grown)
 	}
 	if slices.ContainsFunc(inputs, Input.Stdin) {
@@ -720,5 +722,72 @@ func TestCacheCounting(t *testing.T) {
 	}
 	if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{3, 0, 0} {
 		t.Errorf("after counting: %v", got)
+	}
+}
+
+// Without query strings, the paths are cut at their ?, while reading lines; the cache has cache files of their
+// own for that, with the paths cut, beside those with the whole paths. The filter asks about the cut paths.
+func TestNoQueryString(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	start := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	var lines []string
+	for i := range 3000 {
+		lines = append(lines, sample.Line(start.Add(time.Duration(i)*time.Second), "192.0.2.1", "www.example.org", "web1", "GET",
+			[]string{fmt.Sprintf("/search?q=%d", i), "/about", "?only=query", fmt.Sprintf("/a?b=%d?c", i%7)}[i%4], 200, "Mozilla/5.0", "", nil))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cut := func(records []Record) []Record {
+		out := slices.Clone(records)
+		for i := range out {
+			out[i].Path, _, _ = strings.Cut(out[i].Path, "?")
+		}
+		return out
+	}
+	whole := records(readWith(t, dir, nil, Options{}))
+	cache := newCache(t)
+	searches := func() func(*Line) bool {
+		return func(l *Line) bool { return string(l.Text(Path)) == "/search" }
+	}
+	for round, c := range []struct {
+		options Options
+		counts  [3]int64
+		want    []Record
+	}{
+		{Options{NoQueryString: true}, [3]int64{0, 0, 1}, cut(whole)},
+		{Options{NoQueryString: true}, [3]int64{1, 0, 0}, cut(whole)},
+		{Options{}, [3]int64{0, 0, 1}, whole}, // a cache file of its own, with the whole paths
+		{Options{}, [3]int64{1, 0, 0}, whole},
+		{Options{NoQueryString: true, Keep: searches}, [3]int64{1, 0, 0}, slices.DeleteFunc(cut(whole), func(r Record) bool { return r.Path != "/search" })},
+	} {
+		log := readWith(t, dir, cache, c.options)
+		if got := records(log); !slices.Equal(got, c.want) || log.NoQueryString != c.options.NoQueryString {
+			t.Errorf("round %d: %d requests, not %d", round, len(got), len(c.want))
+		}
+		if got := counts(cache); got != c.counts {
+			t.Errorf("round %d: read %v", round, got)
+		}
+		if got := records(readWith(t, dir, nil, c.options)); !slices.Equal(got, c.want) {
+			t.Errorf("round %d, without the cache: %d requests, not %d", round, len(got), len(c.want))
+		}
+	}
+	if files := cacheFiles(t, cache); len(files) != 2 {
+		t.Errorf("cache files: %v", files)
+	}
+	// What's followed later is cut as well.
+	log := readWith(t, dir, nil, Options{NoQueryString: true})
+	f, err := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(sample.Line(start.Add(time.Hour*2), "192.0.2.1", "www.example.org", "web1", "GET", "/later?x=1", 200, "Mozilla/5.0", "", nil) + "\n")
+	f.Close()
+	if err := log.Follow(func(from, before int) {}); err != nil {
+		t.Fatal(err)
+	}
+	if got := log.Record(log.At(log.Len() - 1)).Path; got != "/later" {
+		t.Errorf("followed: %q", got)
 	}
 }

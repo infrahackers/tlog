@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -59,6 +60,10 @@ Options:
     --min-score N       for patterns: only the findings with a score of N or more
     --limit N           for patterns: at most N findings, the highest scores; 0 for all of them (default 500)
     --no-cache          don't use the cache: read every file from the log, and keep nothing (TLOG_CACHE=off)
+    --no-query-string   leave the query string (from ?) out of the paths while reading, to save memory where
+                        nearly every request has a query of its own (TLOG_NO_QUERY_STRING=1). Never on by
+                        itself: it hides what scanners send in queries, so Patterns finds less (attacks in the
+                        query, such as ?q=../../etc/passwd), and path: and the browser see only the paths.
     --max-memory SIZE   how much memory tlog, the whole process, may take before it asks, such as 512M, 2G or
                         1.5G; 0 for no limit
                         (TLOG_MAX_MEMORY). Without it: half of the memory that's available when tlog starts
@@ -104,11 +109,18 @@ type options struct {
 	maxMemory string
 	// noCache leaves the cache alone: it's neither read nor written.
 	noCache bool
+	// noQuery leaves the query strings out of the paths while reading.
+	noQuery bool
 }
 
 func parseArgs(args []string) (options, error) {
 	o := options{limit: patterns.Limit, home: os.Getenv("TLOG_HOME"), name: os.Getenv("TLOG_NAME"), geoip: os.Getenv("TLOG_GEOIP"),
 		maxMemory: os.Getenv("TLOG_MAX_MEMORY")}
+	switch strings.ToLower(os.Getenv("TLOG_NO_QUERY_STRING")) {
+	case "", "0", "no", "off", "false":
+	default:
+		o.noQuery = true
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "list", "summary", "top", "patterns", "help":
@@ -174,6 +186,8 @@ func parseArgs(args []string) (options, error) {
 			}
 		case arg == "--no-cache":
 			o.noCache = true
+		case arg == "--no-query-string":
+			o.noQuery = true
 		case arg == "-v" || arg == "--version":
 			o.command = "version"
 		case arg == "-h" || arg == "--help":
@@ -283,10 +297,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if name == "" {
 			name, _ = os.Hostname()
 		}
+		notice := geoNote
+		if o.noQuery {
+			notice = strings.Join(slices.DeleteFunc([]string{geoNote, noQueryNote}, func(s string) bool { return s == "" }), "; ")
+		}
 		model := ui.New(ui.Config{
 			Inputs: resolve,
-			Stdin:  stdin, Folder: folder, Home: home, Name: name, Filter: text, Countries: countries, Notice: geoNote,
-			Memory: limit, Cache: cache,
+			Stdin:  stdin, Folder: folder, Home: home, Name: name, Filter: text, Countries: countries, Notice: notice,
+			Memory: limit, Cache: cache, NoQueryString: o.noQuery,
 		})
 		if _, err := tea.NewProgram(model).Run(); err != nil {
 			fmt.Fprintln(stderr, "tlog:", err)
@@ -300,7 +318,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	// What's outside the filter isn't kept while reading: its times, and its words about the requests.
-	options := logs.Options{Since: chosen.Since, Until: chosen.Until, Cache: cache}
+	options := logs.Options{Since: chosen.Since, Until: chosen.Until, Cache: cache, NoQueryString: o.noQuery}
 	credit := ""
 	if countries != nil {
 		options.Country, credit = countries.Of, ui.Clean(countries.Credit())
@@ -320,6 +338,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if geoNote != "" {
 		fmt.Fprintln(stderr, "tlog:", geoNote)
 	}
+	if o.noQuery {
+		fmt.Fprintln(stderr, "tlog:", noQueryNote)
+	}
 	bar := newReadingBar(stderr)
 	if bar != nil {
 		options.Progress = bar.show
@@ -327,6 +348,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// The memory limit: what would take more isn't read without asking, and without a terminal not at all.
 	applyLimit(limit)
 	watch := newWatcher(limit, stdin, stderr, bar)
+	watch.noQuery = o.noQuery
 	defer watch.close()
 	if !watch.before(inputs, chosen.Since, cache, counter != nil) {
 		return 1
@@ -393,6 +415,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	return 0
 }
+
+// noQueryNote says, once, that the paths are without their query strings.
+const noQueryNote = "the paths are without their query strings (--no-query-string): what scanners send in them isn't seen"
 
 // cacheOf gives the cache: in TLOG_CACHE, or else the usual folder (logs.CacheDir), of at most TLOG_CACHE_SIZE
 // or else logs.DefaultCacheSize; nil with --no-cache or TLOG_CACHE=off.

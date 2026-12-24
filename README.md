@@ -587,6 +587,10 @@ different agents of many agents; the requests of the others.
 
 These are rules of thumb on what is in the log, and they can be wrong both ways:
 
+- **With `--no-query-string` it sees less.** The queries are gone before Patterns looks: an attack that's only in
+  the query (`/?file=../../etc/passwd`, `?q=union select`) isn't an attack path then, and many different searches
+  are one page.
+
 - **An agent is what a client says it is.** A request with a crawler's name can come from anyone. tlog doesn't check
   its network or its DNS name: a finding says that it names itself so, not that it is.
 - **Many clients behind one address** (an office, a proxy, a load balancer that doesn't pass the client on) add up
@@ -697,6 +701,7 @@ Debian's default), with or without `.gz`.
 | `--min-score N` | | For `tlog patterns`: only the findings with a score of N or more. |
 | `--limit N` | | For `tlog patterns`: at most N findings, the highest scores; 0 for all of them. 500 without it. |
 | `--max-memory SIZE` | `TLOG_MAX_MEMORY` | How much memory tlog, the whole process, may take before it asks: `512M`, `2G`, `1.5G`, or bytes; `0` for no limit. See [Memory](#memory). |
+| `--no-query-string` | `TLOG_NO_QUERY_STRING=1` | Leave the query string (from the first `?`) out of the paths while reading, to save memory on a site where nearly every request has a query of its own. Never on by itself, and only for that: it **hides what scanners send in queries**, so [Patterns](#patterns) sees less (an attack that's only in the query, such as `/?file=../../etc/passwd`, isn't found), and `path:`, the groups and the browser see the paths without their queries. tlog says so on standard error, and in the browser at the start. See [The cache](#the-cache) for how it's cached. |
 | `--no-cache` | `TLOG_CACHE=off` | Leave the cache alone: every file is read from the log, and nothing is kept. See [The cache](#the-cache). |
 | | `TLOG_CACHE` | The cache's folder, instead of the usual one. |
 | | `TLOG_CACHE_SIZE` | The most that the cache takes: `1G` without it, `0` for no limit. |
@@ -816,6 +821,9 @@ Good to know:
   in full and written to the cache anew. A gzipped file is only ever the same or another one.
 - A cache file that's damaged, cut short or of another version of tlog is read from the log and written anew.
 - Standard input is never cached.
+- With `--no-query-string` a file has a cache file of its own, with the paths cut, beside the one with the whole
+  paths: loading it takes as little as reading without query strings does. A run with it and a run without don't
+  load each other's, so each reads the file in full once.
 - Two tlogs at once don't get in each other's way: a cache file is written in full under another name, and then
   put in place.
 - The details of a request (`enter`, `r` for the raw line) are still read from the log file itself, also of a
@@ -974,7 +982,8 @@ less is kept: `tlog summary -f status:4xx` on the first log (458,499 of its requ
 - **No table of combinations.** A client with its agent and referrer could be one number instead of three. In a
   real log of 2.8 million requests there were 0.7 million different pairs of client and agent (26 % of the
   requests), and 1.2 million with the referrer (43 %): too many for a table of them to pay off.
-- **No cutting off of query strings.** It would save the most in a log full of them, and hide what a scanner sends.
+- **No cutting off of query strings, unless asked.** It saves the most in a log full of them (see
+  `--no-query-string`), and hides what a scanner sends, so it is never done by itself.
 
 ## Log formats
 

@@ -74,6 +74,8 @@ type guard struct {
 	ch    chan tea.Msg
 	ctx   context.Context
 	free  bool
+	// noQuery is set when the paths are read without their query strings.
+	noQuery bool
 }
 
 // ask puts the question to whoever is at the keys, and waits for the answer; ok is false when reading was
@@ -103,7 +105,7 @@ func (g *guard) before(inputs []logs.Input, since int64, cache *logs.Cache) bool
 	if g.limit.Bytes <= 0 {
 		return true
 	}
-	sizes := logs.MeasureWith(inputs, since, cache)
+	sizes := logs.MeasureWith(inputs, since, cache, g.noQuery)
 	if sizes.Files == 0 || !g.limit.Over(sizes.Memory()) {
 		return true
 	}

@@ -60,6 +60,8 @@ type Config struct {
 	Memory memory.Limit
 	// Cache keeps what was read of the files for the next time; nil for none.
 	Cache *logs.Cache
+	// NoQueryString leaves the query strings out of the paths while reading: see logs.Options.
+	NoQueryString bool
 }
 
 type tab int
@@ -320,8 +322,8 @@ func (m *Model) load() tea.Cmd {
 	m.ask, m.unlimited = nil, false
 	applyLimit(m.cfg.Memory) // again, after a round that was let past it
 	ch := make(chan tea.Msg, 64)
-	watch := &guard{limit: m.cfg.Memory, load: id, ch: ch, ctx: ctx}
-	resolve, stdin, cache := m.cfg.Inputs, m.cfg.Stdin, m.cfg.Cache
+	watch := &guard{limit: m.cfg.Memory, load: id, ch: ch, ctx: ctx, noQuery: m.cfg.NoQueryString}
+	resolve, stdin, cache, noQuery := m.cfg.Inputs, m.cfg.Stdin, m.cfg.Cache, m.cfg.NoQueryString
 	go func() {
 		defer close(ch)
 		inputs, err := resolve()
@@ -337,12 +339,13 @@ func (m *Model) load() tea.Cmd {
 		if !watch.before(inputs, since, cache) {
 			return // another round reads less, or tlog ends
 		}
-		options := logs.Options{Since: since, Keep: keep, Kept: kept, Context: ctx, Country: country, Cache: cache, Progress: func(p logs.Progress) {
-			select {
-			case ch <- progressMsg{id, Reading(p), ReadShare(p)}:
-			default:
-			}
-		}}
+		options := logs.Options{Since: since, Keep: keep, Kept: kept, Context: ctx, Country: country, Cache: cache,
+			NoQueryString: noQuery, Progress: func(p logs.Progress) {
+				select {
+				case ch <- progressMsg{id, Reading(p), ReadShare(p)}:
+				default:
+				}
+			}}
 		if watch.limit.Bytes > 0 {
 			options.Over, options.Ask = watch.over, watch.stop
 		}

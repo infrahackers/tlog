@@ -62,10 +62,11 @@ func (s Sizes) Memory() int64 {
 // A gzipped file says its unpacked size modulo 4 GB. Which multiple of 4 GB to add is taken from what a log
 // usually unpacks to (gzFactor times its size), so a file that unpacks to more than 4 GB is counted as about
 // that, and a small one as exactly what it says.
-func Measure(inputs []Input, since int64) Sizes { return MeasureWith(inputs, since, nil) }
+func Measure(inputs []Input, since int64) Sizes { return MeasureWith(inputs, since, nil, false) }
 
 // MeasureWith is Measure, with what the cache knows: of a file that it has, how many requests it has of it.
-func MeasureWith(inputs []Input, since int64, cache *Cache) Sizes {
+// noQuery is for reading without query strings (Options.NoQueryString), which has cache files of its own.
+func MeasureWith(inputs []Input, since int64, cache *Cache, noQuery bool) Sizes {
 	var sizes Sizes
 	sample := -1
 	for i, in := range inputs {
@@ -90,7 +91,7 @@ func MeasureWith(inputs []Input, since int64, cache *Cache) Sizes {
 		}
 		sizes.Files++
 		sizes.Bytes += size
-		if records, end, ok := cache.known(in, info); ok {
+		if records, end, ok := cache.known(in, info, noQuery); ok {
 			if in.gzipped() {
 				end = size // all of it
 			}

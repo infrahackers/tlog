@@ -43,7 +43,7 @@ func (s *source) fromCache(ctx context.Context, f *os.File, in Input, whole bool
 		return 0, false
 	}
 	s.path, s.ident, s.save = path, id, true
-	cf := s.cache.open(path, in.gzipped())
+	cf := s.cache.open(path, in.gzipped(), s.noQuery)
 	defer func() { cf.close() }()
 	grown := false
 	if cf != nil {
@@ -63,7 +63,7 @@ func (s *source) fromCache(ctx context.Context, f *os.File, in Input, whole bool
 			s.build = nil
 		}
 		if !whole {
-			s.build = s.cache.newBuilder(path, id, in.gzipped(), true)
+			s.build = s.cache.newBuilder(path, id, in.gzipped(), true, s.noQuery)
 		}
 	}
 	if cf == nil || grown {
@@ -183,7 +183,7 @@ func saveCaches(log *Log, sources []*source, whole bool, cache *Cache) {
 		if !whole {
 			continue
 		}
-		b := cache.newBuilder(s.path, s.ident, !s.growing, false)
+		b := cache.newBuilder(s.path, s.ident, !s.growing, false, s.noQuery)
 		if b == nil {
 			continue
 		}
