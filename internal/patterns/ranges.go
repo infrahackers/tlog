@@ -1,0 +1,199 @@
+package patterns
+
+import (
+	"net/netip"
+
+	"github.com/infrahackers/tlog/internal/logs"
+)
+
+// How wide the network of addresses that act together is. They're looked for in a /24 (a /48 for IPv6) first, as
+// that's what one customer of a provider mostly has. A scanner with addresses all over a provider's range has one
+// or two in each /24, and so stayed under every threshold: its range is found by going wider a step at a time.
+const (
+	// WideAddresses is the share of the addresses seen in a wider range that have to be doing it, and
+	// WideRequests the share of the range's requests that have to be theirs. A finding names its range, Enter
+	// filters on it, and it may end up blocked: so the range has to be theirs, not one they share with visitors.
+	// Two in three of the addresses allows for a neighbour or two that happen to do something else. Half of the
+	// requests is the lower of the two, because one visitor asks for many more pages than a scanner needs: where
+	// the others in the range ask for more than the addresses doing it, the range isn't theirs.
+	WideAddresses = 2.0 / 3
+	WideRequests  = 1.0 / 2
+)
+
+// widths are the networks that addresses can act together in, the narrowest first: for IPv4 and for IPv6. Never
+// wider than a /16 or a /32, which is what a provider has: wider than that says nothing about who it is.
+var widths = [2][3]int{{24, 20, 16}, {48, 40, 32}}
+
+// together is addresses that do the same: those of one network, or one by itself.
+type together struct {
+	name     string   // the network; "" for one address by itself
+	members  []uint32 // the places of its clients
+	networks int      // how many of the narrowest networks they're in; more than 1 for a wider range
+}
+
+// about is what was seen in a wider range, of everybody.
+type about struct {
+	addresses, requests int
+	home                bool // one of the home addresses is in it
+}
+
+// ranger finds the networks of addresses that act together.
+type ranger struct {
+	table   *logs.Table
+	clients []client
+	seen    map[netip.Prefix]*about // the wider ranges that were asked about
+}
+
+func address(text string) (netip.Addr, int, bool) {
+	a, err := netip.ParseAddr(text)
+	if err != nil {
+		return a, 0, false
+	}
+	a = a.Unmap().WithZone("")
+	if a.Is4() {
+		return a, 0, true
+	}
+	return a, 1, true
+}
+
+// group puts the clients that each do some of one thing together by their network, and gives the rest back as
+// they are, one by one. A network is as wide as the addresses doing it reach, and no wider:
+//
+//   - In a /24 (/48) it takes Together addresses, as it always did.
+//   - A wider range takes Together addresses too, in at least two of the networks a step narrower: with one,
+//     that one says it more exactly. And the range has to be theirs: WideAddresses of the addresses seen in it are
+//     doing it, with WideRequests of its requests, and none of the home addresses is in it.
+//   - The widest range that does is the one, and the narrower ones in it aren't findings beside it.
+func (r *ranger) group(doing []uint32) (out []together) {
+	type place struct {
+		address netip.Addr
+		family  int
+	}
+	places := make(map[uint32]place, len(doing))
+	var levels [3]map[netip.Prefix][]uint32
+	for l := range levels {
+		levels[l] = map[netip.Prefix][]uint32{}
+	}
+	for _, c := range doing {
+		a, family, ok := address(r.table.Text(r.clients[c].id))
+		if !ok {
+			continue
+		}
+		places[c] = place{a, family}
+		for l := range levels {
+			prefix, _ := a.Prefix(widths[family][l])
+			levels[l][prefix] = append(levels[l][prefix], c)
+		}
+	}
+	// The wider ranges with enough addresses, in more than one narrower network.
+	networks := func(members []uint32, level int) int {
+		in := map[netip.Prefix]struct{}{}
+		for _, c := range members {
+			prefix, _ := places[c].address.Prefix(widths[places[c].family][level])
+			in[prefix] = struct{}{}
+		}
+		return len(in)
+	}
+	var ask []netip.Prefix
+	for l := 1; l < len(levels); l++ {
+		for prefix, members := range levels[l] {
+			if len(members) < Together || networks(members, l-1) < 2 {
+				delete(levels[l], prefix)
+			} else if r.seen[prefix] == nil {
+				ask = append(ask, prefix)
+			}
+		}
+	}
+	r.look(ask)
+	theirs := func(prefix netip.Prefix, members []uint32) bool {
+		all := r.seen[prefix]
+		requests := 0
+		for _, c := range members {
+			requests += int(r.clients[c].requests)
+		}
+		return !all.home && float64(len(members)) >= WideAddresses*float64(all.addresses) &&
+			float64(requests) >= WideRequests*float64(all.requests)
+	}
+	taken := map[uint32]bool{}
+	for l := len(levels) - 1; l >= 0; l-- {
+		for prefix, members := range levels[l] {
+			if len(members) < Together || taken[members[0]] || l > 0 && !theirs(prefix, members) {
+				continue // all of a range's members are in the wider range that has one of them
+			}
+			for _, c := range members {
+				taken[c] = true
+			}
+			out = append(out, together{name: prefix.String(), members: members, networks: networks(members, 0)})
+		}
+	}
+	for _, c := range doing {
+		if !taken[c] {
+			out = append(out, together{members: []uint32{c}})
+		}
+	}
+	return out
+}
+
+// look counts what was seen in wider ranges: every address in them and its requests, whatever it did. It reads
+// all the clients once, and only when there's a range to ask about.
+func (r *ranger) look(ranges []netip.Prefix) {
+	if len(ranges) == 0 {
+		return
+	}
+	if r.seen == nil {
+		r.seen = map[netip.Prefix]*about{}
+	}
+	var bits [2][]int // the widths that are asked about, for IPv4 and IPv6
+	for _, prefix := range ranges {
+		r.seen[prefix] = &about{}
+		family := 1
+		if prefix.Addr().Is4() {
+			family = 0
+		}
+		bits[family] = appendOnce(bits[family], prefix.Bits())
+	}
+	asked := make(map[netip.Prefix]*about, len(ranges))
+	for _, prefix := range ranges {
+		asked[prefix] = r.seen[prefix]
+	}
+	for i := range r.clients {
+		c := &r.clients[i]
+		a, family, ok := address(r.table.Text(c.id))
+		if !ok {
+			continue
+		}
+		for _, width := range bits[family] {
+			prefix, _ := a.Prefix(width)
+			all := asked[prefix]
+			if all == nil {
+				continue
+			}
+			if c.home {
+				all.home = true
+				continue
+			}
+			all.addresses++
+			all.requests += int(c.requests)
+		}
+	}
+}
+
+func appendOnce(list []int, n int) []int {
+	for _, have := range list {
+		if have == n {
+			return list
+		}
+	}
+	return append(list, n)
+}
+
+// acting is how a finding says that it's about several addresses: of one network, or of a wider range.
+func (t *together) acting() string {
+	switch {
+	case t.name == "":
+		return ""
+	case t.networks > 1:
+		return comma(t.networks) + " networks, " + comma(len(t.members)) + " addresses: "
+	}
+	return comma(len(t.members)) + " addresses: "
+}

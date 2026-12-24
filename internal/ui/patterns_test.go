@@ -24,7 +24,7 @@ func TestPatterns(t *testing.T) {
 	if os.Getenv("TLOG_SHOW") != "" {
 		t.Log("\n" + s)
 	}
-	for _, want := range []string{"Patterns · 23 findings", "overload", "scraper", "300 pages, 0 assets, no referrer, 1 per 2 s, for 9 min",
+	for _, want := range []string{"Patterns · 24 findings", "overload", "scraper", "300 pages, 0 assets, no referrer, 1 per 2 s, for 9 min",
 		"burst", "240 requests in 1 min, 240× its usual (1 per min)", "quiet", "usually 150", "scanner", "203.0.113.7", "DE", "38 paths, 38 × 4xx, 8 attack paths, in 3 min",
 		"login attempts", "AI crawler", "240 requests from 12 addresses, to 4 hosts", "enter Requests", "? Help", "q Quit"} {
 		if !strings.Contains(s, want) {
@@ -32,7 +32,7 @@ func TestPatterns(t *testing.T) {
 		}
 	}
 	// The tab's own key is in the tabs line, not among the keys.
-	if lines := strings.Split(s, "\n"); m.tab != tabPatterns || len(m.found) != 23 || !strings.Contains(lines[2], "p Patterns") ||
+	if lines := strings.Split(s, "\n"); m.tab != tabPatterns || len(m.found) != 24 || !strings.Contains(lines[2], "p Patterns") ||
 		strings.Contains(lines[len(lines)-1], "Patterns") {
 		t.Fatalf("tab %d, %d findings", m.tab, len(m.found))
 	}
@@ -64,8 +64,8 @@ func TestPatterns(t *testing.T) {
 	if m.tab != tabPatterns || m.filterText != "" || m.help {
 		t.Fatalf("tab %d, %q", m.tab, m.filterText)
 	}
-	// Enter shows the requests behind a finding: the fourth is the scanner.
-	press(m, "down", "down", "down")
+	// Enter shows the requests behind a finding: the fifth is the scanner.
+	press(m, "down", "down", "down", "down")
 	f := m.found[m.foundList.cursor]
 	if f.Kind != patterns.Scanner || f.Who != "203.0.113.7" {
 		t.Fatalf("%+v", f)
@@ -85,12 +85,12 @@ func TestPatterns(t *testing.T) {
 	}
 	// Each finding's filter can be used, and shows its requests.
 	m, _ = browserOn(t, "", writeDemo)
-	for i := range 23 {
+	for i := range 24 {
 		press(m, "p", "home")
 		for range i {
 			press(m, "down")
 		}
-		if len(m.found) != 23 || m.tab != tabPatterns {
+		if len(m.found) != 24 || m.tab != tabPatterns {
 			t.Fatalf("%d findings on tab %d", len(m.found), m.tab)
 		}
 		f := m.found[i]
@@ -119,7 +119,7 @@ func TestPatterns(t *testing.T) {
 		t.Errorf("a narrow window:\n%s", s)
 	}
 	press(m, "end")
-	if m.foundList.cursor != 22 || !strings.Contains(screen(m), "old browser") {
+	if m.foundList.cursor != 23 || !strings.Contains(screen(m), "old browser") {
 		t.Errorf("the last finding:\n%s", screen(m))
 	}
 }
@@ -157,13 +157,13 @@ func TestPatternsOfAKind(t *testing.T) {
 	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 30} })
 	everything := len(m.view)
 	press(m, "p")
-	if len(m.found) != 23 {
+	if len(m.found) != 24 {
 		t.Fatalf("%d findings", len(m.found))
 	}
 	run(m, m.setFilter("kind:scanner,login-attempts"))
 	s := screen(m)
-	if len(m.found) != 4 || m.foundAll != 23 || m.tab != tabPatterns ||
-		!strings.Contains(s, "Patterns · 4 of 23 findings, kind:scanner,login-attempts") || strings.Contains(s, "scraper") ||
+	if len(m.found) != 5 || m.foundAll != 24 || m.tab != tabPatterns ||
+		!strings.Contains(s, "Patterns · 5 of 24 findings, kind:scanner,login-attempts") || strings.Contains(s, "scraper") ||
 		strings.Contains(s, "kind: is for Patterns") {
 		t.Fatalf("%d of %d\n%s", len(m.found), m.foundAll, s)
 	}
@@ -183,7 +183,7 @@ func TestPatternsOfAKind(t *testing.T) {
 		}
 	}
 	// Enter on a finding keeps the kinds, so that p comes back to them.
-	press(m, "p", "home", "down", "down", "enter")
+	press(m, "p", "home", "down", "down", "down", "enter")
 	if m.tab != tabRequests || m.filterText != "kind:scanner,login-attempts client:203.0.113.7" || len(m.view) != 38 {
 		t.Fatalf("%q shows %d requests on tab %d", m.filterText, len(m.view), m.tab)
 	}
@@ -193,10 +193,10 @@ func TestPatternsOfAKind(t *testing.T) {
 	}
 	// Wildcards, a kind left out, quotes, and one that there's nothing of.
 	for text, want := range map[string]string{
-		"kind:*crawler":               "Patterns · 4 of 23 findings, 'kind:*crawler'",
-		"-kind:*crawler -kind:script": "Patterns · 17 of 23 findings, '-kind:*crawler' -kind:script",
-		`kind:"AI crawler"`:           "Patterns · 2 of 23 findings, 'kind:AI crawler'",
-		"kind:x*":                     "No findings of this kind; without the kind: words there are 23.",
+		"kind:*crawler":               "Patterns · 4 of 24 findings, 'kind:*crawler'",
+		"-kind:*crawler -kind:script": "Patterns · 18 of 24 findings, '-kind:*crawler' -kind:script",
+		`kind:"AI crawler"`:           "Patterns · 2 of 24 findings, 'kind:AI crawler'",
+		"kind:x*":                     "No findings of this kind; without the kind: words there are 24.",
 		"kind:scanner kind:scraper":   "two kind: words match none; kind:a,b shows either.",
 		"kind:scanner status:599":     "Nothing stands out in these requests.",
 	} {
@@ -216,7 +216,7 @@ func TestPatternsOfAKind(t *testing.T) {
 	}
 	// x clears it with the rest.
 	press(m, "esc", "esc", "x")
-	if m.filterText != "" || len(m.found) != 23 || !strings.Contains(screen(m), "Patterns · 23 findings in the requests") {
+	if m.filterText != "" || len(m.found) != 24 || !strings.Contains(screen(m), "Patterns · 24 findings in the requests") {
 		t.Errorf("%q, %d findings\n%s", m.filterText, len(m.found), screen(m))
 	}
 }

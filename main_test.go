@@ -413,7 +413,7 @@ func TestPatterns(t *testing.T) {
 	dir := demoFolder(t)
 	code, out, errOut := runMain("", "patterns", dir)
 	found := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	if code != 0 || len(found) != 23 || errOut != "" {
+	if code != 0 || len(found) != 24 || errOut != "" {
 		t.Fatalf("%d, %d findings, %q\n%s", code, len(found), errOut, out)
 	}
 	for _, want := range []string{
@@ -426,12 +426,17 @@ func TestPatterns(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
 	}
-	if !strings.HasPrefix(found[0], " 34.8  scanner         198.51.100.0/24   20") || !strings.Contains(found[22], "old browser") {
-		t.Errorf("the first and the last:\n%s\n%s", found[0], found[22])
+	if !strings.HasPrefix(found[0], " 34.8  scanner         198.51.100.0/24   20") || !strings.Contains(found[23], "old browser") {
+		t.Errorf("the first and the last:\n%s\n%s", found[0], found[23])
+	}
+	// The scanner whose addresses are all over a /16 is one finding, with the range as who.
+	if !strings.HasPrefix(found[1], " 32.2  scanner         198.18.0.0/16     20") ||
+		!strings.HasSuffix(found[1], "  6 networks, 6 addresses: 2 paths, 12 × 4xx, 2 attack paths, in 9 min") {
+		t.Errorf("the second:\n%s", found[1])
 	}
 	// From a score on, with a filter, and with nothing to find: 0 each time.
 	code, out, _ = runMain("", "patterns", "--min-score", "25", dir)
-	if n := strings.Count(out, "\n"); code != 0 || n != 5 || strings.Contains(out, "scraper") {
+	if n := strings.Count(out, "\n"); code != 0 || n != 6 || strings.Contains(out, "scraper") {
 		t.Errorf("from 25: %d, %d findings\n%s", code, n, out)
 	}
 	code, out, _ = runMain("", "patterns", "-f", "client:203.0.113.7", "--min-score=20.6", dir)
@@ -546,7 +551,7 @@ func TestPatternsOfAKind(t *testing.T) {
 		return kinds
 	}
 	for filter, want := range map[string]string{
-		"since:3d kind:scanner,login-attempts": "scanner,login attempts,scanner,login attempts",
+		"since:3d kind:scanner,login-attempts": "scanner,scanner,login attempts,scanner,login attempts",
 		`kind:"Login Attempts"`:                "login attempts,login attempts",
 		"kind:*crawler":                        "AI crawler,AI crawler,SEO crawler,search crawler",
 		"kind:*crawler -kind:ai-crawler":       "SEO crawler,search crawler",
@@ -560,7 +565,7 @@ func TestPatternsOfAKind(t *testing.T) {
 	}
 	// With --min-score.
 	code, out, _ := runMain("", "patterns", "-f", "since:3d kind:scanner,login-attempts", "--min-score", "28", dir)
-	if got := strings.Join(kindsOf(out), ","); code != 0 || got != "scanner,login attempts" {
+	if got := strings.Join(kindsOf(out), ","); code != 0 || got != "scanner,scanner,login attempts" {
 		t.Errorf("from 28: %d %q", code, got)
 	}
 	// Two kind: words both have to match, as other words do: nothing, and why.
