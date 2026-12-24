@@ -399,7 +399,7 @@ func TestWrongWordsShow(t *testing.T) {
 	}
 	// Only that word is red.
 	raw := strings.Split(m.View().Content, "\n")[1]
-	if !strings.Contains(raw, "31") || red.Render("s") == bold.Render("s") {
+	if !strings.Contains(raw, "31") || m.look.red.Render("s") == bold.Render("s") {
 		t.Fatalf("no red in %q", raw)
 	}
 	var reds strings.Builder

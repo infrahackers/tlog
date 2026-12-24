@@ -18,12 +18,8 @@ import (
 	"github.com/infrahackers/tlog/internal/summary"
 )
 
-// The terminal's own colours, so tlog fits light and dark themes.
+// The styles that are the same whatever the terminal's colours; those with a colour are a look's.
 var (
-	green   = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	blue    = lipgloss.NewStyle().Foreground(lipgloss.Color("4"))
-	yellow  = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
-	red     = lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true)
 	muted   = lipgloss.NewStyle().Faint(true)
 	noRoute = lipgloss.NewStyle().Faint(true).Italic(true)
 	bold    = lipgloss.NewStyle().Bold(true)
@@ -89,20 +85,6 @@ func comma(n int) string {
 		s = s[:i] + "," + s[i:]
 	}
 	return s
-}
-
-func statusStyle(status int) lipgloss.Style {
-	switch status / 100 {
-	case 2:
-		return green
-	case 3:
-		return blue
-	case 4:
-		return yellow
-	case 5:
-		return red
-	}
-	return lipgloss.NewStyle()
 }
 
 type column struct {
@@ -266,32 +248,86 @@ func (m *Model) requestLine(r logs.Record, columns []column, longTimes, selected
 		cells[i] = cell(c, values[c.title])
 	}
 	line := strings.Join(cells, " ")
+	home := m.isHome(r.Client)
 	switch {
-	case selected:
+	case selected && (home || r.NoRoute()):
 		return cursor.Render(fit(line, m.width, false))
-	case m.isHome(r.Client):
+	case home:
 		return muted.Render(line)
 	case r.NoRoute():
 		return noRoute.Render(line)
 	}
+	// What says something is in a colour: the status, a path that failed at the server, a duration that's long.
+	// What's the same on most rows is faint, so that the rest is found sooner: the date, GET and HEAD, and the
+	// "Mozilla/5.0" that nearly every agent starts with. The row with the cursor keeps the colours, turned
+	// around as the rest of it is, and leaves the faint out: on a reversed row it only makes the text harder to read.
+	plain, quiet := lipgloss.NewStyle(), muted
+	if selected {
+		plain, quiet = cursor, cursor
+	}
+	on := func(style lipgloss.Style) lipgloss.Style { return style.Reverse(selected) }
 	for i, c := range columns {
+		style := plain
 		switch {
 		case c.title == "St":
-			cells[i] = statusStyle(r.Status).Render(cells[i])
+			style = on(m.look.status(r.Status))
 		case c.title == "ms" && r.Duration >= Slow:
-			cells[i] = red.Render(cells[i])
+			style = on(m.look.red)
+		case c.title == "ms" && r.Duration >= Slowish:
+			style = on(m.look.yellow)
+		case c.title == "Host / path" && r.Status >= 500 && r.Status <= 599:
+			style = on(m.look.red)
+		case c.title == "Method" && (r.Method == "GET" || r.Method == "HEAD"):
+			style = quiet
+		case c.title == "Time" && longTimes:
+			date := len("01-02 ")
+			cells[i] = quiet.Render(cells[i][:date]) + plain.Render(cells[i][date:])
+			continue
+		case c.title == "Agent" && strings.HasPrefix(cells[i], usualAgent):
+			cells[i] = quiet.Render(usualAgent) + plain.Render(cells[i][len(usualAgent):])
+			continue
 		}
+		// The colour is for the text, not for the room around it: on the cursor's row that would be a block of it.
+		text := strings.TrimSpace(cells[i])
+		before, after, _ := strings.Cut(cells[i], text)
+		if text == "" {
+			cells[i] = style.Render(cells[i])
+			continue
+		}
+		cells[i] = plain.Render(before) + style.Render(text) + plain.Render(after)
 	}
-	return strings.Join(cells, " ")
+	line = strings.Join(cells, plain.Render(" "))
+	if rest := m.width - ansi.StringWidth(line); selected && rest > 0 {
+		line += cursor.Render(strings.Repeat(" ", rest))
+	}
+	return line
+}
+
+// usualAgent is how nearly every browser's agent starts, and many a crawler's: it says nothing.
+const usualAgent = "Mozilla/5.0 "
+
+// filterView is the filter line while it isn't edited. Without a filter it says so, in place of an example that
+// reads as a filter; with one it's bold, since everything below is only what it lets through.
+func (m *Model) filterView() string {
+	prompt := m.input.Prompt
+	if m.filterText == "" {
+		return prompt + muted.Render(ansi.Truncate("none · f or / to filter, for example status:4xx host:shop.*", max(m.width-len(prompt), 0), "…"))
+	}
+	text, room := Clean(m.filterText), m.width-len(prompt)
+	line := prompt + bold.Render(ansi.Truncate(text, max(room, 0), "…"))
+	if hint := "  · x clears, f changes"; ansi.StringWidth(text)+ansi.StringWidth(hint) <= room {
+		line += muted.Render(hint)
+	}
+	return line
 }
 
 // View draws the browser.
 func (m *Model) View() tea.View {
-	lines := []string{m.barView(), m.input.View(), m.tabsView()}
+	lines := []string{m.barView(), m.filterView(), m.tabsView()}
 	if m.editing {
 		lines[1] = m.filterLine()
 		if _, reason := m.badWords(); reason != "" {
-			lines[2] = red.Render(" " + Clean(reason)) // why the word in red can't be used, right under it
+			lines[2] = m.look.red.Render(" " + Clean(reason)) // why the word in red can't be used, right under it
 		}
 	}
 	var content []string
@@ -387,11 +423,11 @@ func (m *Model) barView() string {
 		parts = slices.DeleteFunc(parts, func(part string) bool { return part == memory })
 		return m.narrowBar(parts, with)
 	}
-	// Near the limit it's yellow, as a warning before tlog asks.
+	// Near the limit it's m.look.yellow, as a warning before tlog asks.
 	before, after, _ := strings.Cut(fit(line, m.width, false), memory)
 	style := barLine
 	if m.memoryNear() {
-		style = barLine.Foreground(yellow.GetForeground())
+		style = barLine.Foreground(m.look.yellow.GetForeground())
 	}
 	return barLine.Render(before) + style.Render(memory) + barLine.Render(after)
 }
@@ -432,27 +468,27 @@ func (m *Model) countsView() string {
 		return line + muted.Render(credit)
 	}
 	if m.notice != "" {
-		return fit(red.Render(" " + m.notice))
+		return fit(m.look.red.Render(" " + m.notice))
 	}
+	// The classes in their colours as the rows have them, and the rest faint: a faint colour is a paler one, which
+	// is hard to read on a light background.
 	var b strings.Builder
 	b.WriteString(" ")
-	for _, c := range []struct {
-		name  string
-		style lipgloss.Style
-	}{{"2xx", green}, {"3xx", blue}, {"4xx", yellow}, {"5xx", red}} {
-		b.WriteString(c.style.Render(c.name) + " " + comma(m.summary.Statuses[c.name]) + "  ")
+	for i, name := range [...]string{"2xx", "3xx", "4xx", "5xx"} {
+		b.WriteString(m.look.classes()[i].Render(name) + muted.Render(" "+comma(m.summary.Statuses[name])+"  "))
 	}
+	var rest strings.Builder
 	if m.routes() {
-		b.WriteString(fmt.Sprintf("· no route %s  ", comma(m.summary.NoRoute)))
+		rest.WriteString(fmt.Sprintf("· no route %s  ", comma(m.summary.NoRoute)))
 	}
-	b.WriteString(fmt.Sprintf("· %s shown", comma(len(m.view))))
+	rest.WriteString(fmt.Sprintf("· %s shown", comma(len(m.view))))
 	if m.tab != tabPatterns && m.chosen != nil && m.chosen.HasKinds() {
-		b.WriteString("  · kind: is for Patterns, not the requests")
+		rest.WriteString("  · kind: is for Patterns, not the requests")
 	}
 	if m.log != nil && m.log.Skipped > 0 {
-		b.WriteString(fmt.Sprintf("  · skipped %s lines that aren't JSON", comma(m.log.Skipped)))
+		rest.WriteString(fmt.Sprintf("  · skipped %s lines that aren't JSON", comma(m.log.Skipped)))
 	}
-	return fit(muted.Render(b.String()))
+	return fit(b.String() + muted.Render(rest.String()))
 }
 
 func (m *Model) keysView() string {
@@ -585,7 +621,7 @@ func (m *Model) groupsView() []string {
 		if i == m.groupList.cursor {
 			line = cursor.Render(fit(line, m.width, false))
 		} else {
-			for j, style := range []lipgloss.Style{green, blue, yellow, red} {
+			for j, style := range []lipgloss.Style{m.look.green, m.look.blue, m.look.yellow, m.look.red} {
 				cells[2+j] = style.Render(cells[2+j])
 			}
 			line = " " + strings.Join(cells, " ")
@@ -646,7 +682,7 @@ func (m *Model) sections() []section {
 		case c.Home:
 			mark, style = "home", muted
 		case c.Scanner():
-			mark, style = "⚑ scanner?", red
+			mark, style = "⚑ scanner?", m.look.red
 		}
 		errors := fmt.Sprintf("%.0f %%", 100*float64(c.Errors)/float64(max(c.Requests, 1)))
 		clients.rows = append(clients.rows, sectionRow{
@@ -809,7 +845,7 @@ func (m *Model) summaryView() []string {
 		sparkWidth = per * len(s.Timeline)
 	}
 	for _, line := range Sparkline(s.Timeline, sparkWidth, 3) {
-		lines = append(lines, " "+blue.Render(line))
+		lines = append(lines, " "+line) // in no colour: blue is 3xx, and this is every request
 	}
 	lines = append(lines, "")
 	sections := m.sections()

@@ -460,7 +460,7 @@ func (m *Model) menuView() []string {
 		}
 		switch {
 		case row.bad != "":
-			line += red.Render(" " + Clean(row.bad))
+			line += m.look.red.Render(" " + Clean(row.bad))
 		case row.typed:
 			line += muted.Render(" as typed")
 		}
@@ -729,7 +729,7 @@ func (m *Model) completed(text []rune) tea.Cmd {
 	return nil
 }
 
-// filterLine draws the filter line while it's edited: the words that can't be used in red, and the cursor. When
+// filterLine draws the filter line while it's edited: the words that can't be used in m.look.red, and the cursor. When
 // the text is longer than the window, the part around the cursor shows.
 func (m *Model) filterLine() string {
 	text, at := []rune(m.input.Value()), m.input.Position()
@@ -751,7 +751,7 @@ func (m *Model) filterLine() string {
 		}
 		style := bold
 		if slices.ContainsFunc(bad, func(s span) bool { return i >= s.from && i < s.to }) {
-			style = red
+			style = m.look.red
 		}
 		if i == at && !m.menu.inField {
 			style = style.Reverse(true)

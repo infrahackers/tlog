@@ -13,6 +13,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/geo"
@@ -32,8 +33,10 @@ var Ranges = []struct{ Name, Since string }{
 }
 
 const (
-	// Slow is the duration from which a request is shown in red.
+	// Slow is the duration from which a request is shown in m.look.red.
 	Slow = time.Second
+	// Slowish is from where a request's duration is yellow in the list: not slow, but worth a look.
+	Slowish = Slow / 4
 	// FollowRefresh is how often, at most, the summary and the groups are made again while following.
 	FollowRefresh = 5 * time.Second
 	// FollowEvery is how often the files are read while following.
@@ -171,6 +174,9 @@ type Model struct {
 	fits       Fits // the longest client and method in view, for their columns
 
 	width, height int
+	look          look                 // the colours, for the terminal's background and number of colours
+	dark          bool                 // the terminal's background is dark, or didn't say
+	profile       colorprofile.Profile // how many colours the terminal has
 	tab           tab
 	requests      list
 
@@ -206,14 +212,18 @@ type Model struct {
 func New(cfg Config) *Model {
 	input := textinput.New()
 	input.Prompt = "filter: "
-	input.Placeholder = "status:4xx host:shop.* -client:home ua:bot since:2h  (f or / to change)"
-	styles := textinput.DefaultDarkStyles()
+	// The input keeps the text and the place in it; the browser draws the filter line itself (filterView and
+	// filterLine), so its styles only say that the cursor doesn't blink, which would be a timer that never ends.
+	styles := textinput.DefaultStyles(true)
 	styles.Cursor.Blink = false
 	input.SetStyles(styles)
 	input.SetValue(cfg.Filter)
 	home := cfg.Home
 	return &Model{
 		cfg:        cfg,
+		look:       lookFor(true, colorprofile.ANSI),
+		dark:       true,
+		profile:    colorprofile.ANSI,
 		isHome:     func(client string) bool { return filter.InNetworks(client, home) },
 		now:        time.Now,
 		every:      FollowEvery,
@@ -230,7 +240,9 @@ func New(cfg Config) *Model {
 func (m *Model) Err() error { return m.err }
 
 // Init starts reading.
-func (m *Model) Init() tea.Cmd { return tea.Batch(m.load(), m.memoryTick()) }
+func (m *Model) Init() tea.Cmd {
+	return tea.Batch(m.load(), m.memoryTick(), tea.RequestBackgroundColor)
+}
 
 func wait(ch chan tea.Msg) tea.Cmd {
 	return func() tea.Msg {
@@ -460,6 +472,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.input.SetWidth(max(m.width-len(m.input.Prompt)-2, 10))
 		m.requests.show(len(m.view), m.listHeight())
+		return m, nil
+	case tea.BackgroundColorMsg:
+		// The terminal's answer to Init's question. One that doesn't answer is taken to be dark, where its own
+		// colours are used: as tlog always did.
+		m.dark = msg.IsDark()
+		m.look = lookFor(m.dark, m.profile)
+		return m, nil
+	case tea.ColorProfileMsg:
+		m.profile = msg.Profile
+		m.look = lookFor(m.dark, m.profile)
 		return m, nil
 	case pipedMsg:
 		if msg.load == m.loadID {

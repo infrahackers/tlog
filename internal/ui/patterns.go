@@ -6,7 +6,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/infrahackers/tlog/internal/patterns"
 )
@@ -52,17 +51,6 @@ func (m *Model) patternsKey(k string) tea.Cmd {
 		}
 	}
 	return nil
-}
-
-// kindStyle colours a kind by what it is: what attacks or breaks in red, what's odd in yellow, crawlers in blue.
-func kindStyle(kind patterns.Kind) lipgloss.Style {
-	switch kind {
-	case patterns.Scanner, patterns.Logins, patterns.ScanTool, patterns.Overload, patterns.Scraper, patterns.Quiet:
-		return red
-	case patterns.AICrawler, patterns.SEOCrawler, patterns.SearchCrawler, patterns.OtherBot:
-		return blue
-	}
-	return yellow
 }
 
 func (m *Model) patternsView() []string {
@@ -140,7 +128,7 @@ func (m *Model) patternsView() []string {
 			lines = append(lines, cursor.Render(fit(" "+strings.Join(cells, " "), m.width, false)))
 			continue
 		}
-		cells[1] = kindStyle(f.Kind).Render(cells[1])
+		cells[1] = m.look.kind(f.Kind).Render(cells[1])
 		cells[0] = muted.Render(cells[0])
 		lines = append(lines, " "+strings.Join(cells, " "))
 	}
@@ -168,7 +156,7 @@ func (m *Model) helpLines() []string {
 			if i == 0 {
 				name = about.Name
 			}
-			lines = append(lines, "  "+kindStyle(kind).Render(fit(name, 16, false))+" "+line)
+			lines = append(lines, "  "+m.look.kind(kind).Render(fit(name, 16, false))+" "+line)
 		}
 	}
 	lines = append(lines, "")
