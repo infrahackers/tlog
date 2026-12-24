@@ -2,6 +2,8 @@ package patterns
 
 import (
 	"net/netip"
+	"slices"
+	"time"
 
 	"github.com/infrahackers/tlog/internal/logs"
 )
@@ -18,6 +20,15 @@ const (
 	// the others in the range ask for more than the addresses doing it, the range isn't theirs.
 	WideAddresses = 2.0 / 3
 	WideRequests  = 1.0 / 2
+	// WideTogether is how many addresses a wider range takes, one more than a /24: in a provider's range, three
+	// unrelated scanners are easily found.
+	WideTogether = Together + 1
+	// WideGap is how long apart the addresses of a wider range may start, the one after the other: those that a
+	// job is spread over start within minutes of each other, and unrelated scanners in a provider's range come
+	// and go over days. The addresses are put in order of their first request, and a gap of more than this
+	// splits them; the largest group that's left is the range's. A gap and not a window, so that a job that takes
+	// an hour or more to start all its addresses is still one.
+	WideGap = 15 * time.Minute
 )
 
 // widths are the networks that addresses can act together in, the narrowest first: for IPv4 and for IPv6. Never
@@ -60,10 +71,12 @@ func address(text string) (netip.Addr, int, bool) {
 // they are, one by one. A network is as wide as the addresses doing it reach, and no wider:
 //
 //   - In a /24 (/48) it takes Together addresses, as it always did.
-//   - A wider range takes Together addresses too, in at least two of the networks a step narrower: with one,
-//     that one says it more exactly. And the range has to be theirs: WideAddresses of the addresses seen in it are
-//     doing it, with WideRequests of its requests, and none of the home addresses is in it.
-//   - The widest range that does is the one, and the narrower ones in it aren't findings beside it.
+//   - A wider range takes WideTogether addresses that started together (see WideGap), in at least two of the
+//     networks a step narrower: with one, that one says it more exactly. And the range has to be theirs:
+//     WideAddresses of the addresses seen in it are doing it, with WideRequests of its requests, and none of the
+//     home addresses is in it.
+//   - The widest range that does is the one, and the narrower ones in it aren't findings beside it. Those of its
+//     addresses that didn't start with the others can be in a narrower one.
 func (r *ranger) group(doing []uint32) (out []together) {
 	type place struct {
 		address netip.Addr
@@ -97,9 +110,15 @@ func (r *ranger) group(doing []uint32) (out []together) {
 	var ask []netip.Prefix
 	for l := 1; l < len(levels); l++ {
 		for prefix, members := range levels[l] {
-			if len(members) < Together || networks(members, l-1) < 2 {
+			if len(members) >= WideTogether {
+				members = r.started(members)
+			}
+			if len(members) < WideTogether || networks(members, l-1) < 2 {
 				delete(levels[l], prefix)
-			} else if r.seen[prefix] == nil {
+				continue
+			}
+			levels[l][prefix] = members
+			if r.seen[prefix] == nil {
 				ask = append(ask, prefix)
 			}
 		}
@@ -117,8 +136,10 @@ func (r *ranger) group(doing []uint32) (out []together) {
 	taken := map[uint32]bool{}
 	for l := len(levels) - 1; l >= 0; l-- {
 		for prefix, members := range levels[l] {
-			if len(members) < Together || taken[members[0]] || l > 0 && !theirs(prefix, members) {
-				continue // all of a range's members are in the wider range that has one of them
+			members = slices.DeleteFunc(members, func(c uint32) bool { return taken[c] })
+			if l == 0 && len(members) < Together ||
+				l > 0 && (len(members) < WideTogether || networks(members, l-1) < 2 || !theirs(prefix, members)) {
+				continue
 			}
 			for _, c := range members {
 				taken[c] = true
@@ -132,6 +153,29 @@ func (r *ranger) group(doing []uint32) (out []together) {
 		}
 	}
 	return out
+}
+
+// started gives the largest group of addresses that started together: in the order of their first request, with
+// no more than WideGap between the one and the next. Of two as large, the first.
+func (r *ranger) started(members []uint32) []uint32 {
+	sorted := slices.Clone(members)
+	slices.SortFunc(sorted, func(a, b uint32) int {
+		if d := r.clients[a].first - r.clients[b].first; d != 0 {
+			return int(d>>63 | 1)
+		}
+		return int(a) - int(b)
+	})
+	var best []uint32
+	from := 0
+	for i := 1; i <= len(sorted); i++ {
+		if i == len(sorted) || r.clients[sorted[i]].first-r.clients[sorted[i-1]].first > int64(WideGap) {
+			if i-from > len(best) {
+				best = sorted[from:i]
+			}
+			from = i
+		}
+	}
+	return best
 }
 
 // look counts what was seen in wider ranges: every address in them and its requests, whatever it did. It reads

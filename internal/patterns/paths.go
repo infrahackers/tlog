@@ -16,7 +16,8 @@ var AttackPaths = []string{
 	"/.env", "/.git/", "/.svn/", "/.hg/", "/.aws/", "/.ssh/", "/.kube/", "/.docker/", "/.npmrc", "/.htpasswd",
 	"/.htaccess", "/.ds_store", "/.vscode/", "/.idea/", "/wp-config.php", "/id_rsa", "/etc/passwd", "/etc/shadow",
 	"/proc/self/", "/backup.sql", "/dump.sql", "/database.sql", "/config.json.bak", "/web.config",
-	// Out of the folder, and bytes that cut a file name short.
+	// Out of the folder, and bytes that cut a file name short. "../" and "..\\" only count as a whole segment: see
+	// traversal.
 	"../", "..\\", "..%2f", "..%5c", "%2e%2e", "%252e", "%00",
 	// Code and queries in the URL.
 	"${jndi:", "%24%7bjndi", "union select", "union+select", "union%20select", "information_schema", "<script",
@@ -29,13 +30,59 @@ var AttackPaths = []string{
 // ProbePaths are parts of a URL that belong to software a site may or may not run: its login, its admin pages,
 // its status pages. On a site that has it they're ordinary (a WordPress site gets real requests for
 // wp-login.php), so one of these only makes a request a probe when the site answered that it isn't there or isn't
-// allowed: a 4xx, or no route.
+// allowed: a 4xx (not one of those that say nothing about the path, see missing), or no route. And not on a host
+// that answered paths of the same software with a 2xx: that host has it, and a 404 there is a page or a plugin
+// that's gone, not a probe. Mail clients ask for /autodiscover/autodiscover.xml all day, so that one is no probe.
 var ProbePaths = []string{
 	"/wp-login.php", "/wp-admin", "/xmlrpc.php", "/wp-includes/", "/wp-content/plugins/", "/wlwmanifest.xml",
 	"/phpmyadmin", "/pma/", "/myadmin", "/adminer", "/phpinfo", "/info.php", "/administrator/", "/cgi-bin/",
 	"/server-status", "/server-info", "/actuator/", "/manager/html", "/solr/", "/jenkins/", "/telescope/",
 	"/owa/", "/ecp/", "/autodiscover/", "/remote/login", "/console/", "/debug/", "/config.php", "/setup.php",
 	"/install.php", "/api/v1/pods", "/v2/_catalog",
+}
+
+// Software is the probe paths that belong to one program, where that's more than one path: a host that answered
+// one of them has the program, and the others aren't probes there either. Every other probe path is a program of
+// its own.
+var Software = [][]string{
+	{"/wp-login.php", "/wp-admin", "/xmlrpc.php", "/wp-includes/", "/wp-content/plugins/", "/wlwmanifest.xml"},
+	{"/phpmyadmin", "/pma/", "/myadmin"},
+	{"/phpinfo", "/info.php"},
+	{"/server-status", "/server-info"},
+	{"/owa/", "/ecp/", "/autodiscover/"},
+}
+
+// mailDiscovery is the probe path that mail clients ask for, on any host whose name they're set up with.
+const mailDiscovery = "/autodiscover/autodiscover.xml"
+
+// softwareBits has the bit of the program of each probe path.
+var softwareBits = func() map[string]uint32 {
+	bits := map[string]uint32{}
+	next := uint32(1)
+	for _, program := range Software {
+		for _, path := range program {
+			bits[path] = next
+		}
+		next <<= 1
+	}
+	for _, path := range ProbePaths {
+		if bits[path] == 0 {
+			bits[path] = next
+			next <<= 1
+		}
+	}
+	return bits
+}()
+
+// software gives the programs that a path's probe paths belong to, as bits: see Software.
+func software(path string) (programs uint32) {
+	bare, _, _ := strings.Cut(strings.ToLower(path), "?")
+	for _, probe := range ProbePaths {
+		if strings.Contains(bare, probe) {
+			programs |= softwareBits[probe]
+		}
+	}
+	return programs
 }
 
 // LoginPaths are where people log in: a path (without its query) that is one of these or ends with it. A POST to
@@ -122,7 +169,9 @@ var parts = func() (by [256][]part) {
 		class uint8
 	}{{AttackPaths, pathAttack}, {ProbePaths, pathProbe}} {
 		for _, text := range list.parts {
-			by[text[0]] = append(by[text[0]], part{text, list.class})
+			if text != "../" && text != "..\\" {
+				by[text[0]] = append(by[text[0]], part{text, list.class})
+			}
 		}
 	}
 	return by
@@ -133,6 +182,26 @@ type part struct {
 	class uint8
 }
 
+// traversal reports whether a path (in lower case) goes out of its folder: it has .. as a whole segment or value.
+// Before it is the start, a slash, a backslash, = or a separator of the query, and after it a slash, a backslash,
+// a separator of the query, or the end. A shop that cuts a long product name short, as in /Some-Name-20..,
+// /Model-01.93-../ or /Model-T15.../, has .. in a segment of its own: that's no way out.
+func traversal(lower string) bool {
+	for at := 0; ; {
+		i := strings.Index(lower[at:], "..")
+		if i < 0 {
+			return false
+		}
+		i += at
+		before := i == 0 || strings.IndexByte("/\\=?&", lower[i-1]) >= 0
+		after := i+2 == len(lower) || strings.IndexByte("/\\?&", lower[i+2]) >= 0
+		if before && after {
+			return true
+		}
+		at = i + 1
+	}
+}
+
 // classify tells what a path is.
 func classify(path string) uint8 {
 	class := pathKnown
@@ -141,15 +210,19 @@ func classify(path string) uint8 {
 	}
 	lower := strings.ToLower(path)
 	bare, _, _ := strings.Cut(lower, "?")
-	for i := 0; i < len(lower) && class&pathAttack == 0; i++ {
+	if traversal(lower) {
+		class |= pathAttack
+	}
+	for i := 0; i+1 < len(lower) && class&pathAttack == 0; i++ {
+		next := lower[i+1] // every part has three characters or more: the second one first, which is quicker
 		for _, p := range parts[lower[i]] {
 			// A probe path is one in the path itself, not in its query.
-			if strings.HasPrefix(lower[i:], p.text) && (p.class == pathAttack || i+len(p.text) <= len(bare)) {
+			if p.text[1] == next && strings.HasPrefix(lower[i:], p.text) && (p.class == pathAttack || i+len(p.text) <= len(bare)) {
 				class |= p.class
 			}
 		}
 	}
-	if class&pathAttack != 0 {
+	if class&pathAttack != 0 || strings.HasSuffix(bare, mailDiscovery) {
 		class &^= pathProbe
 	}
 	class |= shape(bare)

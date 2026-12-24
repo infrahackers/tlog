@@ -202,8 +202,9 @@ func Scanners(until time.Time, n int) []string {
 	start := until.Add(-time.Duration(n+20) * time.Second)
 	var out []string
 	for i := range n {
-		// The first asks for the most, so that the order of their scores is known.
-		for j := range 3 + (n-i)/100 {
+		// The first asks for the most, so that the order of their scores is known; each asks for enough not to be a
+		// small one (SmallScan).
+		for j := range 25 + (n-i)/100 {
 			when := start.Add(time.Duration(i)*time.Second + time.Duration(j)*time.Millisecond)
 			out = append(out, sample.Line(when, fmt.Sprintf("3fff:%x::1", i+1), shop[0], shop[1], "GET", "/.env", 404, browser, "", rng))
 		}

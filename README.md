@@ -438,7 +438,7 @@ The weight is what the score starts from; see [The score](#the-score).
 
 | Kind | Weight | When it is a finding |
 | --- | --- | --- |
-| scanner | 10 | A client with 3 or more requests for attack paths, or with 15 or more different paths of which 90 % got a 4xx or no route. |
+| scanner | 10 | A client with 3 or more requests for attack paths, or with 15 or more different paths of which 90 % weren't there: a 404, a 410 or no route. |
 | login attempts | 9 | 10 or more POSTs to a login page, of which 70 % failed. |
 | overload | 8 | A host with far more requests, 5xx or slow answers in an hour than is usual for it. |
 | scan tool | 8 | The agent is that of a program made to scan. |
@@ -457,13 +457,42 @@ The weight is what the score starts from; see [The score](#the-score).
 | search crawler | 2 | An agent that names itself as a search engine's crawler. |
 | other bot | 2 | Any other agent that calls itself a bot, a crawler or a spider, or has a URL in it. |
 | old browser | 2 | The agent of a browser that has been out of use for years. |
+| refused | 2 | One finding for all addresses that aren't scanners and had 15 or more requests refused (403, 429 or 444), more than half of theirs. |
 
 The details per kind:
 
 - **scanner.** Attack paths are paths nobody asks for by accident: `/.env`, `/.git/`, `../`, `${jndi:`,
   `union select` and the like. Paths of software that a site may or may not run (`wp-login.php`, `/wp-admin`,
-  `/phpmyadmin`, `/cgi-bin/`, `/server-status`) only count when the answer was a 4xx or there was no route. So a
-  site that is WordPress isn't full of scanners.
+  `/phpmyadmin`, `/cgi-bin/`, `/server-status`) are probe paths. They only count when the answer was a 4xx or
+  there was no route, and not:
+  - on a host that answered paths of the same software with a 2xx. That host has it, and a 404 for a plugin that
+    was removed is no attack. Except on a host that seems to answer everything with a 2xx: 4 or more requests for
+    attack paths of which half or more got a 2xx, or a 2xx for the paths of 5 or more programs;
+  - when the client names itself as a crawler or a bot: crawlers follow old links. Its attack paths still count;
+  - for `/autodiscover/autodiscover.xml`, which mail clients ask for all day.
+
+  401 and 407 (log in first), 408 and 499 (the client went away) and 429 (slow down) never say that a path isn't
+  there. So a site that is WordPress isn't full of scanners. `../` and `..\` only count as a whole segment (after
+  the start, `/`, `\`, `=`, `?` or `&`, and before `/`, `\`, `?`, `&` or the end): a shop that cuts a long product
+  name short, as in `/Some-Name-20../`, has no attack paths. The encoded forms, such as `..%2f` and `%2e%2e`,
+  always count. Many different paths that aren't there are only those
+  with a 404, a 410 or no route: a 403, a 429 or nginx's 444 says that the request was refused, not that the path
+  is missing.
+- **A scanner's why** counts the attack paths that counted: attack paths, and probe paths that missed and count as
+  above. It ends with how long its visit took (`in 11 s`), or, when it came over a day or more, on how many days
+  of the clock it was seen (`on 3 days`): two visits a week apart aren't one of a week.
+- **small scans.** A server on the internet gets thousands of small scanners, and each would be a line of its own
+  that hides those that matter. A scanner that scores by less than 100 (its misses plus three for each attack
+  path: a score of 30 at most) and got no 2xx for an attack path is a small one. When there are 10 or more, they
+  are one scanner line: `2,380 addresses  small scans, nothing answered with a 2xx: 2,104 scanners, 31,977
+  requests`. It scores as the largest of them, and Enter does nothing on it: no filter can name thousands of
+  addresses. A filter such as `status:4xx` or `path:/.env` finds their requests among the others.
+- **refused.** Rate limits (429) and blocks (403, 444) make a crawler look like a scanner: nearly all its requests
+  get a 4xx. A client that isn't a scanner, with 15 or more requests refused that are more than half of its
+  requests, is counted in one refused finding: how many addresses, their requests, and the refused ones by status.
+  Its weight is the lowest, as refusing them is what was asked for. Enter shows all refused requests
+  (`status:403,429,444`). Attack paths count for a scanner whatever the answer, a 403 too; probe paths that were
+  refused don't, for a client that is refused more than half of its requests.
 - **login attempts.** Login pages are paths such as `/login`, `/wp-login.php`, `/xmlrpc.php` and `/api/auth`. A POST
   failed when it got a 401, 403 or 429, or a 200 after which the client asked for nothing else: a login that works
   is followed by the next page.
@@ -498,8 +527,12 @@ middle.
 them does enough to be a finding. So scanners, login attempts and scrapers are looked for a step wider too: in a
 /20 and a /16, and for IPv6 in a /40 and a /32. A wider range is the finding when:
 
-- 3 or more of its addresses each do some of it, in at least two of the networks a step narrower. With one, that
-  one says it more exactly.
+- 4 or more of its addresses each do some of it, in at least two of the networks a step narrower. With one, that
+  one says it more exactly. Three are easily found in a provider's range by chance.
+- They started together. A job spread over addresses starts them within minutes of each other, and unrelated
+  scanners in a provider's range come and go over days. In the order of their first request, a gap of more than
+  15 minutes from the one before splits them, and the largest group that's left is the range's. The others can be
+  in a narrower network, or be findings by themselves.
 - The range is theirs. At least two in three of the addresses seen in it are doing it, and at least half of its
   requests are theirs. A range that visitors come from too is never named: Enter filters on the range, and it may
   end up blocked. Two in three leaves room for a neighbour that does something else. Half of the requests is
@@ -533,12 +566,14 @@ overload to find, and `since:3d` does. Hours are those of the clock in UTC, show
 ### The score
 
 The score is the weight of the kind, times one more than the base-10 logarithm of how much there is of it. So ten
-times as much adds the weight once more. A network scores a fifth more. The score ranks the findings, and means
-nothing else.
+times as much adds the weight once more. A network scores a fifth more. A scanner that got a 2xx for an attack path
+scores three times as much, and says so ("1 answered with a 2xx"): it may have got what it was after. Not on a host
+that seems to answer everything with a 2xx (see scanner). The score ranks the findings, and means nothing else.
 
-"How much" is: for a scanner its 4xx and no-route requests, plus three for each request for an attack path; the
-failed logins; the pages of a scraper; the requests in a burst's minute or an overloaded hour (or its 5xx or slow
-answers); the requests a quiet host is short of; the different agents of many agents; the requests of the others.
+"How much" is: for a scanner its 4xx (but 401, 407, 408, 429 and 499) and no-route requests, plus three for each
+request for an attack path or a probe path that counts; the failed logins; the pages of a scraper; the requests in a
+burst's minute or an overloaded hour (or its 5xx or slow answers); the requests a quiet host is short of; the
+different agents of many agents; the requests of the others.
 
 ### Rules of thumb
 

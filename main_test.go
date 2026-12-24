@@ -613,9 +613,9 @@ func TestPatternsLimit(t *testing.T) {
 		{[]string{"--limit", "601"}, 601, ""},
 		{[]string{"--limit", "5000"}, 601, ""},
 		// With --min-score: of the findings that score that much.
-		{[]string{"--limit", "10", "--min-score", "25"}, 10, "tlog: the 10 findings with the highest scores, of 101: --limit 0 prints them all\n"},
-		{[]string{"--min-score", "25"}, 101, ""},
-		{[]string{"--limit", "0", "--min-score", "25"}, 101, ""},
+		{[]string{"--limit", "10", "--min-score", "30.8"}, 10, "tlog: the 10 findings with the highest scores, of 101: --limit 0 prints them all\n"},
+		{[]string{"--min-score", "30.8"}, 101, ""},
+		{[]string{"--limit", "0", "--min-score", "30.8"}, 101, ""},
 		// With kind: words: of the findings of those kinds.
 		{[]string{"-f", "kind:scanner"}, 500, "tlog: the 500 findings with the highest scores, of 600: --limit 0 prints them all\n"},
 		{[]string{"-f", "kind:login-attempts", "--limit", "1"}, 1, ""},
@@ -631,7 +631,7 @@ func TestPatternsLimit(t *testing.T) {
 				t.Fatalf("%v: line %d: %q", c.args, i, line)
 			}
 		}
-		if !strings.HasPrefix(out, "25.6  scanner") && c.args[len(c.args)-1] != "1" {
+		if !strings.HasPrefix(out, "30.9  scanner") && c.args[len(c.args)-1] != "1" {
 			t.Errorf("%v: the first is %q", c.args, strings.SplitN(out, "\n", 2)[0])
 		}
 	}
