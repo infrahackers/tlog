@@ -348,3 +348,15 @@ func TestCountries(t *testing.T) {
 		t.Error("countries without a database")
 	}
 }
+
+func TestUnmapped(t *testing.T) {
+	for client, want := range map[string]string{
+		"::ffff:203.0.113.7": "203.0.113.7", "::FFFF:203.0.113.7": "203.0.113.7", "::ffff:cb00:7107": "203.0.113.7",
+		"203.0.113.7": "203.0.113.7", "2001:db8::7": "2001:db8::7", "::ffff:": "::ffff:", "::ffff:nonsense": "::ffff:nonsense",
+		"::ffff:0:203.0.113.7": "::ffff:0:203.0.113.7", "": "", "::1": "::1",
+	} {
+		if got := string(unmapped([]byte(client))); got != want {
+			t.Errorf("%q: %q, not %q", client, got, want)
+		}
+	}
+}

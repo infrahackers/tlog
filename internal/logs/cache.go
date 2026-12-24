@@ -155,7 +155,7 @@ func (c *Cache) writable() bool {
 
 const (
 	cacheMagic   = "tlogreq\x00"
-	cacheVersion = 1
+	cacheVersion = 2 // 2: clients such as ::ffff:203.0.113.7 are kept as 203.0.113.7
 	headerSize   = 128
 	recordSize   = 48
 	// printBytes is how much of the start of a log file its fingerprint is taken of.

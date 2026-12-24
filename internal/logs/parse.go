@@ -3,6 +3,7 @@ package logs
 import (
 	"bytes"
 	"encoding/json"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -108,6 +109,7 @@ func (p *parser) read(line []byte, f *found) bool {
 	if !ok {
 		return false
 	}
+	f.texts[Client] = unmapped(f.texts[Client])
 	for _, field := range [...]Field{Path, Agent, Referrer} {
 		// These can be as long as their sender likes.
 		if b := f.texts[field]; len(b) > MaxText {
@@ -254,4 +256,22 @@ func took(seconds float64) time.Duration {
 		return 0
 	}
 	return time.Duration(seconds * float64(time.Second))
+}
+
+// unmapped is a client's address with an IPv4 address that's written as IPv6 (::ffff:203.0.113.7, as a server
+// that listens on IPv6 for both logs it) written as IPv4: it's the same client as 203.0.113.7, and is counted,
+// grouped, filtered and shown as one. Anything else stays as it is; the line itself keeps what was logged.
+func unmapped(client []byte) []byte {
+	const prefix = "::ffff:"
+	if len(client) <= len(prefix) || client[0] != ':' || !bytes.EqualFold(client[:len(prefix)], []byte(prefix)) {
+		return client
+	}
+	address, err := netip.ParseAddr(string(client))
+	if err != nil || !address.Is4In6() || address.Zone() != "" {
+		return client
+	}
+	if rest := client[len(prefix):]; bytes.IndexByte(rest, ':') < 0 {
+		return rest // written with dots already: no need to write it again
+	}
+	return []byte(address.Unmap().String())
 }
