@@ -16,7 +16,8 @@ var AttackPaths = []string{
 	"/.env", "/.git/", "/.svn/", "/.hg/", "/.aws/", "/.ssh/", "/.kube/", "/.docker/", "/.npmrc", "/.htpasswd",
 	"/.htaccess", "/.ds_store", "/.vscode/", "/.idea/", "/wp-config.php", "/id_rsa", "/etc/passwd", "/etc/shadow",
 	"/proc/self/", "/backup.sql", "/dump.sql", "/database.sql", "/config.json.bak", "/web.config",
-	// Out of the folder, and bytes that cut a file name short.
+	// Out of the folder, and bytes that cut a file name short. "../" and "..\\" only count as a whole segment: see
+	// traversal.
 	"../", "..\\", "..%2f", "..%5c", "%2e%2e", "%252e", "%00",
 	// Code and queries in the URL.
 	"${jndi:", "%24%7bjndi", "union select", "union+select", "union%20select", "information_schema", "<script",
@@ -168,7 +169,9 @@ var parts = func() (by [256][]part) {
 		class uint8
 	}{{AttackPaths, pathAttack}, {ProbePaths, pathProbe}} {
 		for _, text := range list.parts {
-			by[text[0]] = append(by[text[0]], part{text, list.class})
+			if text != "../" && text != "..\\" {
+				by[text[0]] = append(by[text[0]], part{text, list.class})
+			}
 		}
 	}
 	return by
@@ -179,6 +182,26 @@ type part struct {
 	class uint8
 }
 
+// traversal reports whether a path (in lower case) goes out of its folder: it has .. as a whole segment or value.
+// Before it is the start, a slash, a backslash, = or a separator of the query, and after it a slash, a backslash,
+// a separator of the query, or the end. A shop that cuts a long product name short, as in /Some-Name-20..,
+// /Model-01.93-../ or /Model-T15.../, has .. in a segment of its own: that's no way out.
+func traversal(lower string) bool {
+	for at := 0; ; {
+		i := strings.Index(lower[at:], "..")
+		if i < 0 {
+			return false
+		}
+		i += at
+		before := i == 0 || strings.IndexByte("/\\=?&", lower[i-1]) >= 0
+		after := i+2 == len(lower) || strings.IndexByte("/\\?&", lower[i+2]) >= 0
+		if before && after {
+			return true
+		}
+		at = i + 1
+	}
+}
+
 // classify tells what a path is.
 func classify(path string) uint8 {
 	class := pathKnown
@@ -187,6 +210,9 @@ func classify(path string) uint8 {
 	}
 	lower := strings.ToLower(path)
 	bare, _, _ := strings.Cut(lower, "?")
+	if traversal(lower) {
+		class |= pathAttack
+	}
 	for i := 0; i < len(lower) && class&pathAttack == 0; i++ {
 		for _, p := range parts[lower[i]] {
 			// A probe path is one in the path itself, not in its query.

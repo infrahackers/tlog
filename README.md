@@ -472,7 +472,10 @@ The details per kind:
   - for `/autodiscover/autodiscover.xml`, which mail clients ask for all day.
 
   401 and 407 (log in first), 408 and 499 (the client went away) and 429 (slow down) never say that a path isn't
-  there. So a site that is WordPress isn't full of scanners. Many different paths that aren't there are only those
+  there. So a site that is WordPress isn't full of scanners. `../` and `..\` only count as a whole segment (after
+  the start, `/`, `\`, `=`, `?` or `&`, and before `/`, `\`, `?`, `&` or the end): a shop that cuts a long product
+  name short, as in `/Some-Name-20../`, has no attack paths. The encoded forms, such as `..%2f` and `%2e%2e`,
+  always count. Many different paths that aren't there are only those
   with a 404, a 410 or no route: a 403, a 429 or nginx's 444 says that the request was refused, not that the path
   is missing.
 - **refused.** Rate limits (429) and blocks (403, 444) make a crawler look like a scanner: nearly all its requests

@@ -194,3 +194,21 @@ func TestRefused(t *testing.T) {
 		t.Errorf("404 and 410: %+v", got)
 	}
 }
+
+// A shop that cuts long product names short with .. has no attack paths: only .. as a whole segment is one.
+func TestNamesCutShort(t *testing.T) {
+	var records []logs.Record
+	for i, path := range []string{"/Some-Product-Name-2008-../ABC123", "/Category/Brand/Model-01.93-../", "/Model-T15.../",
+		"/Other-Name-..", "/Category/Long-Name-Of-A-Th../X1"} {
+		records = append(records, request(i, "192.0.2.20", "GET", path, 200, browser), request(i, "192.0.2.21", "GET", path, 404, browser))
+	}
+	if got := find(Scanner, records...); got != nil {
+		t.Errorf("names cut short: %+v", got)
+	}
+	for i, path := range []string{"/index.php?file=../../../../var/www/html/x.conf", "/../../a/b", "/a/..\\..\\b"} {
+		records = append(records, request(10+i, "192.0.2.22", "GET", path, 200, browser))
+	}
+	if got := find(Scanner, records...); len(got) != 1 || got[0].Who != "192.0.2.22" {
+		t.Errorf("out of the folder: %+v", got)
+	}
+}
