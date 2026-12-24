@@ -91,9 +91,11 @@ func TestCacheIsTheSame(t *testing.T) {
 			}
 			check("read")
 			// A cache of all files, and then today's file grows, by whole lines and by half of one.
-			start = t.TempDir()
+			start = filepath.Join(t.TempDir(), "start") // made by tlog: see newCache in internal/logs
 			t.Setenv("TLOG_CACHE", start)
-			runMain("", "summary", dir)
+			if code, _, errOut := runMain("", "summary", dir); code != 0 || len(cacheNames(t, start)) == 0 {
+				t.Fatalf("no cache to start from: %d %s", code, errOut)
+			}
 			today := filepath.Join(dir, "access.log")
 			data, err := os.ReadFile(today)
 			if err != nil {
