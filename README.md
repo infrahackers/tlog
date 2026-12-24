@@ -553,7 +553,10 @@ and what the rest of a wider range did in that minute isn't kept.
 
 - An asset has the extension of a style sheet, a script, a picture, a font or a video, or is in a folder such as
   `/static/` or `/assets/`.
-- Data is what programs ask for: `/api/`, `/graphql`, `/v1/`, a feed, or a `.json`, `.xml` or `.txt`.
+- Data is what programs ask for: a folder such as `/api/` or `/v1/`, a `.json`, `.xml` or `.txt`, or a segment
+  of the path that is `graphql`, `feed` or `feeds`, `health` (also `healthz`, `healthcheck`), `metrics` or `ping`,
+  as a whole, with or without an extension: `/blog/feed/` and `/feed.php` are data, `/feedback`, `/healthy-recipes`
+  and `/pinguin` are pages.
 - A page is any other path that was asked for with GET and got a 2xx or 3xx.
 
 So an API client reads no pages, and a site that is only an API has no scrapers.
