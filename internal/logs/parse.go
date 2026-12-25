@@ -99,6 +99,12 @@ type parser struct {
 	noQuery bool
 }
 
+// caps are the texts that a request's sender chooses, and how many bytes of each are kept.
+var caps = [...]struct {
+	field Field
+	max   int
+}{{Method, MaxMethod}, {Host, MaxHost}, {Path, MaxText}, {Agent, MaxText}, {Referrer, MaxText}}
+
 // read finds the request in a line; false when it isn't a JSON request of Traefik or nginx.
 func (p *parser) read(line []byte, f *found) bool {
 	line = bytes.TrimSpace(line)
@@ -113,14 +119,14 @@ func (p *parser) read(line []byte, f *found) bool {
 		return false
 	}
 	f.texts[Client] = unmapped(f.texts[Client])
-	for _, field := range [...]Field{Path, Agent, Referrer} {
+	for _, c := range caps {
 		// These can be as long as their sender likes.
-		if b := f.texts[field]; len(b) > MaxText {
-			n := MaxText
+		if b := f.texts[c.field]; len(b) > c.max {
+			n := c.max
 			for n > 0 && !utf8.RuneStart(b[n]) {
 				n--
 			}
-			f.texts[field] = append(b[:n:n], Cut...)
+			f.texts[c.field] = append(b[:n:n], Cut...)
 		}
 	}
 	return true

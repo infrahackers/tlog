@@ -25,7 +25,7 @@ type details struct {
 	scroll  int
 }
 
-// whole gives a text that was cut at logs.MaxText as its line has it.
+// whole gives a text that was cut while reading (logs.MaxText and the others) as its line has it.
 func whole(kept, inLine string) string {
 	if start, cut := strings.CutSuffix(kept, logs.Cut); cut && len(inLine) > len(start) && strings.HasPrefix(inLine, start) {
 		return inLine
@@ -76,7 +76,8 @@ func detailRows(r *logs.Record, data map[string]any, gone bool) [][2]string {
 		scheme = s + "://"
 	}
 	path := whole(r.Path, text(d["RequestPath"]))
-	rows = append(rows, [2]string{"request", strings.TrimSpace(fmt.Sprintf("%s %s%s%s  %s", r.Method, scheme, r.Host, path, text(d["RequestProtocol"])))})
+	rows = append(rows, [2]string{"request", strings.TrimSpace(fmt.Sprintf("%s %s%s%s  %s", whole(r.Method, text(d["RequestMethod"])), scheme,
+		whole(r.Host, text(d["RequestHost"])), path, text(d["RequestProtocol"])))})
 	status := fmt.Sprint(r.Status)
 	if origin, ok := d["OriginStatus"]; ok {
 		n, _ := number(origin)
@@ -144,7 +145,8 @@ func nginxRows(r *logs.Record, d map[string]any, gone bool) [][2]string {
 	if args := text(d["args"]); args != "" {
 		path += "?" + args
 	}
-	rows = append(rows, [2]string{"request", fmt.Sprintf("%s %s%s", r.Method, r.Host, whole(r.Path, path))},
+	rows = append(rows, [2]string{"request", fmt.Sprintf("%s %s%s", whole(r.Method, text(d["method"])), whole(r.Host, text(d["host"])),
+		whole(r.Path, path))},
 		[2]string{"status", fmt.Sprint(r.Status)})
 	if limit := text(d["limit_req_status"]); limit != "" {
 		rows = append(rows, [2]string{"rate limit", limit})

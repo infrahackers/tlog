@@ -921,7 +921,7 @@ request holds its number there (32 bits).
 - A text is whole or not there: `/product/7` and `/product/8` are two texts, their common start isn't shared.
 - The table is filled by all readers at once, in 128 parts with a lock each. Every reader also remembers the 4,096
   texts it saw last, and finds those without a lock.
-- A path, agent or referrer is cut at 2 KiB before it goes in.
+- A path, agent or referrer is cut at 2 KiB before it goes in, a host at 256 bytes and a method at 32.
 - The filter, the summary and the groups keep their answers by those numbers: a bit or a counter for each
   different text, not for each request.
 
@@ -1053,8 +1053,9 @@ limit: see [Memory](#memory), and [How tlog keeps memory low](#how-tlog-keeps-me
 - How long a request took is kept in whole microseconds, and above 18 minutes in whole milliseconds; what took longer
   than 12 days counts as 12 days. The raw JSON in the details of a request has what the log says.
 - One file can be up to 256 GB (a gzipped one: unpacked), and 65,536 files can be read at once.
-- A path, agent or referrer is cut at 2 KiB, shown with `…`. The details of a request have them in full: they are
-  read from the request's line in the file when you open it.
+- A path, agent or referrer is cut at 2 KiB, a host at 256 bytes and a method at 32, shown with `…`. No real host or
+  method is that long, but whoever sends a request chooses them. The details of a request have them in full: they
+  are read from the request's line in the file when you open it.
 - Standard input is kept in memory as well, for those details.
 - The filter, the summary and the groups ask their questions once for each different text, not for each request. So
   a regex on the agent is as quick as a status.

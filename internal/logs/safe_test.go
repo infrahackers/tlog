@@ -69,6 +69,29 @@ func TestLongTexts(t *testing.T) {
 	}
 }
 
+// A host and a method are cut too, shorter: no real one comes near, and they name findings.
+func TestLongHostAndMethod(t *testing.T) {
+	t.Parallel()
+	host, method := strings.Repeat("a", 200_000)+".example.org", strings.Repeat("M", 100_000)
+	for _, text := range []string{
+		strings.Replace(strings.Replace(line, "www.example.org", host, 1), `"GET"`, `"`+method+`"`, 1),
+		strings.Replace(strings.Replace(nginxLine, "www.example.org", host, 1), `"POST"`, `"`+method+`"`, 1),
+	} {
+		r := parse(text)
+		if r == nil {
+			t.Fatal("not parsed")
+		}
+		if r.Host != host[:MaxHost]+Cut || r.Method != method[:MaxMethod]+Cut {
+			t.Errorf("host of %d bytes, method of %d", len(r.Host), len(r.Method))
+		}
+	}
+	// What's as long as is kept, stays as it is.
+	host, method = strings.Repeat("a", MaxHost), strings.Repeat("M", MaxMethod)
+	if r := parse(strings.Replace(strings.Replace(line, "www.example.org", host, 1), `"GET"`, `"`+method+`"`, 1)); r.Host != host || r.Method != method {
+		t.Errorf("host of %d bytes, method of %d", len(r.Host), len(r.Method))
+	}
+}
+
 func TestTimesOutOfRange(t *testing.T) {
 	t.Parallel()
 	for _, when := range []string{"0001-01-01T00:00:00Z", "1700-01-01T00:00:00Z", "1969-12-31T23:59:59Z", "2262-01-01T00:00:00Z",
