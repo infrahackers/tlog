@@ -32,10 +32,11 @@ none for an Intel Mac: build it there with `go build`, see [Development](#develo
 ### With the script
 
 `install-tlog.sh` downloads a release, checks it against the release's `SHA256SUMS` and installs it. Read it before
-you run it as root:
+you run it as root. Take it from a release's tag, not from main, so that what runs is the script as it was released;
+any release's script installs the latest release unless it's given a version:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/infrahackers/tlog/main/install-tlog.sh
+curl -fsSLO https://raw.githubusercontent.com/infrahackers/tlog/v0.16.0/install-tlog.sh
 sudo sh install-tlog.sh                       # the latest release, to /usr/local/bin/tlog
 sudo sh install-tlog.sh v0.7.0                # that release
 sudo sh install-tlog.sh --countries           # the latest release and this month's country database
@@ -51,8 +52,9 @@ sh install-tlog.sh --help
 | `DEST` (environment) | where tlog goes | `/usr/local/bin/tlog` |
 | `GEOIP_DEST` (environment) | where the country database goes | `/var/lib/tlog/country.mmdb` |
 
-The script needs `curl`, `gzip`, and `sha256sum` (Linux) or `shasum` (macOS). sudo doesn't pass the environment on,
-so with sudo write `sudo DEST=/opt/bin/tlog sh install-tlog.sh`.
+The script needs `curl`, `gzip`, and `sha256sum` (Linux) or `shasum` (macOS). It downloads over HTTPS only (TLS 1.2
+or later), also after a redirect. sudo doesn't pass the environment on, so with sudo write
+`sudo DEST=/opt/bin/tlog sh install-tlog.sh`.
 
 The country database:
 
