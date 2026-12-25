@@ -212,9 +212,10 @@ func (m *Model) detailsView() []string {
 		for _, row := range rows {
 			label := fit(row[0], 12, false)
 			value := []rune(Clean(row[1]))
+			step := max(inner-13, 1) // what's left after the label; at least a character, in a window too narrow for it
 			first := true
 			for first || len(value) > 0 {
-				part := value[:min(len(value), inner-13)]
+				part := value[:min(len(value), step)]
 				value = value[len(part):]
 				if first {
 					text := string(part)
