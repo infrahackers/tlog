@@ -223,6 +223,16 @@ func TestNginx(t *testing.T) {
 	}
 }
 
+// Only the route of an nginx log is "- (nginx)": an agent that happens to be the same text is printed as it is.
+func TestNginxMarkOnlyForRoutes(t *testing.T) {
+	line := sample.Line(time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), "192.0.2.7", "shop.example.org", "shop-1", "GET",
+		"/", 200, "\x00nginx", "", nil)
+	code, out, _ := runMain(line+"\n", "top", "agent", "-")
+	if code != 0 || strings.Contains(out, "- (nginx)") || !strings.Contains(out, `\x00nginx`) {
+		t.Errorf("%d\n%s", code, out)
+	}
+}
+
 func TestDefaultNginx(t *testing.T) {
 	dir := t.TempDir()
 	if err := sample.WriteNginx(dir, 100, 3, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), 1); err != nil {

@@ -103,7 +103,7 @@ func printGroups(out io.Writer, rows []summary.Group, count int, by string, coun
 		value := orDash(g.Value)
 		if g.Value == "" && by == "route" {
 			value = "(no route)"
-		} else if g.Value == summary.NoRouter {
+		} else if by == "route" && g.Value == summary.NoRouter {
 			value = "- (nginx)"
 		} else if by == "country" {
 			value = countryName(countries, g.Value)
