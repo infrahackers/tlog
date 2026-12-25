@@ -107,6 +107,9 @@ func TestTitleAndNoticeAreClean(t *testing.T) {
 	if title := m.View().WindowTitle; strings.ContainsAny(title, "\x1b\x07") {
 		t.Errorf("title %q", title)
 	}
+	if bar := m.barView(); strings.ContainsAny(bar, "\x1b\x07") && !strings.Contains(bar, `web\x1b]0;x\x07`) {
+		t.Errorf("top bar %q", bar)
+	}
 	m.notice = "odd \u202e notice"
 	if s := m.View().Content; strings.ContainsRune(s, '\u202e') || !strings.Contains(ansi.Strip(s), `odd \u202e notice`) {
 		t.Errorf("notice not clean: %q", ansi.Strip(s))

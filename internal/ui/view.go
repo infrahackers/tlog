@@ -357,7 +357,7 @@ func (m *Model) View() tea.View {
 }
 
 func (m *Model) barView() string {
-	parts := []string{"tlog — " + m.cfg.Name}
+	parts := []string{"tlog — " + Clean(m.cfg.Name)}
 	with := "" // the words the log was read with: the first thing to go after the memory
 	if m.log != nil {
 		n := format.Comma(m.log.Len()) + " requests"
