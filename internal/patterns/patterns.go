@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/infrahackers/tlog/internal/filter"
+	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/summary"
 )
@@ -735,17 +736,17 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		}
 		first, last := span(a)
 		name, word := who(a)
-		reason := fmt.Sprintf("%s%s, %s × 4xx", together(a), plural(a.paths, "path"),
-			comma(sum(a, func(c *client) uint32 { return c.errors })))
+		reason := fmt.Sprintf("%s%s, %s × 4xx", together(a), format.Plural(a.paths, "path"),
+			format.Comma(sum(a, func(c *client) uint32 { return c.errors })))
 		if n := sum(a, func(c *client) uint32 { return c.noRoute }); n > 0 {
-			reason += fmt.Sprintf(", %s × no route", comma(n))
+			reason += fmt.Sprintf(", %s × no route", format.Comma(n))
 		}
 		if a.attackPaths > 0 {
-			reason += ", " + plural(a.attackPaths, "attack path")
+			reason += ", " + format.Plural(a.attackPaths, "attack path")
 		}
 		s := score(Scanner, misses+3*hits, a.name != "")
 		if a.served > 0 {
-			reason += fmt.Sprintf(", %s answered with a 2xx", comma(a.served))
+			reason += fmt.Sprintf(", %s answered with a 2xx", format.Comma(a.served))
 			s = math.Round(s*ServedBonus*10) / 10
 		}
 		f := Finding{
@@ -770,9 +771,9 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 			f.Addresses += s.Addresses
 			f.First, f.Last = min(f.First, s.First), max(f.Last, s.Last)
 		}
-		f.Who = plural(f.Addresses, "address")
-		f.Reason = fmt.Sprintf("small scans, nothing answered with a 2xx: %s, %s", plural(len(small), "scanner"),
-			plural(f.Requests, "request"))
+		f.Who = format.Plural(f.Addresses, "address")
+		f.Reason = fmt.Sprintf("small scans, nothing answered with a 2xx: %s, %s", format.Plural(len(small), "scanner"),
+			format.Plural(f.Requests, "request"))
 		found = append(found, f)
 	}
 	if refusals.addresses > 0 {
@@ -780,12 +781,12 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		for i, status := range refusals.refused {
 			n += status
 			if status > 0 {
-				counts += fmt.Sprintf(", %d × %s", refusedStatuses[i], comma(status))
+				counts += fmt.Sprintf(", %d × %s", refusedStatuses[i], format.Comma(status))
 			}
 		}
 		found = append(found, Finding{
-			Kind: Refused, Who: plural(refusals.addresses, "address"),
-			Reason: fmt.Sprintf("%s, %s of them refused (%s)", plural(refusals.requests, "request"), comma(n), counts[2:]),
+			Kind: Refused, Who: format.Plural(refusals.addresses, "address"),
+			Reason: fmt.Sprintf("%s, %s of them refused (%s)", format.Plural(refusals.requests, "request"), format.Comma(n), counts[2:]),
 			Score:  score(Refused, n, false), Requests: refusals.requests, Addresses: refusals.addresses,
 			First: refusals.first, Last: refusals.last, Filter: "status:403,429,444",
 		})
@@ -799,7 +800,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		name, word := who(a)
 		found = append(found, Finding{
 			Kind: Logins, Who: name, Country: country(a.members),
-			Reason: fmt.Sprintf("%s%s to a login page, %s failed, in %s", together(a), plural(posts, "POST"), comma(failed),
+			Reason: fmt.Sprintf("%s%s to a login page, %s failed, in %s", together(a), format.Plural(posts, "POST"), format.Comma(failed),
 				Took(last-first)),
 			Score: score(Logins, failed, a.name != ""), Requests: posts, Addresses: len(a.members),
 			First: first, Last: last, Filter: filter.Add(word, "method:POST"),
@@ -813,7 +814,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		name, word := who(a)
 		found = append(found, Finding{
 			Kind: ManyAgents, Who: name, Country: country(a.members),
-			Reason: fmt.Sprintf("%s different agents in %s, in %s", comma(a.agents), plural(int(c.requests), "request"),
+			Reason: fmt.Sprintf("%s different agents in %s, in %s", format.Comma(a.agents), format.Plural(int(c.requests), "request"),
 				Took(c.last-c.first)),
 			Score: score(ManyAgents, a.agents, false), Requests: int(c.requests), Addresses: 1, First: c.first,
 			Last: c.last, Filter: word,
@@ -827,8 +828,8 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		name, word := who(&actor{members: []*client{c}})
 		found = append(found, Finding{
 			Kind: LongURLs, Who: name, Country: country([]*client{c}),
-			Reason: fmt.Sprintf("%s URLs of more than %s characters, in %s", comma(int(c.long)), comma(LongPath),
-				plural(int(c.requests), "request")),
+			Reason: fmt.Sprintf("%s URLs of more than %s characters, in %s", format.Comma(int(c.long)), format.Comma(LongPath),
+				format.Plural(int(c.requests), "request")),
 			Score: score(LongURLs, int(c.long), false), Requests: int(c.long), Addresses: 1, First: c.first, Last: c.last,
 			Filter: word,
 		})
@@ -837,8 +838,8 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 	// The agents: one finding for each crawler, library and tool, over all its addresses.
 	for i := range groups[2:] {
 		g := &groups[i+2]
-		reason := fmt.Sprintf("%s from %s, to %s", plural(g.requests, "request"), plural(len(g.clients), "address"),
-			plural(len(g.hosts), "host"))
+		reason := fmt.Sprintf("%s from %s, to %s", format.Plural(g.requests, "request"), format.Plural(len(g.clients), "address"),
+			format.Plural(len(g.hosts), "host"))
 		found = append(found, Finding{
 			Kind: g.kind, Who: g.name, Reason: reason, Score: score(g.kind, g.requests, false), Requests: g.requests,
 			Addresses: len(g.clients), First: g.first, Last: g.last, Filter: filter.Quote("ua:" + g.word),
@@ -850,7 +851,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		method := table.Text(id)
 		found = append(found, Finding{
 			Kind: OddMethod, Who: method,
-			Reason: fmt.Sprintf("%s from %s", plural(f.requests, "request"), plural(len(f.clients), "address")),
+			Reason: fmt.Sprintf("%s from %s", format.Plural(f.requests, "request"), format.Plural(len(f.clients), "address")),
 			Score:  score(OddMethod, f.requests, false), Requests: f.requests, Addresses: len(f.clients), First: f.first,
 			Last: f.last, Filter: filter.Quote("method:" + summary.Literal(method)),
 		})
@@ -862,13 +863,13 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 				most, n = host, count
 			}
 		}
-		reason := fmt.Sprintf("%s from %s, for %s", plural(noRoute.requests, "request"),
-			plural(len(noRoute.clients), "address"), plural(len(noRouteHosts), "name"))
+		reason := fmt.Sprintf("%s from %s, for %s", format.Plural(noRoute.requests, "request"),
+			format.Plural(len(noRoute.clients), "address"), format.Plural(len(noRouteHosts), "name"))
 		if len(noRouteHosts) > 1 {
-			reason += fmt.Sprintf(", most for %s", orDash(table.Text(most)))
+			reason += fmt.Sprintf(", most for %s", format.OrDash(table.Text(most)))
 		}
 		found = append(found, Finding{
-			Kind: UnknownHost, Who: orDash(table.Text(most)), Reason: reason,
+			Kind: UnknownHost, Who: format.OrDash(table.Text(most)), Reason: reason,
 			Score: score(UnknownHost, noRoute.requests, false), Requests: noRoute.requests,
 			Addresses: len(noRoute.clients), First: noRoute.first, Last: noRoute.last, Filter: "route:none",
 		})
@@ -880,7 +881,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		host := table.Text(id)
 		found = append(found, Finding{
 			Kind: AddressHost, Who: host,
-			Reason: fmt.Sprintf("%s from %s", plural(f.requests, "request"), plural(len(f.clients), "address")),
+			Reason: fmt.Sprintf("%s from %s", format.Plural(f.requests, "request"), format.Plural(len(f.clients), "address")),
 			Score:  score(AddressHost, f.requests, false), Requests: f.requests, Addresses: len(f.clients), First: f.first,
 			Last: f.last, Filter: summary.Term("host", host),
 		})
@@ -958,31 +959,6 @@ func Took(nanoseconds int64) string {
 		return fmt.Sprintf("%d h", int(d.Hours()))
 	}
 	return fmt.Sprintf("%d days", int(d.Hours()/24))
-}
-
-func plural(n int, what string) string {
-	if n == 1 {
-		return "1 " + what
-	}
-	if strings.HasSuffix(what, "ss") {
-		return comma(n) + " " + what + "es"
-	}
-	return comma(n) + " " + what + "s"
-}
-
-func comma(n int) string {
-	s := fmt.Sprint(n)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
-	}
-	return s
-}
-
-func orDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
 }
 
 // textHash is FNV-1a of a text: the same in each run.

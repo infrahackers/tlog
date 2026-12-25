@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/patterns"
 )
@@ -27,7 +28,7 @@ func Reading(p logs.Progress) string {
 	if p.Inputs == 1 {
 		files = "file"
 	}
-	fmt.Fprintf(&b, " · %d of %d %s · %s requests", p.Done, p.Inputs, files, comma(p.Requests))
+	fmt.Fprintf(&b, " · %d of %d %s · %s requests", p.Done, p.Inputs, files, format.Comma(p.Requests))
 	return b.String()
 }
 

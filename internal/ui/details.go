@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/summary"
 )
@@ -106,9 +107,9 @@ func detailRows(r *logs.Record, data map[string]any, gone bool) [][2]string {
 	rows = append(rows, [2]string{"duration", duration})
 	// The sizes aren't kept with the request: they're the line's.
 	if response, ok := number(d["DownstreamContentSize"]); ok || data != nil {
-		size := fmt.Sprintf("response %s B", comma(int(response)))
+		size := fmt.Sprintf("response %s B", format.Comma(int(response)))
 		if n, ok := number(d["RequestContentSize"]); ok && n > 0 {
-			size = fmt.Sprintf("request %s B · ", comma(int(n))) + size
+			size = fmt.Sprintf("request %s B · ", format.Comma(int(n))) + size
 		}
 		rows = append(rows, [2]string{"size", size})
 	}
@@ -121,8 +122,8 @@ func detailRows(r *logs.Record, data map[string]any, gone bool) [][2]string {
 	if n, ok := number(d["RetryAttempts"]); ok && n > 0 {
 		rows = append(rows, [2]string{"retries", fmt.Sprintf("%.0f", n)})
 	}
-	rows = append(rows, [2]string{"agent", orDash(whole(r.Agent, text(d["request_User-Agent"])))},
-		[2]string{"referrer", orDash(whole(r.Referrer, text(d["request_Referer"])))})
+	rows = append(rows, [2]string{"agent", format.OrDash(whole(r.Agent, text(d["request_User-Agent"])))},
+		[2]string{"referrer", format.OrDash(whole(r.Referrer, text(d["request_Referer"])))})
 	if gone {
 		rows = append(rows, [2]string{"", "Its line is no longer in the log files, so only these fields are known."})
 	}
@@ -155,11 +156,11 @@ func nginxRows(r *logs.Record, d map[string]any, gone bool) [][2]string {
 	if len(d) > 0 {
 		// nginx writes the size as a number or as a text, as its log_format has it.
 		size, _ := strconv.ParseInt(text(d["bytes"]), 10, 64)
-		rows = append(rows, [2]string{"size", fmt.Sprintf("response %s B", comma(int(size)))})
+		rows = append(rows, [2]string{"size", fmt.Sprintf("response %s B", format.Comma(int(size)))})
 	}
 	rows = append(rows,
-		[2]string{"agent", orDash(whole(r.Agent, text(d["user_agent"])))},
-		[2]string{"referrer", orDash(whole(r.Referrer, text(d["referer"])))})
+		[2]string{"agent", format.OrDash(whole(r.Agent, text(d["user_agent"])))},
+		[2]string{"referrer", format.OrDash(whole(r.Referrer, text(d["referer"])))})
 	if gone {
 		rows = append(rows, [2]string{"", "Its line is no longer in the log files, so only these fields are known."})
 	}
