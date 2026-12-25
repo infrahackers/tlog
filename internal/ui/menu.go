@@ -164,6 +164,9 @@ func wordFor(key, value string) string {
 		if value == "" || strings.HasPrefix(value, "~") {
 			return ""
 		}
+		if strings.ContainsFunc(value, func(c rune) bool { return !filter.Typeable(c) }) {
+			return key + ":~" + filter.RegexLiteral(value) // the same, in a form that survives editing
+		}
 		return key + ":" + value
 	case "status":
 		return "status:" + value

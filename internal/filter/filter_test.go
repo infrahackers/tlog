@@ -81,6 +81,21 @@ func TestWildcards(t *testing.T) {
 	check(t, "path:/a[[]b", true, path("/a[b"))
 	check(t, "path:/a[b", true, path("/a[b")) // a [ without ] is itself
 	check(t, "path:/a.b", false, path("/axb"))
+	check(t, "path:/a?b", true, path("/a\nb")) // as in a shell, ? and * match a line end too
+	check(t, "path:/a*", true, path("/a\nb"))
+}
+
+// A regular expression from RegexLiteral matches the text itself, and has only characters that can be typed.
+func TestRegexLiteral(t *testing.T) {
+	for _, text := range []string{"plain (x)", "esc\x1b[31m", "line\nend\ttab", "bad \xff byte", "\ufffd", "\u202e"} {
+		expression := RegexLiteral(text)
+		for _, c := range expression {
+			if !Typeable(c) {
+				t.Errorf("%q: %q has %q", text, expression, c)
+			}
+		}
+		check(t, "ua:~^"+Quote(expression)+"$", true, func(r *logs.Record) { r.Agent = text })
+	}
 }
 
 func TestRoute(t *testing.T) {

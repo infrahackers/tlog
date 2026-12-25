@@ -1,8 +1,11 @@
 package filter
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Split splits a filter into words as a shell does: spaces separate words, '...' keeps everything as it is, "..."
@@ -84,4 +87,23 @@ func Join(words []string) string {
 		quoted[i] = Quote(word)
 	}
 	return strings.Join(quoted, " ")
+}
+
+// Typeable reports whether the filter line keeps a character as it is. Its text input drops control characters
+// and U+FFFD, and turns tabs and line ends into spaces: a word built from a log value writes those another way, so
+// that editing the filter doesn't change it.
+func Typeable(c rune) bool { return c != utf8.RuneError && !unicode.IsControl(c) }
+
+// RegexLiteral is a regular expression that matches the text itself, with the characters that can't be typed
+// (Typeable) written as \x{...}.
+func RegexLiteral(text string) string {
+	var b strings.Builder
+	for _, c := range text {
+		if Typeable(c) {
+			b.WriteString(regexp.QuoteMeta(string(c)))
+		} else {
+			fmt.Fprintf(&b, `\x{%x}`, c)
+		}
+	}
+	return b.String()
 }

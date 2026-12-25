@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"net/netip"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -266,13 +265,17 @@ func (g *grouper) best(limit int) ([]Group, int) {
 	return out, len(g.groups)
 }
 
-// Literal turns a value into a wildcard pattern that only matches itself.
+// Literal turns a value into a wildcard pattern that only matches itself, but for a character that can't be typed
+// (filter.Typeable), which is a ? in it: the filter stays the same when it's edited.
 func Literal(value string) string {
 	var b strings.Builder
 	for _, c := range value {
-		if c == '*' || c == '?' || c == '[' {
+		switch {
+		case c == '*' || c == '?' || c == '[':
 			b.WriteString("[" + string(c) + "]")
-		} else {
+		case !filter.Typeable(c):
+			b.WriteByte('?')
+		default:
 			b.WriteRune(c)
 		}
 	}
@@ -319,7 +322,7 @@ func Term(by, value string) string {
 		if value == "" {
 			return ""
 		}
-		word = "ua:~(?-i)^" + regexp.QuoteMeta(value) + "$" // this agent, not the same in another case
+		word = "ua:~(?-i)^" + filter.RegexLiteral(value) + "$" // this agent, not the same in another case
 	default:
 		if len(value) != 3 {
 			return ""

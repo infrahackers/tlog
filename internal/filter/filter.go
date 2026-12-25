@@ -464,9 +464,11 @@ func statusTest(value string) (rule, error) {
 	}, nil
 }
 
-// Wildcard turns a pattern with *, ? and [...] (as in a shell) into a regular expression for the whole value.
+// Wildcard turns a pattern with *, ? and [...] (as in a shell) into a regular expression for the whole value. As in
+// a shell, * and ? also match a line end.
 func Wildcard(pattern string, ignoreCase bool) (*regexp.Regexp, error) {
 	var b strings.Builder
+	b.WriteString("(?s)")
 	if ignoreCase {
 		b.WriteString("(?i)")
 	}
