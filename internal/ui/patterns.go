@@ -160,6 +160,9 @@ func (m *Model) patternsView() []string {
 // scoreBar is the column with the score as a bar; scoreWidth is how wide it is.
 const scoreBar, scoreWidth = "", 5
 
+// WhoWidth is the widest the column with who a finding is about gets, here and in tlog patterns.
+const WhoWidth = 39
+
 // foundColumns are the columns of the findings: the bar of the score from 100 columns, and Why with what's left.
 // It never goes past the window's edge, so that the … of a Why that's cut short is there to see.
 func (m *Model) foundColumns() []column {
@@ -171,7 +174,7 @@ func (m *Model) foundColumns() []column {
 	if m.width >= 100 {
 		columns = append(columns, column{scoreBar, scoreWidth, false})
 	}
-	columns = append(columns, column{"Kind", 14, false}, column{"Who", min(whoWidth, 39), false})
+	columns = append(columns, column{"Kind", 14, false}, column{"Who", min(whoWidth, WhoWidth), false})
 	if m.cfg.Countries != nil {
 		columns = append(columns, column{countryColumn, 2, false})
 	}

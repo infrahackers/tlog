@@ -392,7 +392,8 @@ Some of the lines that `tlog patterns /tmp/demo` prints for the demo log (see [D
 ```
 
 Who is a client, a network or a wider range of addresses, a host, a method, or the name an agent gives itself. The
-columns are as wide as what is printed takes, with two spaces between them.
+columns are as wide as what is printed takes, with two spaces between them; who at most 39 characters, so a longer
+one is printed whole and only its own line is pushed along.
 
 ### Using it
 

@@ -481,6 +481,42 @@ func TestPatterns(t *testing.T) {
 }
 
 // A path that many clients asked for keeps the paths of "Paths with most 4xx" in one column.
+
+// Whoever sends requests chooses their host, method and agent: a few very long ones, and many made up, don't make
+// the findings huge. The host and the method are cut while reading, and a long who doesn't widen every line.
+func TestPatternsOfLongValues(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	lines := []string{strings.TrimRight(string(demoText()), "\n")}
+	host := strings.Repeat("h", 200_000) + ".example.org"
+	for i := range 50 { // more than any other name without a route: the finding names it
+		lines = append(lines, sample.Line(at.Add(time.Duration(i)*time.Second), "192.0.2.10", host, "", "GET", "/", 404, "x", "", nil))
+	}
+	lines = append(lines, sample.Line(at, "192.0.2.11", "www.example.org", "site-1", strings.Repeat("M", 100_000), "/", 405, "x", "", nil))
+	for i := range 300 {
+		agent := fmt.Sprintf("zz%dbot/1.0", i)
+		lines = append(lines, sample.Line(at, "192.0.2.12", "www.example.org", "site-1", fmt.Sprintf("M%d", i), "/", 405, agent, "", nil))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runMain("", "patterns", "--limit", "0", dir)
+	if code != 0 || errOut != "" {
+		t.Fatalf("%d %q", code, errOut)
+	}
+	found := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(found) < 600 || len(out) > 200<<10 {
+		t.Errorf("%d findings in %d bytes", len(found), len(out))
+	}
+	cut := strings.Repeat("h", logs.MaxHost) + "…"
+	if !strings.Contains(out, "  unknown host    "+cut+"  ") || !strings.Contains(out, "  odd method      "+strings.Repeat("M", logs.MaxMethod)+"…  ") {
+		t.Errorf("no cut host or method in\n%.3000s", out)
+	}
+	// Who's column is as wide as the widest that fits in it, not as the long host.
+	if want := "\n27.9  scanner         203.0.113.7" + strings.Repeat(" ", 39-len("203.0.113.7")) + "  "; !strings.Contains(out, want) {
+		t.Errorf("no %q in\n%s", want, out)
+	}
+}
 func TestSummaryWideClients(t *testing.T) {
 	var lines strings.Builder
 	when := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
