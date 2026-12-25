@@ -58,6 +58,8 @@ The country database:
 
 - It is this month's file from DB-IP, or last month's when this month's isn't out yet.
 - It is replaced only when the download passes `gzip -t`, is at most 256 MiB, and the installed tlog can read it.
+  It is unpacked no further than that, so a bad download can't fill the disk.
+- Its folder is made readable for everyone when the script makes it; a folder that is there already keeps its mode.
 - The month that is installed is kept next to it, in `country.mmdb.month`. When that month is still the newest,
   nothing is replaced. So a monthly cron job is cheap. Keep the script on the server for it, for example:
 
