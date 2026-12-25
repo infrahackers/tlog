@@ -181,26 +181,19 @@ func (s *source) load(ctx context.Context, lo *loading, info os.FileInfo, work c
 	return true
 }
 
-// saveCaches writes the cache files of the inputs that were read from the logs, now that everything is read.
+// saveCaches writes the cache files of the inputs that were read from the logs into their lists, now that
+// everything is read; those made while reading are written already (source.finished).
 func saveCaches(log *Log, sources []*source, whole bool, cache *Cache) {
 	saved := false
 	var local, seen []uint32
 	for i, s := range sources {
+		saved = saved || s.saved.Load()
 		if s.loaded != "" && s.bad.Load() {
 			// What was left out of it isn't in the list either: the next time the file is read in full.
 			os.Remove(s.loaded)
 			continue
 		}
-		if !s.save || s.note != "" || s.cut || s.err != nil {
-			continue
-		}
-		if s.build != nil {
-			s.build.finish(s.end, s.skipped)
-			s.build = nil
-			saved = true
-			continue
-		}
-		if !whole {
+		if !whole || !s.save || s.note != "" || s.cut || s.err != nil {
 			continue
 		}
 		b := cache.newBuilder(s.path, s.ident, !s.growing, false, s.noQuery)

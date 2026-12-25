@@ -218,10 +218,18 @@ func (b *builder) discard() {
 // finish writes the texts and the header, and puts the file in place. end is where the last whole line that was
 // read ends, skipped how many lines weren't a JSON request.
 func (b *builder) finish(end int64, skipped int) {
+	t := b.texts
+	defer func() {
+		// The numbers of its texts aren't asked for any more, though a reader may still have a recorder of it:
+		// they can go now.
+		t.mu.Lock()
+		t.ids, t.lengths, t.w = nil, nil, nil
+		t.mu.Unlock()
+		b.w = nil
+	}()
 	if b.err != nil {
 		return
 	}
-	t := b.texts
 	if t.err == nil {
 		t.err = t.w.Flush()
 	}

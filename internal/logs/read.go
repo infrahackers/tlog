@@ -239,9 +239,11 @@ type source struct {
 	counted *atomic.Int64
 	bytes   int64
 
-	mu      sync.Mutex
-	next    int
-	waiting map[int]read
+	mu        sync.Mutex
+	next      int // the block that's next in order
+	blocks    int // how many there are in all, once handedAll
+	handedAll bool
+	waiting   map[int]read
 	list
 	end     int64
 	skipped int
@@ -255,8 +257,8 @@ type source struct {
 	older bool
 
 	// The cache: save is set when a cache file is to be written of it, path is its absolute path and ident what
-	// it was when reading started. build, when not nil, makes that file as it's read; without one, it's made
-	// from its list after reading. loaded is the cache file it was loaded from, "" for none, and bad is set
+	// it was when reading started. build, when not nil, makes that file as it's read, and writes it as soon as all
+	// of it is read (saved); without one, it's made from its list after reading. loaded is the cache file it was loaded from, "" for none, and bad is set
 	// when a request in it turned out to be wrong. loads is held while a cache file's texts are read and its
 	// requests handed out: they're in memory until the readers are done with them, so one file at a time, which
 	// keeps all readers busy all the same.
@@ -266,6 +268,7 @@ type source struct {
 	path    string
 	ident   identity
 	build   *builder
+	saved   atomic.Bool
 	loaded  string
 	bad     atomic.Bool
 	loads   chan struct{}
@@ -274,7 +277,46 @@ type source struct {
 // done takes what a block held; the blocks before it may still be busy.
 func (s *source) done(seq int, result read) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.take(seq, result)
+	b := s.finished()
+	s.mu.Unlock()
+	b.save(s)
+}
+
+// readAll is told, by the reader of the input, how many blocks it handed out in all, when it's done with them.
+func (s *source) readAll(blocks int) {
+	s.mu.Lock()
+	s.blocks, s.handedAll = blocks, true
+	b := s.finished()
+	s.mu.Unlock()
+	b.save(s)
+}
+
+// finished gives the builder of the input's cache file once all of the input is read and every block of it is
+// done, and when the cache file is to be written; nil otherwise. It's given once: the cache file is written right
+// away, so that what it takes to make it (the numbers of its texts) isn't kept while the other inputs are read.
+// With s.mu held.
+func (s *source) finished() *builder {
+	b := s.build
+	if b == nil || !s.handedAll || s.next < s.blocks || !s.save || s.note != "" || s.cut || s.err != nil ||
+		s.loaded != "" && s.bad.Load() {
+		return nil
+	}
+	s.build = nil
+	return b
+}
+
+// save writes the cache file that a builder made of an input that's read in full.
+func (b *builder) save(s *source) {
+	if b == nil {
+		return
+	}
+	b.finish(s.end, s.skipped)
+	s.saved.Store(true)
+}
+
+// take puts what a block held in its place, and adds what's in order by now to the list. With s.mu held.
+func (s *source) take(seq int, result read) {
 	if s.waiting == nil {
 		s.waiting = map[int]read{}
 	}
@@ -628,6 +670,8 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 // read reads one input, handing its blocks to the readers: from its cache file, as far as that has it, and the
 // rest from the input. keep keeps a copy of standard input (Options.KeepInput).
 func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int64, keep, whole bool, work chan<- block) {
+	seq := 0
+	defer func() { s.readAll(seq) }()
 	if ctx.Err() != nil {
 		s.cut = true
 		return
@@ -635,7 +679,6 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 	name := in.Path
 	var reader io.Reader
 	var file *os.File
-	seq := 0
 	start := int64(0) // where reading starts: after what the cache file had
 	if in.Stdin() {
 		name = "standard input"
