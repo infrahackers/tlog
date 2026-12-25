@@ -615,10 +615,8 @@ func Moment(value string, now time.Time) (time.Time, error) {
 
 func textTest(value string) rule {
 	needle := strings.ToLower(value)
-	return rule{texts: []look{
-		{[]logs.Field{logs.Host, logs.Path, logs.Agent}, func(s string) bool { return ContainsFold(s, needle) }},
-		{[]logs.Field{logs.Client}, func(s string) bool { return strings.Contains(s, needle) }},
-	}}
+	// The client too ignores case: an IPv6 address can be logged in capitals.
+	return texts(func(s string) bool { return ContainsFold(s, needle) }, logs.Host, logs.Path, logs.Agent, logs.Client)
 }
 
 func clientTest(value string, home []netip.Prefix) (rule, error) {

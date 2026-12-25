@@ -128,6 +128,13 @@ func TestClient(t *testing.T) {
 	check(t, "-client:::ffff:192.0.2.1", true, client("192.0.2.2"))
 }
 
+// A word of its own finds a client whatever the case it's written in, in the log or in the filter.
+func TestClientIgnoresCase(t *testing.T) {
+	check(t, "2001:db8::ab", true, client("2001:DB8::AB"))
+	check(t, "2001:DB8::AB", true, client("2001:db8::ab"))
+	check(t, "2001:db8::ac", false, client("2001:DB8::AB"))
+}
+
 func TestMappedNetworks(t *testing.T) {
 	for text, want := range map[string]string{
 		"::ffff:203.0.113.7":     "203.0.113.7/32",
