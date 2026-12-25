@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/infrahackers/tlog/internal/filter"
+	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/patterns"
 	"github.com/infrahackers/tlog/internal/summary"
 )
@@ -164,6 +165,9 @@ func wordFor(key, value string) string {
 		if value == "" || strings.HasPrefix(value, "~") {
 			return ""
 		}
+		if strings.ContainsFunc(value, func(c rune) bool { return !filter.Typeable(c) }) {
+			return key + ":~" + filter.RegexLiteral(value) // the same, in a form that survives editing
+		}
 		return key + ":" + value
 	case "status":
 		return "status:" + value
@@ -196,14 +200,14 @@ func (m *Model) menuRows(key, typed string) []menuRow {
 			}
 			row := menuRow{label: kindWord(about.Name), word: "kind:" + kindWord(about.Name)}
 			if n := counts[patterns.Kind(kind)]; n > 0 && m.foundGen == m.gen {
-				row.count = comma(n)
+				row.count = format.Comma(n)
 			}
 			rows = append(rows, row)
 		}
 	case "status":
 		for _, class := range summary.Classes {
 			if n := m.summary.Statuses[class]; n > 0 && class != "other" {
-				rows = append(rows, menuRow{label: class, count: comma(n), word: "status:" + class})
+				rows = append(rows, menuRow{label: class, count: format.Comma(n), word: "status:" + class})
 			}
 		}
 	}
@@ -222,7 +226,7 @@ func (m *Model) menuRows(key, typed string) []menuRow {
 		case key == "route" && g.Value == "":
 			label = "none (no route matched)"
 		}
-		rows = append(rows, menuRow{label: label, count: comma(g.Requests), word: word})
+		rows = append(rows, menuRow{label: label, count: format.Comma(g.Requests), word: word})
 	}
 	if key == "client" && len(m.cfg.Home) > 0 {
 		rows = append(rows, menuRow{label: "home (your own addresses)", word: "client:home"})
@@ -436,11 +440,11 @@ func (m *Model) menuView() []string {
 	}
 	field := m.menuField(m.menu.field)
 	rows := m.menuRows(m.menu.field, m.menu.typed)
-	about := fmt.Sprintf(" · %s", plural(len(rows), "value"))
+	about := fmt.Sprintf(" · %s", format.Plural(len(rows), "value"))
 	if c := m.menu.counted[field.by]; field.by != "" && (!c.done || c.gen != m.gen) {
 		about = " · counting…"
 	} else if c.count > len(c.rows) && m.menu.typed == "" {
-		about = fmt.Sprintf(" · the %s most common of %s", comma(len(c.rows)), comma(c.count))
+		about = fmt.Sprintf(" · the %s most common of %s", format.Comma(len(c.rows)), format.Comma(c.count))
 	}
 	if m.menu.field == "kind" {
 		about += " · for Patterns, not the requests"
@@ -467,14 +471,6 @@ func (m *Model) menuView() []string {
 		lines = append(lines, " "+line)
 	}
 	return lines
-}
-
-// plural writes a number with its word: 1 value, 2 values.
-func plural(n int, word string) string {
-	if n == 1 {
-		return "1 " + word
-	}
-	return comma(n) + " " + word + "s"
 }
 
 // The filter line while it's edited.
@@ -747,7 +743,7 @@ func (m *Model) filterLine() string {
 	for i := from; i <= len(text) && i < from+room; i++ {
 		c := " "
 		if i < len(text) {
-			c = string(text[i])
+			c = Clean(string(text[i])) // a format character such as U+202E is drawn as its code, not obeyed
 		}
 		style := bold
 		if slices.ContainsFunc(bad, func(s span) bool { return i >= s.from && i < s.to }) {

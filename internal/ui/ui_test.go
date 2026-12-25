@@ -300,6 +300,28 @@ func TestFollow(t *testing.T) {
 	}
 }
 
+// A request followed into a filter that had none is counted before the summary is made again, without its times:
+// the Summary tab shows it, and doesn't fall over the empty timeline.
+func TestFollowIntoAnEmptySummary(t *testing.T) {
+	t.Parallel()
+	m, dir := browser(t, "path:/not-yet")
+	if len(m.view) != 0 {
+		t.Fatalf("%d shown", len(m.view))
+	}
+	press(m, "F", "s")
+	later := time.Now() // nothing was read to come after: the log is read with the filter
+	f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(sample.Line(later, "192.0.2.9", "shop.example.org", "shop-1", "GET", "/not-yet", 503, "x", "", nil) + "\n")
+	f.Close()
+	m.Update(tickMsg{}) // without what follows from it: the summary isn't made again yet
+	if m.summary.Total != 1 || len(m.summary.Timeline) != 0 {
+		t.Fatalf("total %d, timeline %d", m.summary.Total, len(m.summary.Timeline))
+	}
+	if s := screen(m); !strings.Contains(s, "Requests: 1") {
+		t.Errorf("no count in\n%s", s)
+	}
+}
+
 func TestClean(t *testing.T) {
 	t.Parallel()
 	if Clean("/a\x1b[31mb\u0085") != `/a\x1b[31mb\x85` || Clean("/fine/é") != "/fine/é" {

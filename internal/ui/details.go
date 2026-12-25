@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/summary"
 )
@@ -25,7 +26,7 @@ type details struct {
 	scroll  int
 }
 
-// whole gives a text that was cut at logs.MaxText as its line has it.
+// whole gives a text that was cut while reading (logs.MaxText and the others) as its line has it.
 func whole(kept, inLine string) string {
 	if start, cut := strings.CutSuffix(kept, logs.Cut); cut && len(inLine) > len(start) && strings.HasPrefix(inLine, start) {
 		return inLine
@@ -76,7 +77,8 @@ func detailRows(r *logs.Record, data map[string]any, gone bool) [][2]string {
 		scheme = s + "://"
 	}
 	path := whole(r.Path, text(d["RequestPath"]))
-	rows = append(rows, [2]string{"request", strings.TrimSpace(fmt.Sprintf("%s %s%s%s  %s", r.Method, scheme, r.Host, path, text(d["RequestProtocol"])))})
+	rows = append(rows, [2]string{"request", strings.TrimSpace(fmt.Sprintf("%s %s%s%s  %s", whole(r.Method, text(d["RequestMethod"])), scheme,
+		whole(r.Host, text(d["RequestHost"])), path, text(d["RequestProtocol"])))})
 	status := fmt.Sprint(r.Status)
 	if origin, ok := d["OriginStatus"]; ok {
 		n, _ := number(origin)
@@ -105,9 +107,9 @@ func detailRows(r *logs.Record, data map[string]any, gone bool) [][2]string {
 	rows = append(rows, [2]string{"duration", duration})
 	// The sizes aren't kept with the request: they're the line's.
 	if response, ok := number(d["DownstreamContentSize"]); ok || data != nil {
-		size := fmt.Sprintf("response %s B", comma(int(response)))
+		size := fmt.Sprintf("response %s B", format.Comma(int(response)))
 		if n, ok := number(d["RequestContentSize"]); ok && n > 0 {
-			size = fmt.Sprintf("request %s B · ", comma(int(n))) + size
+			size = fmt.Sprintf("request %s B · ", format.Comma(int(n))) + size
 		}
 		rows = append(rows, [2]string{"size", size})
 	}
@@ -120,8 +122,8 @@ func detailRows(r *logs.Record, data map[string]any, gone bool) [][2]string {
 	if n, ok := number(d["RetryAttempts"]); ok && n > 0 {
 		rows = append(rows, [2]string{"retries", fmt.Sprintf("%.0f", n)})
 	}
-	rows = append(rows, [2]string{"agent", orDash(whole(r.Agent, text(d["request_User-Agent"])))},
-		[2]string{"referrer", orDash(whole(r.Referrer, text(d["request_Referer"])))})
+	rows = append(rows, [2]string{"agent", format.OrDash(whole(r.Agent, text(d["request_User-Agent"])))},
+		[2]string{"referrer", format.OrDash(whole(r.Referrer, text(d["request_Referer"])))})
 	if gone {
 		rows = append(rows, [2]string{"", "Its line is no longer in the log files, so only these fields are known."})
 	}
@@ -144,7 +146,8 @@ func nginxRows(r *logs.Record, d map[string]any, gone bool) [][2]string {
 	if args := text(d["args"]); args != "" {
 		path += "?" + args
 	}
-	rows = append(rows, [2]string{"request", fmt.Sprintf("%s %s%s", r.Method, r.Host, whole(r.Path, path))},
+	rows = append(rows, [2]string{"request", fmt.Sprintf("%s %s%s", whole(r.Method, text(d["method"])), whole(r.Host, text(d["host"])),
+		whole(r.Path, path))},
 		[2]string{"status", fmt.Sprint(r.Status)})
 	if limit := text(d["limit_req_status"]); limit != "" {
 		rows = append(rows, [2]string{"rate limit", limit})
@@ -153,11 +156,11 @@ func nginxRows(r *logs.Record, d map[string]any, gone bool) [][2]string {
 	if len(d) > 0 {
 		// nginx writes the size as a number or as a text, as its log_format has it.
 		size, _ := strconv.ParseInt(text(d["bytes"]), 10, 64)
-		rows = append(rows, [2]string{"size", fmt.Sprintf("response %s B", comma(int(size)))})
+		rows = append(rows, [2]string{"size", fmt.Sprintf("response %s B", format.Comma(int(size)))})
 	}
 	rows = append(rows,
-		[2]string{"agent", orDash(whole(r.Agent, text(d["user_agent"])))},
-		[2]string{"referrer", orDash(whole(r.Referrer, text(d["referer"])))})
+		[2]string{"agent", format.OrDash(whole(r.Agent, text(d["user_agent"])))},
+		[2]string{"referrer", format.OrDash(whole(r.Referrer, text(d["referer"])))})
 	if gone {
 		rows = append(rows, [2]string{"", "Its line is no longer in the log files, so only these fields are known."})
 	}
@@ -212,9 +215,10 @@ func (m *Model) detailsView() []string {
 		for _, row := range rows {
 			label := fit(row[0], 12, false)
 			value := []rune(Clean(row[1]))
+			step := max(inner-13, 1) // what's left after the label; at least a character, in a window too narrow for it
 			first := true
 			for first || len(value) > 0 {
-				part := value[:min(len(value), inner-13)]
+				part := value[:min(len(value), step)]
 				value = value[len(part):]
 				if first {
 					text := string(part)

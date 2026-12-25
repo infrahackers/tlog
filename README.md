@@ -32,10 +32,11 @@ none for an Intel Mac: build it there with `go build`, see [Development](#develo
 ### With the script
 
 `install-tlog.sh` downloads a release, checks it against the release's `SHA256SUMS` and installs it. Read it before
-you run it as root:
+you run it as root. Take it from a release's tag, not from main, so that what runs is the script as it was released;
+any release's script installs the latest release unless it's given a version:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/infrahackers/tlog/main/install-tlog.sh
+curl -fsSLO https://raw.githubusercontent.com/infrahackers/tlog/v0.16.0/install-tlog.sh
 sudo sh install-tlog.sh                       # the latest release, to /usr/local/bin/tlog
 sudo sh install-tlog.sh v0.7.0                # that release
 sudo sh install-tlog.sh --countries           # the latest release and this month's country database
@@ -51,13 +52,16 @@ sh install-tlog.sh --help
 | `DEST` (environment) | where tlog goes | `/usr/local/bin/tlog` |
 | `GEOIP_DEST` (environment) | where the country database goes | `/var/lib/tlog/country.mmdb` |
 
-The script needs `curl`, `gzip`, and `sha256sum` (Linux) or `shasum` (macOS). sudo doesn't pass the environment on,
-so with sudo write `sudo DEST=/opt/bin/tlog sh install-tlog.sh`.
+The script needs `curl`, `gzip`, and `sha256sum` (Linux) or `shasum` (macOS). It downloads over HTTPS only (TLS 1.2
+or later), also after a redirect. sudo doesn't pass the environment on, so with sudo write
+`sudo DEST=/opt/bin/tlog sh install-tlog.sh`.
 
 The country database:
 
 - It is this month's file from DB-IP, or last month's when this month's isn't out yet.
 - It is replaced only when the download passes `gzip -t`, is at most 256 MiB, and the installed tlog can read it.
+  It is unpacked no further than that, so a bad download can't fill the disk.
+- Its folder is made readable for everyone when the script makes it; a folder that is there already keeps its mode.
 - The month that is installed is kept next to it, in `country.mmdb.month`. When that month is still the newest,
   nothing is replaced. So a monthly cron job is cheap. Keep the script on the server for it, for example:
 
@@ -392,7 +396,8 @@ Some of the lines that `tlog patterns /tmp/demo` prints for the demo log (see [D
 ```
 
 Who is a client, a network or a wider range of addresses, a host, a method, or the name an agent gives itself. The
-columns are as wide as what is printed takes, with two spaces between them.
+columns are as wide as what is printed takes, with two spaces between them; who at most 39 characters, so a longer
+one is printed whole and only its own line is pushed along.
 
 ### Using it
 
@@ -895,7 +900,7 @@ Good to know:
   follow longer.
 - What the process takes is what Go's runtime has of the system: in the measurements within a few MB of what the
   system itself reported for the process. tlog can be past the limit by what 4 MB of log takes, less than 1 MB of
-  requests, or 4 MB more from standard input, which is kept as well.
+  requests, or in the browser 4 MB more from standard input, which it keeps as well.
 - `tlog patterns` has Go's garbage collector clean up more often than usual (`GOGC` 25, unless `GOGC` is set):
   it keeps the requests and makes a lot while it looks. In the measurements that took 12 to 24 % less memory at
   most, for 0 to 11 % more time. For the browser, `summary` and `top` it saved less, or cost more time, so they
@@ -921,7 +926,7 @@ request holds its number there (32 bits).
 - A text is whole or not there: `/product/7` and `/product/8` are two texts, their common start isn't shared.
 - The table is filled by all readers at once, in 128 parts with a lock each. Every reader also remembers the 4,096
   texts it saw last, and finds those without a lock.
-- A path, agent or referrer is cut at 2 KiB before it goes in.
+- A path, agent or referrer is cut at 2 KiB before it goes in, a host at 256 bytes and a method at 32.
 - The filter, the summary and the groups keep their answers by those numbers: a bit or a counter for each
   different text, not for each request.
 
@@ -954,8 +959,9 @@ A log with more methods or routers than that still has them all: those requests 
 
 **Files are read as a stream**, in blocks of 256 KiB of whole lines that as many readers as there are processors
 turn into requests. A gzipped file is unpacked while it's read: never to disk, and never whole in memory.
-**Standard input is the exception**: it can't be read again for the details, so all of it stays in memory, byte
-for byte, on top of the requests. A file is cheaper than a pipe.
+**Standard input is the exception** in the browser: it can't be read again for the details, so all of it stays in
+memory, byte for byte, on top of the requests. A file is cheaper than a pipe there. `tlog summary`, `top`,
+`patterns` and `list` show no details, and keep nothing of standard input but its requests.
 
 **The limit** (see above) is about the whole process.
 
@@ -1053,9 +1059,10 @@ limit: see [Memory](#memory), and [How tlog keeps memory low](#how-tlog-keeps-me
 - How long a request took is kept in whole microseconds, and above 18 minutes in whole milliseconds; what took longer
   than 12 days counts as 12 days. The raw JSON in the details of a request has what the log says.
 - One file can be up to 256 GB (a gzipped one: unpacked), and 65,536 files can be read at once.
-- A path, agent or referrer is cut at 2 KiB, shown with `…`. The details of a request have them in full: they are
-  read from the request's line in the file when you open it.
-- Standard input is kept in memory as well, for those details.
+- A path, agent or referrer is cut at 2 KiB, a host at 256 bytes and a method at 32, shown with `…`. No real host or
+  method is that long, but whoever sends a request chooses them. The details of a request have them in full: they
+  are read from the request's line in the file when you open it.
+- In the browser, standard input is kept in memory as well, for those details.
 - The filter, the summary and the groups ask their questions once for each different text, not for each request. So
   a regex on the agent is as quick as a status.
 
@@ -1087,6 +1094,10 @@ TLOG_SCREENSHOTS=docs go test ./internal/ui -run Screenshots
 
 Pull requests are tested by `.github/workflows/test.yml`: the formatting, `go vet`, and the tests with the race
 detector.
+Once a week, `.github/workflows/weekly.yml` looks for known vulnerabilities in what tlog calls, of Go and of the
+modules (`govulncheck`), and runs each fuzz target for a few minutes. Dependabot keeps the modules and the actions up
+to date, but not the Go image of the private runners (`container: image:` in `test.yml` and `release.yml`): bump
+that by hand when Go has a new release.
 
 ## Releases
 

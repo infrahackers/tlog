@@ -8,6 +8,8 @@ import (
 
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/infrahackers/tlog/internal/format"
 )
 
 // A row of errors shows what's above the usual: a flat number of them is a low line, and the peak stands out.
@@ -113,7 +115,7 @@ func TestSummaryShowsTheErrors(t *testing.T) {
 	for _, n := range m.summary.Timeline {
 		peak = max(peak, n)
 	}
-	if !strings.HasPrefix(strings.TrimSpace(lines[4]), comma(peak)+" ") {
+	if !strings.HasPrefix(strings.TrimSpace(lines[4]), format.Comma(peak)+" ") {
 		t.Errorf("no peak of %d before the requests: %q", peak, lines[4])
 	}
 	// In their colours, and the requests in none: blue is 3xx.

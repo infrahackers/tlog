@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/patterns"
 )
 
@@ -39,13 +40,13 @@ func (m *Model) patternsView() []string {
 	if m.log == nil {
 		return []string{"", "  " + m.unread()}
 	}
-	title := fmt.Sprintf(" Patterns · %s findings in the requests of this filter", comma(len(m.found)))
+	title := fmt.Sprintf(" Patterns · %s findings in the requests of this filter", format.Comma(len(m.found)))
 	if len(m.found) == 1 {
 		title = " Patterns · 1 finding in the requests of this filter"
 	}
 	kinds := m.chosen != nil && m.chosen.HasKinds() && m.foundGen == m.gen
 	if kinds {
-		title = fmt.Sprintf(" Patterns · %s of %s findings, %s", comma(len(m.found)), comma(m.foundAll),
+		title = fmt.Sprintf(" Patterns · %s of %s findings, %s", format.Comma(len(m.found)), format.Comma(m.foundAll),
 			Clean(m.chosen.KindWords()))
 		if m.foundAll == 1 {
 			title = fmt.Sprintf(" Patterns · %d of 1 finding, %s", len(m.found), Clean(m.chosen.KindWords()))
@@ -53,9 +54,9 @@ func (m *Model) patternsView() []string {
 	}
 	// More than the list holds: never silently. With kind: words the count is of what those leave.
 	if m.foundChosen > len(m.found) && m.foundGen == m.gen {
-		title = fmt.Sprintf(" Patterns · %s of %s findings, the highest scores", comma(len(m.found)), comma(m.foundChosen))
+		title = fmt.Sprintf(" Patterns · %s of %s findings, the highest scores", format.Comma(len(m.found)), format.Comma(m.foundChosen))
 		if kinds {
-			title = fmt.Sprintf(" Patterns · %s of %s findings of %s, the highest scores", comma(len(m.found)), comma(m.foundChosen),
+			title = fmt.Sprintf(" Patterns · %s of %s findings of %s, the highest scores", format.Comma(len(m.found)), format.Comma(m.foundChosen),
 				Clean(m.chosen.KindWords()))
 		}
 	}
@@ -69,7 +70,7 @@ func (m *Model) patternsView() []string {
 		return append(lines, "", "  "+looking)
 	}
 	if len(m.found) == 0 && kinds && m.foundAll > 0 {
-		text := "  No findings of this kind; without the kind: words there are " + comma(m.foundAll) + "."
+		text := "  No findings of this kind; without the kind: words there are " + format.Comma(m.foundAll) + "."
 		if m.chosen.KindsTogether() {
 			text = "  No findings: a finding has one kind, so two kind: words match none; kind:a,b shows either."
 		}
@@ -160,6 +161,9 @@ func (m *Model) patternsView() []string {
 // scoreBar is the column with the score as a bar; scoreWidth is how wide it is.
 const scoreBar, scoreWidth = "", 5
 
+// WhoWidth is the widest the column with who a finding is about gets, here and in tlog patterns.
+const WhoWidth = 39
+
 // foundColumns are the columns of the findings: the bar of the score from 100 columns, and Why with what's left.
 // It never goes past the window's edge, so that the … of a Why that's cut short is there to see.
 func (m *Model) foundColumns() []column {
@@ -171,7 +175,7 @@ func (m *Model) foundColumns() []column {
 	if m.width >= 100 {
 		columns = append(columns, column{scoreBar, scoreWidth, false})
 	}
-	columns = append(columns, column{"Kind", 14, false}, column{"Who", min(whoWidth, 39), false})
+	columns = append(columns, column{"Kind", 14, false}, column{"Who", min(whoWidth, WhoWidth), false})
 	if m.cfg.Countries != nil {
 		columns = append(columns, column{countryColumn, 2, false})
 	}

@@ -33,6 +33,11 @@ done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
+# Every download over HTTPS only, also after a redirect, and with TLS 1.2 or later.
+fetch() {
+  curl --proto '=https' --tlsv1.2 "$@"
+}
+
 install_release() {
   # What there's a tlog for, before anything is downloaded.
   case $(uname -s) in
@@ -54,9 +59,12 @@ install_release() {
 
   # The latest release: GitHub redirects /releases/latest to its tag.
   if [ -z "$version" ]; then
-    version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
+    version=$(fetch -fsSLI -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
     version=${version##*/}
   fi
+  case $version in
+    '' | *[!0-9A-Za-z.-]*) echo "tlog install: not a version: $version" >&2; exit 2 ;;
+  esac
   case $version in
     v[0-9]*.[0-9]*.[0-9]*) ;;
     [0-9]*.[0-9]*.[0-9]*) version=v$version ;;
@@ -64,8 +72,8 @@ install_release() {
   esac
 
   echo "Downloading $file $version"
-  curl -fsSL -o "$tmp/$file" "$repo/releases/download/$version/$file"
-  curl -fsSL -o "$tmp/SHA256SUMS" "$repo/releases/download/$version/SHA256SUMS"
+  fetch -fsSL -o "$tmp/$file" "$repo/releases/download/$version/$file"
+  fetch -fsSL -o "$tmp/SHA256SUMS" "$repo/releases/download/$version/SHA256SUMS"
 
   # Only the line of this file; nothing is installed when it doesn't match.
   (
@@ -103,7 +111,7 @@ install_countries() {
 
   got=""
   for m in "$this" "$before"; do
-    if curl -fsSL --max-filesize 67108864 -o "$tmp/country.mmdb.gz" \
+    if fetch -fsSL --max-filesize 67108864 -o "$tmp/country.mmdb.gz" \
       "https://download.db-ip.com/free/dbip-country-lite-$m.mmdb.gz" 2> /dev/null; then
       got=$m
       break
@@ -118,12 +126,13 @@ install_countries() {
     return
   fi
 
-  gzip -t "$tmp/country.mmdb.gz"
-  gzip -dc "$tmp/country.mmdb.gz" > "$tmp/country.mmdb"
+  # Unpacked no further than one byte past 256 MiB, so that a bad download can't fill the disk; then checked whole.
+  gzip -dc "$tmp/country.mmdb.gz" 2> /dev/null | head -c 268435457 > "$tmp/country.mmdb"
   if [ "$(wc -c < "$tmp/country.mmdb")" -gt 268435456 ]; then
     echo "tlog install: the country database is larger than 256 MiB" >&2
     exit 1
   fi
+  gzip -t "$tmp/country.mmdb.gz"
   tlog=$dest
   [ -x "$tlog" ] || tlog=$(command -v tlog || true)
   if [ -n "$tlog" ]; then
@@ -131,9 +140,12 @@ install_countries() {
   fi
 
   # In place in one step: a tlog that is running keeps the old file, the next one reads the new one.
+  # A folder that is there already keeps its mode: only one made here is opened for everyone to read.
   dir=$(dirname "$geoip_dest")
-  mkdir -p "$dir"
-  chmod 0755 "$dir"
+  if [ ! -d "$dir" ]; then
+    mkdir -p "$dir"
+    chmod 0755 "$dir"
+  fi
   install -m 0644 "$tmp/country.mmdb" "$geoip_dest.new"
   mv -f "$geoip_dest.new" "$geoip_dest"
   echo "$got" > "$geoip_dest.month"

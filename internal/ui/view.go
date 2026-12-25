@@ -13,6 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/summary"
@@ -74,17 +75,6 @@ func fit(text string, width int, right bool) string {
 		return pad + text
 	}
 	return text + pad
-}
-
-func comma(n int) string {
-	s := strconv.Itoa(n)
-	if n < 0 {
-		return "-" + comma(-n)
-	}
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
-	}
-	return s
 }
 
 type column struct {
@@ -239,8 +229,8 @@ func (m *Model) requestLine(r logs.Record, columns []column, longTimes, selected
 	}
 	values := map[string]string{
 		"Time": r.When().Format(layout), "Client": Clean(r.Client), "St": strconv.Itoa(r.Status),
-		"Method": Clean(r.Method), "Host / path": Clean(orDash(r.Host) + r.Path), "Route": Clean(router),
-		"ms": strconv.FormatInt(r.Duration.Milliseconds(), 10), "Agent": Clean(orDash(r.Agent)),
+		"Method": Clean(r.Method), "Host / path": Clean(format.OrDash(r.Host) + r.Path), "Route": Clean(router),
+		"ms": strconv.FormatInt(r.Duration.Milliseconds(), 10), "Agent": Clean(format.OrDash(r.Agent)),
 		countryColumn: Clean(r.Country),
 	}
 	cells := make([]string, len(columns))
@@ -361,16 +351,16 @@ func (m *Model) View() tea.View {
 	v := tea.NewView(strings.Join(lines, "\n"))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
-	v.WindowTitle = "tlog — " + m.cfg.Name
+	v.WindowTitle = "tlog — " + Clean(m.cfg.Name)
 	v.ProgressBar = m.progressBar()
 	return v
 }
 
 func (m *Model) barView() string {
-	parts := []string{"tlog — " + m.cfg.Name}
+	parts := []string{"tlog — " + Clean(m.cfg.Name)}
 	with := "" // the words the log was read with: the first thing to go after the memory
 	if m.log != nil {
-		n := comma(m.log.Len()) + " requests"
+		n := format.Comma(m.log.Len()) + " requests"
 		inputs := len(m.log.Inputs)
 		read := inputs - m.log.Older // the others are from before the times that were asked for
 		switch {
@@ -381,7 +371,7 @@ func (m *Model) barView() string {
 		case inputs == 1 && m.log.Inputs[0].Stdin():
 			n += " from standard input"
 		case inputs == 1:
-			n += " in " + m.log.Inputs[0].Path
+			n += " in " + Clean(m.log.Inputs[0].Path)
 		case read < inputs:
 			n += fmt.Sprintf(" in %d of %d files", read, inputs)
 		default:
@@ -476,25 +466,25 @@ func (m *Model) countsView() string {
 		return line + muted.Render(credit)
 	}
 	if m.notice != "" {
-		return fit(m.look.red.Render(" " + m.notice))
+		return fit(m.look.red.Render(" " + Clean(m.notice)))
 	}
 	// The classes in their colours as the rows have them, and the rest faint: a faint colour is a paler one, which
 	// is hard to read on a light background.
 	var b strings.Builder
 	b.WriteString(" ")
 	for i, name := range [...]string{"2xx", "3xx", "4xx", "5xx"} {
-		b.WriteString(m.look.classes()[i].Render(name) + muted.Render(" "+comma(m.summary.Statuses[name])+"  "))
+		b.WriteString(m.look.classes()[i].Render(name) + muted.Render(" "+format.Comma(m.summary.Statuses[name])+"  "))
 	}
 	var rest strings.Builder
 	if m.routes() {
-		rest.WriteString(fmt.Sprintf("· no route %s  ", comma(m.summary.NoRoute)))
+		rest.WriteString(fmt.Sprintf("· no route %s  ", format.Comma(m.summary.NoRoute)))
 	}
-	rest.WriteString(fmt.Sprintf("· %s shown", comma(len(m.view))))
+	rest.WriteString(fmt.Sprintf("· %s shown", format.Comma(len(m.view))))
 	if m.tab != tabPatterns && m.chosen != nil && m.chosen.HasKinds() {
 		rest.WriteString("  · kind: is for Patterns, not the requests")
 	}
 	if m.log != nil && m.log.Skipped > 0 {
-		rest.WriteString(fmt.Sprintf("  · skipped %s lines that aren't JSON", comma(m.log.Skipped)))
+		rest.WriteString(fmt.Sprintf("  · skipped %s lines that aren't JSON", format.Comma(m.log.Skipped)))
 	}
 	return fit(b.String() + muted.Render(rest.String()))
 }
@@ -603,9 +593,9 @@ func (m *Model) groupsView() []string {
 	}
 	by := m.groupBy()
 	network := summary.Fields[m.groupField] == "network"
-	title := fmt.Sprintf(" Grouped by %s · %s groups", summary.FieldName(by), comma(m.groupCount))
+	title := fmt.Sprintf(" Grouped by %s · %s groups", summary.FieldName(by), format.Comma(m.groupCount))
 	if m.groupCount > len(m.groups) {
-		title += fmt.Sprintf(", the %s with the most requests", comma(len(m.groups)))
+		title += fmt.Sprintf(", the %s with the most requests", format.Comma(len(m.groups)))
 	}
 	hint := " · g next field · enter filters on a row"
 	if network {
@@ -658,11 +648,11 @@ func (m *Model) groupsView() []string {
 		if by == "country" {
 			value = m.country(g.Value)
 		}
-		values := map[string]string{columns[0].title: value, "Requests": comma(g.Requests), "Mix": mixBar(g.Statuses, mixWidth, nil),
-			"Hosts": comma(g.Hosts), "First": time.Unix(0, g.First).Format("01-02 15:04"), "Last": time.Unix(0, g.Last).Format("01-02 15:04")}
+		values := map[string]string{columns[0].title: value, "Requests": format.Comma(g.Requests), "Mix": mixBar(g.Statuses, mixWidth, nil),
+			"Hosts": format.Comma(g.Hosts), "First": time.Unix(0, g.First).Format("01-02 15:04"), "Last": time.Unix(0, g.Last).Format("01-02 15:04")}
 		for j, n := range g.Statuses {
 			if n > 0 {
-				values[classNames[j]] = comma(n)
+				values[classNames[j]] = format.Comma(n)
 			}
 		}
 		selected := i == m.groupList.cursor
@@ -752,7 +742,7 @@ func (m *Model) sections() []section {
 		if class == "other" {
 			term = ""
 		}
-		row := sectionRow{values: []string{class, comma(n), percent(n, s.Total)}, term: term}
+		row := sectionRow{values: []string{class, format.Comma(n), percent(n, s.Total)}, term: term}
 		if i < 4 {
 			// The class in its colour, as everywhere; the bar in it too.
 			row.styles = map[int]lipgloss.Style{0: m.look.classes()[i], 3: m.look.classes()[i].Bold(false)}
@@ -764,7 +754,7 @@ func (m *Model) sections() []section {
 		statuses.rows = append(statuses.rows, row)
 	}
 	if m.routes() {
-		row := sectionRow{values: []string{"no route", comma(s.NoRoute), percent(s.NoRoute, s.Total)}, term: "route:none"}
+		row := sectionRow{values: []string{"no route", format.Comma(s.NoRoute), percent(s.NoRoute, s.Total)}, term: "route:none"}
 		if bars {
 			row.values = append(row.values, shareBar(s.NoRoute, s.Total, shareWidth))
 			row.bar = len(row.values) - 1
@@ -782,7 +772,7 @@ func (m *Model) sections() []section {
 		hosts.columns = append(hosts.columns, column{"Mix", mixWidth, false})
 	}
 	for i, h := range s.Hosts {
-		row := sectionRow{values: []string{orDash(h.Value), comma(h.N)}, term: summary.Term("host", h.Value)}
+		row := sectionRow{values: []string{format.OrDash(h.Value), format.Comma(h.N)}, term: summary.Term("host", h.Value)}
 		var classes [4]int
 		if i < len(s.HostClasses) {
 			classes = s.HostClasses[i]
@@ -810,24 +800,24 @@ func (m *Model) sections() []section {
 		}
 		errors := fmt.Sprintf("%.0f %%", 100*float64(c.Errors)/float64(max(c.Requests, 1)))
 		clients.rows = append(clients.rows, sectionRow{
-			values: []string{c.Client, comma(c.Requests), errors, mark}, term: summary.Term("client", c.Client), mark: style,
+			values: []string{c.Client, format.Comma(c.Requests), errors, mark}, term: summary.Term("client", c.Client), mark: style,
 		})
 	}
 	paths := section{title: "Path with most 4xx", columns: []column{{"Path with most 4xx", 20, false}, {"4xx", 7, true}, {"Clients", 8, true}}}
 	for _, p := range s.ErrorPaths {
 		paths.rows = append(paths.rows, sectionRow{
-			values: []string{p.Path, comma(p.N), comma(p.Clients)}, term: summary.Term("path", p.Path) + " status:4xx",
+			values: []string{p.Path, format.Comma(p.N), format.Comma(p.Clients)}, term: summary.Term("path", p.Path) + " status:4xx",
 		})
 	}
 	agents := section{title: "Agent", columns: []column{{"Agent", 20, false}, {"Requests", 9, true}}}
 	for _, a := range s.Agents {
-		agents.rows = append(agents.rows, sectionRow{values: []string{orDash(a.Value), comma(a.N)}, term: summary.Term("agent", a.Value)})
+		agents.rows = append(agents.rows, sectionRow{values: []string{format.OrDash(a.Value), format.Comma(a.N)}, term: summary.Term("agent", a.Value)})
 	}
 	all := []section{statuses, hosts, clients, paths, agents}
 	if s.Countries != nil {
 		countries := section{title: "Country", columns: []column{{"Country", 12, false}, {"Requests", 9, true}}}
 		for _, c := range s.Countries {
-			countries.rows = append(countries.rows, sectionRow{values: []string{m.country(c.Value), comma(c.N)}, term: summary.Term("country", c.Value)})
+			countries.rows = append(countries.rows, sectionRow{values: []string{m.country(c.Value), format.Comma(c.N)}, term: summary.Term("country", c.Value)})
 		}
 		all = append(all, countries)
 	}
@@ -843,13 +833,6 @@ func (m *Model) country(code string) string {
 		return code
 	}
 	return strings.TrimSpace(Clean(code) + "  " + Clean(m.cfg.Countries.Name(code))) // a name is the file's own text
-}
-
-func orDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
 }
 
 // render draws a section at a width: the first column takes what the others leave.
@@ -984,7 +967,7 @@ func (m *Model) timelineView(width int) []string {
 	}
 	peaks, digits := make([]string, len(rows)), 0
 	for i, row := range rows {
-		peaks[i] = comma(slices.Max(row))
+		peaks[i] = format.Comma(slices.Max(row))
 		digits = max(digits, len(peaks[i]))
 	}
 	const name = 4 // "4xx " before a line
@@ -1009,7 +992,7 @@ func (m *Model) timelineView(width int) []string {
 		style := m.look.classes()[2+i]
 		bars, peak, usual := ErrorRow(values, sparkWidth)
 		line := before(style.Render(classNames[2+i]), peaks[1+i]) + style.Bold(false).Render(bars)
-		if about := "usually " + comma(usual); peak > 0 && m.width-1-gutter-sparkWidth-2 >= len(about) {
+		if about := "usually " + format.Comma(usual); peak > 0 && m.width-1-gutter-sparkWidth-2 >= len(about) {
 			line += "  " + muted.Render(about)
 		}
 		lines = append(lines, line)
@@ -1026,15 +1009,17 @@ func (m *Model) summaryView() []string {
 	if s.Total == 0 {
 		return []string{"", "  No requests in this filter."}
 	}
-	peak := 0
-	for _, n := range s.Timeline {
-		peak = max(peak, n)
-	}
-	title := fmt.Sprintf(" Requests per %s · %s – %s · busiest %s", summary.BucketName(s.Bucket),
-		s.First.Format("01-02 15:04"), s.Last.Format("01-02 15:04"), comma(peak))
-	lines := []string{bold.Render(title)}
 	width := m.width - 2
-	lines = append(lines, m.timelineView(width)...)
+	var lines []string
+	if len(s.Timeline) == 0 {
+		// Requests followed into a summary that had none, before it's counted again: no times to draw yet.
+		lines = append(lines, bold.Render(" Requests: "+format.Comma(s.Total)))
+	} else {
+		title := fmt.Sprintf(" Requests per %s · %s – %s · busiest %s", summary.BucketName(s.Bucket),
+			s.First.Format("01-02 15:04"), s.Last.Format("01-02 15:04"), format.Comma(slices.Max(s.Timeline)))
+		lines = append(lines, bold.Render(title))
+		lines = append(lines, m.timelineView(width)...)
+	}
 	lines = append(lines, "")
 	sections := m.sections()
 	inner := width - 6

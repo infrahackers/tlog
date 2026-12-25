@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -167,6 +168,45 @@ func TestTermsMatchTheirGroup(t *testing.T) {
 	for _, c := range [][2]string{{"agent", ""}, {"client", "garbage"}, {"path", ""}, {"status", "0"}} {
 		if Term(c[0], c[1]) != "" {
 			t.Errorf("%v: %q", c, Term(c[0], c[1]))
+		}
+	}
+}
+
+// A term for a value with characters that the filter line can't keep (control characters, U+FFFD) has none of them,
+// so that editing the filter doesn't change it, and it still matches the requests of its group.
+func TestTermsOfControlCharacters(t *testing.T) {
+	odd := []string{"/a\x1b[31mb\u202ec", "/x\ny", "/t\tab", "/bad\xffbyte", "/r\ufffd"}
+	var requests []logs.Record
+	for i, value := range odd {
+		r := request(i, "192.0.2.1", 200, value, value)
+		r.Host, r.Agent = "h"+value, "agent"+value
+		requests = append(requests, r)
+		// The same without the odd character, which a filter that lost it would match too.
+		plain := strings.Map(func(c rune) rune {
+			if filter.Typeable(c) {
+				return c
+			}
+			return -1
+		}, value)
+		r = request(i, "192.0.2.2", 200, plain, plain)
+		r.Host, r.Agent = "h"+plain, "agent"+plain
+		requests = append(requests, r)
+	}
+	log := logs.Of(requests...)
+	for _, by := range []string{"host", "path", "route", "agent"} {
+		rows, _ := GroupBy(log, all(log), by, GroupLimit)
+		for _, g := range rows {
+			term := Term(by, g.Value)
+			if strings.ContainsFunc(term, func(c rune) bool { return !filter.Typeable(c) }) {
+				t.Errorf("%s %q: %q can't be typed", by, g.Value, term)
+			}
+			f, err := filter.Parse(term, time.Now(), nil)
+			if err != nil {
+				t.Fatalf("%s %q: %q: %v", by, g.Value, term, err)
+			}
+			if n := len(f.On(log).All()); n != g.Requests {
+				t.Errorf("%s %q: %q matches %d, not %d", by, g.Value, term, n, g.Requests)
+			}
 		}
 	}
 }

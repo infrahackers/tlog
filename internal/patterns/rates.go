@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/infrahackers/tlog/internal/filter"
+	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/summary"
 )
@@ -335,7 +336,7 @@ func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, re
 		}
 		found = append(found, Finding{
 			Kind: Scraper, Who: name, Country: country(members),
-			Reason: fmt.Sprintf("%s%s, %s, %s, %s, for %s", together, plural(a.pages, "page"), plural(assets, "asset"),
+			Reason: fmt.Sprintf("%s%s, %s, %s, %s, for %s", together, format.Plural(a.pages, "page"), format.Plural(assets, "asset"),
 				referrer, pace(perSecond), Took(int64(active*float64(time.Second)))),
 			Score: score(Scraper, a.pages, a.name != ""), Requests: requests, Addresses: len(members), First: first,
 			Last: last, Filter: summary.Term("client", name),
@@ -374,7 +375,7 @@ func times(ratio float64) string {
 	if ratio < 9.95 {
 		return fmt.Sprintf("%.1f×", ratio)
 	}
-	return fmt.Sprintf("%s×", comma(int(math.Round(ratio))))
+	return fmt.Sprintf("%s×", format.Comma(int(math.Round(ratio))))
 }
 
 // span gives the filter words for a minute or an hour from a time on: in local time, as the filter
@@ -405,7 +406,7 @@ func bursts(table *logs.Table, clients []client, readers []reader, networks []ra
 		if r.peak < BurstRequests {
 			return "", false
 		}
-		in := fmt.Sprintf("%s in 1 min", plural(int(r.peak), "request"))
+		in := fmt.Sprintf("%s in 1 min", format.Plural(int(r.peak), "request"))
 		if usual, known := r.usual(); known {
 			if float64(r.peak) < BurstFactor*max(usual, 1) {
 				return "", false
@@ -457,7 +458,7 @@ func bursts(table *logs.Table, clients []client, readers []reader, networks []ra
 		at := network.peakAt * minute
 		found = append(found, Finding{
 			Kind: Burst, Who: name, Country: country(members[n]),
-			Reason: fmt.Sprintf("%s addresses: %s", comma(int(network.peakFrom)), reason),
+			Reason: fmt.Sprintf("%s addresses: %s", format.Comma(int(network.peakFrom)), reason),
 			Score:  score(Burst, int(network.peak), true), Requests: int(network.peak), Addresses: int(network.peakFrom),
 			First: at, Last: at + minute - 1,
 			Filter: filter.Join(append([]string{"client:" + name}, span(at, minute)...)),
@@ -515,7 +516,7 @@ func hostFindings(table *logs.Table, h *hours, first, last int64) []Finding {
 	finding := func(kind Kind, at int64, reason string, n, requests int) Finding {
 		from := at * hour
 		return Finding{
-			Kind: kind, Who: orDash(name), Reason: reason, Score: score(kind, n, false), Requests: requests, Addresses: 0,
+			Kind: kind, Who: format.OrDash(name), Reason: reason, Score: score(kind, n, false), Requests: requests, Addresses: 0,
 			First: max(from, first), Last: min(from+hour-1, last),
 			Filter: filter.Join(append([]string{"host:" + summary.Literal(name)}, span(from, hour)...)),
 		}
@@ -537,7 +538,7 @@ func hostFindings(table *logs.Table, h *hours, first, last int64) []Finding {
 		n := 0
 		if in.requests >= OverRequests && float64(in.requests) >= OverFactor*max(requests, 1) {
 			why = append(why, fmt.Sprintf("%s %s at %s (%s, usually %s)", times(float64(in.requests)/max(requests, 1)), what,
-				clock, plural(int(in.requests), "request"), comma(int(math.Round(requests)))))
+				clock, format.Plural(int(in.requests), "request"), format.Comma(int(math.Round(requests)))))
 			n = int(in.requests)
 		}
 		for _, bad := range []struct {
@@ -549,7 +550,7 @@ func hostFindings(table *logs.Table, h *hours, first, last int64) []Finding {
 				continue
 			}
 			if len(why) == 0 {
-				why = append(why, fmt.Sprintf("%s at %s", plural(int(in.requests), "request"), clock))
+				why = append(why, fmt.Sprintf("%s at %s", format.Plural(int(in.requests), "request"), clock))
 			}
 			why = append(why, fmt.Sprintf("%s %s (usually %s)", bad.name, share(int(bad.now), int(in.requests)),
 				share(int(bad.then), int(was.requests))))
@@ -571,8 +572,8 @@ func hostFindings(table *logs.Table, h *hours, first, last int64) []Finding {
 		// night is quiet next to a median hour), and only for a whole hour.
 		if what == "its usual" && whole(at) && requests >= QuietUsual && float64(in.requests) <= QuietShare*requests {
 			quietFor++
-			reason := fmt.Sprintf("%s at %s, usually %s", plural(int(in.requests), "request"), clock,
-				comma(int(math.Round(requests))))
+			reason := fmt.Sprintf("%s at %s, usually %s", format.Plural(int(in.requests), "request"), clock,
+				format.Comma(int(math.Round(requests))))
 			if quietFor > 1 {
 				reason += fmt.Sprintf(", quiet for %d h", quietFor)
 			}

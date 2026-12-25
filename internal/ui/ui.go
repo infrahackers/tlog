@@ -340,7 +340,7 @@ func (m *Model) load() tea.Cmd {
 			return // another round reads less, or tlog ends
 		}
 		options := logs.Options{Since: since, Keep: keep, Kept: kept, Context: ctx, Country: country, Cache: cache,
-			NoQueryString: noQuery, Progress: func(p logs.Progress) {
+			NoQueryString: noQuery, KeepInput: true, Progress: func(p logs.Progress) {
 				select {
 				case ch <- progressMsg{id, Reading(p), ReadShare(p)}:
 				default:

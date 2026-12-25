@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/logs"
 )
 
@@ -237,7 +238,7 @@ func (t *together) acting() string {
 	case t.name == "":
 		return ""
 	case t.networks > 1:
-		return comma(t.networks) + " networks, " + comma(len(t.members)) + " addresses: "
+		return format.Comma(t.networks) + " networks, " + format.Comma(len(t.members)) + " addresses: "
 	}
-	return comma(len(t.members)) + " addresses: "
+	return format.Comma(len(t.members)) + " addresses: "
 }

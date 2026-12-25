@@ -103,7 +103,7 @@ func printGroups(out io.Writer, rows []summary.Group, count int, by string, coun
 		value := orDash(g.Value)
 		if g.Value == "" && by == "route" {
 			value = "(no route)"
-		} else if g.Value == summary.NoRouter {
+		} else if by == "route" && g.Value == summary.NoRouter {
 			value = "- (nginx)"
 		} else if by == "country" {
 			value = countryName(countries, g.Value)
@@ -142,12 +142,13 @@ func printPatterns(out io.Writer, found []patterns.Finding, least float64, limit
 		left, found = len(found)-limit, found[:limit]
 	}
 	// Each column is as wide as the widest of what's printed: not of the findings that the score or the limit
-	// leave out, and not a width that's right for most.
+	// leave out, and not a width that's right for most. Who is at most ui.WhoWidth wide, as in the browser: a
+	// longer one is printed whole and pushes the rest of its own line along, not of every line.
 	var score, kind, who int
 	for _, f := range found {
 		score = max(score, len(fmt.Sprintf("%.1f", f.Score)))
 		kind = max(kind, utf8.RuneCountInString(f.Kind.String()))
-		who = max(who, utf8.RuneCountInString(ui.Clean(f.Who)))
+		who = max(who, min(utf8.RuneCountInString(ui.Clean(f.Who)), ui.WhoWidth))
 	}
 	for _, f := range found {
 		country := ""

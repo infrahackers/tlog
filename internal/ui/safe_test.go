@@ -78,6 +78,24 @@ func TestDetailsOfLongPath(t *testing.T) {
 	}
 }
 
+// The details show a method and a host that were cut while reading as their line has them, as a path.
+func TestDetailsOfLongHostAndMethod(t *testing.T) {
+	t.Parallel()
+	method, host := strings.Repeat("M", logs.MaxMethod)+"-END", strings.Repeat("h", logs.MaxHost)+".example.org"
+	m, _ := browserWith(t, sample.Line(time.Now(), "192.0.2.1", host, "site-1", method, "/", 200, "x", "", nil))
+	if r := shown(m, 0); r.Method != method[:logs.MaxMethod]+logs.Cut || r.Host != host[:logs.MaxHost]+logs.Cut {
+		t.Fatalf("a method of %d bytes and a host of %d are kept", len(r.Method), len(r.Host))
+	}
+	press(m, "enter")
+	if m.details == nil || m.details.reading || m.details.data == nil {
+		t.Fatalf("%+v", m.details)
+	}
+	rows := detailRows(&m.details.record, m.details.data, false)
+	if want := method + " " + host + "/  HTTP/2.0"; rows[2][1] != want {
+		t.Errorf("request: %q", rows[2][1])
+	}
+}
+
 func TestClickBelowTheList(t *testing.T) {
 	t.Parallel()
 	m, _ := browser(t, "")

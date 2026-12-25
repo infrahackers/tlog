@@ -5,7 +5,7 @@
 //
 // Lines that aren't a JSON request, such as those from before the log was switched to JSON, are skipped and
 // counted, and so is a line longer than MaxLine. A request keeps only what tlog shows in its lists, with long
-// texts cut at MaxText; its line, found by file and offset, gives the rest.
+// texts cut (MaxText and the others); its line, found by file and offset, gives the rest.
 //
 // A Cache keeps the requests of each file that was read, so that a next run loads them from there instead of
 // reading the JSON again.
@@ -35,7 +35,11 @@ const (
 	MaxLine = 1 << 20
 	// MaxText is how many bytes of a path, an agent or a referrer are kept; the line has the rest.
 	MaxText = 2048
-	// Cut ends a text that was longer than MaxText.
+	// MaxHost is how many bytes of a host are kept: a name in DNS has 253 at most, with a dot at the end 254.
+	MaxHost = 256
+	// MaxMethod is how many bytes of a method are kept: the longest in use have under 20.
+	MaxMethod = 32
+	// Cut ends a text that was longer than what's kept of it.
 	Cut = "…"
 )
 

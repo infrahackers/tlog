@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/memory"
 )
@@ -61,7 +62,7 @@ func MemoryUsed(used int64, limit memory.Limit, p logs.Progress) string {
 		files = "file"
 	}
 	return fmt.Sprintf("Reading has tlog at %s of memory by now, more than %s; %d of %d %s and %s requests are read.", memory.Size(used),
-		limit, p.Done, p.Inputs, files, comma(p.Requests))
+		limit, p.Done, p.Inputs, files, format.Comma(p.Requests))
 }
 
 // MemoryAfter says that what comes after reading has tlog past the limit: "Looking for patterns has tlog at 460

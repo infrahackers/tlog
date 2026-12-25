@@ -40,7 +40,7 @@ func TestLongLine(t *testing.T) {
 	}
 	// One that's too long for a line, but not so long that it's never looked at as one.
 	long = long[:MaxLine+blockSize/2] + `"}`
-	if log, _ := Read([]Input{{Path: "-"}}, strings.NewReader(line+"\n"+long+"\n"+later), Options{}); log.Len() != 2 ||
+	if log, _ := Read([]Input{{Path: "-"}}, strings.NewReader(line+"\n"+long+"\n"+later), Options{KeepInput: true}); log.Len() != 2 ||
 		log.Skipped != 1 || log.Raw(log.At(1))["StartUTC"] != "2026-12-23T11:23:40.123456789Z" {
 		t.Errorf("%d requests, %d skipped", log.Len(), log.Skipped)
 	}
@@ -63,9 +63,32 @@ func TestLongTexts(t *testing.T) {
 	if r.Agent != strings.Repeat("a", MaxText) {
 		t.Errorf("an agent of MaxText was cut to %d", len(r.Agent))
 	}
-	log, _ := Read([]Input{{Path: "-"}}, strings.NewReader(text), Options{})
+	log, _ := Read([]Input{{Path: "-"}}, strings.NewReader(text), Options{KeepInput: true})
 	if data := log.Raw(log.At(0)); data == nil || data["RequestPath"] != path {
 		t.Error("the line doesn't give the whole path")
+	}
+}
+
+// A host and a method are cut too, shorter: no real one comes near, and they name findings.
+func TestLongHostAndMethod(t *testing.T) {
+	t.Parallel()
+	host, method := strings.Repeat("a", 200_000)+".example.org", strings.Repeat("M", 100_000)
+	for _, text := range []string{
+		strings.Replace(strings.Replace(line, "www.example.org", host, 1), `"GET"`, `"`+method+`"`, 1),
+		strings.Replace(strings.Replace(nginxLine, "www.example.org", host, 1), `"POST"`, `"`+method+`"`, 1),
+	} {
+		r := parse(text)
+		if r == nil {
+			t.Fatal("not parsed")
+		}
+		if r.Host != host[:MaxHost]+Cut || r.Method != method[:MaxMethod]+Cut {
+			t.Errorf("host of %d bytes, method of %d", len(r.Host), len(r.Method))
+		}
+	}
+	// What's as long as is kept, stays as it is.
+	host, method = strings.Repeat("a", MaxHost), strings.Repeat("M", MaxMethod)
+	if r := parse(strings.Replace(strings.Replace(line, "www.example.org", host, 1), `"GET"`, `"`+method+`"`, 1)); r.Host != host || r.Method != method {
+		t.Errorf("host of %d bytes, method of %d", len(r.Host), len(r.Method))
 	}
 }
 

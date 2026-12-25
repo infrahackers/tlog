@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/sample"
 )
@@ -30,7 +31,7 @@ func TestReadWithTheFilter(t *testing.T) {
 	if m.log.Len() != len(fours) || m.log.Len() >= 900 || m.log.Kept != "status:4xx" || !slices.Equal(inView(m), fours) {
 		t.Fatalf("%d requests of %d, read with %q", m.log.Len(), len(fours), m.log.Kept)
 	}
-	if s := screen(m); !strings.Contains(strings.Split(s, "\n")[0], comma(len(fours))+" requests in today and 2 days, read with status:4xx") {
+	if s := screen(m); !strings.Contains(strings.Split(s, "\n")[0], format.Comma(len(fours))+" requests in today and 2 days, read with status:4xx") {
 		t.Errorf("the top bar:\n%s", s)
 	}
 	// More words, a time and a kind of finding: from what was read.

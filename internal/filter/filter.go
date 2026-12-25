@@ -442,6 +442,9 @@ func statusTest(value string) (rule, error) {
 			m := rangeRE.FindStringSubmatch(part)
 			low, _ := strconv.Atoi(m[1])
 			high, _ := strconv.Atoi(m[2])
+			if low > high {
+				return rule{}, errorf("status: %q goes down: write the lower status first, as in %s-%s", part, m[2], m[1])
+			}
 			spans = append(spans, span{uint16(low), uint16(high)})
 		case codeRE.MatchString(part):
 			code, _ := strconv.Atoi(part)
@@ -464,9 +467,11 @@ func statusTest(value string) (rule, error) {
 	}, nil
 }
 
-// Wildcard turns a pattern with *, ? and [...] (as in a shell) into a regular expression for the whole value.
+// Wildcard turns a pattern with *, ? and [...] (as in a shell) into a regular expression for the whole value. As in
+// a shell, * and ? also match a line end.
 func Wildcard(pattern string, ignoreCase bool) (*regexp.Regexp, error) {
 	var b strings.Builder
+	b.WriteString("(?s)")
 	if ignoreCase {
 		b.WriteString("(?i)")
 	}
@@ -613,10 +618,8 @@ func Moment(value string, now time.Time) (time.Time, error) {
 
 func textTest(value string) rule {
 	needle := strings.ToLower(value)
-	return rule{texts: []look{
-		{[]logs.Field{logs.Host, logs.Path, logs.Agent}, func(s string) bool { return ContainsFold(s, needle) }},
-		{[]logs.Field{logs.Client}, func(s string) bool { return strings.Contains(s, needle) }},
-	}}
+	// The client too ignores case: an IPv6 address can be logged in capitals.
+	return texts(func(s string) bool { return ContainsFold(s, needle) }, logs.Host, logs.Path, logs.Agent, logs.Client)
 }
 
 func clientTest(value string, home []netip.Prefix) (rule, error) {

@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/sample"
 )
@@ -203,7 +204,7 @@ func TestSizesFromTheLine(t *testing.T) {
 			size = row[1]
 		}
 	}
-	if want := "response " + comma(int(m.details.data["DownstreamContentSize"].(float64))) + " B"; !strings.HasSuffix(size, want) {
+	if want := "response " + format.Comma(int(m.details.data["DownstreamContentSize"].(float64))) + " B"; !strings.HasSuffix(size, want) {
 		t.Errorf("size %q, the line has %s", size, want)
 	}
 	for _, row := range detailRows(&m.details.record, nil, true) {

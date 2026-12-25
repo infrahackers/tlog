@@ -81,6 +81,21 @@ func TestWildcards(t *testing.T) {
 	check(t, "path:/a[[]b", true, path("/a[b"))
 	check(t, "path:/a[b", true, path("/a[b")) // a [ without ] is itself
 	check(t, "path:/a.b", false, path("/axb"))
+	check(t, "path:/a?b", true, path("/a\nb")) // as in a shell, ? and * match a line end too
+	check(t, "path:/a*", true, path("/a\nb"))
+}
+
+// A regular expression from RegexLiteral matches the text itself, and has only characters that can be typed.
+func TestRegexLiteral(t *testing.T) {
+	for _, text := range []string{"plain (x)", "esc\x1b[31m", "line\nend\ttab", "bad \xff byte", "\ufffd", "\u202e"} {
+		expression := RegexLiteral(text)
+		for _, c := range expression {
+			if !Typeable(c) {
+				t.Errorf("%q: %q has %q", text, expression, c)
+			}
+		}
+		check(t, "ua:~^"+Quote(expression)+"$", true, func(r *logs.Record) { r.Agent = text })
+	}
 }
 
 func TestRoute(t *testing.T) {
@@ -111,6 +126,13 @@ func TestClient(t *testing.T) {
 	check(t, "-client:::ffff:192.0.2.1", false, client("::ffff:192.0.2.1"))
 	check(t, "-client:::ffff:192.0.2.0/120", false, nil)
 	check(t, "-client:::ffff:192.0.2.1", true, client("192.0.2.2"))
+}
+
+// A word of its own finds a client whatever the case it's written in, in the log or in the filter.
+func TestClientIgnoresCase(t *testing.T) {
+	check(t, "2001:db8::ab", true, client("2001:DB8::AB"))
+	check(t, "2001:DB8::AB", true, client("2001:db8::ab"))
+	check(t, "2001:db8::ac", false, client("2001:DB8::AB"))
 }
 
 func TestMappedNetworks(t *testing.T) {
@@ -178,7 +200,7 @@ func TestWords(t *testing.T) {
 func TestErrors(t *testing.T) {
 	for _, text := range []string{"status:abc", "status:", "slow:fast", "since:soon", "-since:2h", "client:nonsense",
 		"ua:~(", `ua:"open`, "slow:99999999999999999999s", "slow:9999999999999m", "since:99999999999999999999d",
-		"since:999999999999d", "until:40000d"} {
+		"since:999999999999d", "until:40000d", "status:500-400"} {
 		var unusable *Error
 		if _, err := Parse(text, now, home); !errors.As(err, &unusable) {
 			t.Errorf("%q: %v", text, err)

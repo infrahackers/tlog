@@ -426,7 +426,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if log.Skipped > 0 {
-		fmt.Fprintf(stderr, "(skipped %d lines that aren't JSON)\n", log.Skipped)
+		fmt.Fprintf(stderr, "tlog: skipped %d lines that aren't JSON\n", log.Skipped)
 	}
 	return 0
 }

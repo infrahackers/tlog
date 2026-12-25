@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/summary"
 )
 
@@ -126,8 +127,8 @@ func TestMenuValues(t *testing.T) {
 	}
 	s := screen(m)
 	for i, g := range groups {
-		if rows[i].label != g.Value || rows[i].count != comma(g.Requests) || rows[i].word != "host:"+g.Value ||
-			!strings.Contains(s, fmt.Sprintf("%-16s %10s", g.Value, comma(g.Requests))) {
+		if rows[i].label != g.Value || rows[i].count != format.Comma(g.Requests) || rows[i].word != "host:"+g.Value ||
+			!strings.Contains(s, fmt.Sprintf("%-16s %10s", g.Value, format.Comma(g.Requests))) {
 			t.Errorf("row %d: %+v, and the group %s %d\n%s", i, rows[i], g.Value, g.Requests, s)
 		}
 	}

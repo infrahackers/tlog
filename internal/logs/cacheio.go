@@ -24,7 +24,8 @@ import (
 //	20  texts     uint32 each, numbers of the cache file's texts: client, method, host, path, router, agent and
 //	              referrer
 //
-// The texts are those of the line, as they're kept: the router without "@file", long ones cut at MaxText.
+// The texts are those of the line, as they're kept: the router without "@file", long ones cut as
+// they are while reading (MaxText and the others).
 
 // cacheFields are the texts of a record, in their order there.
 var cacheFields = [...]Field{Client, Method, Host, Path, Router, Agent, Referrer}

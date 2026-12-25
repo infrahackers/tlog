@@ -1,0 +1,67 @@
+name: Weekly
+
+# Once a week, and by hand: known vulnerabilities in what tlog calls, of Go and of the modules (govulncheck), and a
+# few minutes of fuzzing for the two fuzz targets, whose seed corpus is all that the tests run. Nothing here builds
+# or publishes, and it runs on GitHub's runner.
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly
+  cancel-in-progress: true
+
+jobs:
+  govulncheck:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Go version of go.mod, as the releases are built with: its standard library is checked too.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Verify the modules
+        run: go mod verify
+
+      # A version of govulncheck of its own, pinned; go run checks it against the checksum database.
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  fuzz:
+    name: Fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Fuzz the quick JSON reader against encoding/json
+        run: go test -run '^$' -fuzz '^FuzzQuickIsAsEncodingJSON$' -fuzztime 4m ./internal/logs
+
+      - name: Fuzz the country database reader
+        if: ${{ !cancelled() }}
+        run: go test -run '^$' -fuzz '^FuzzDatabase$' -fuzztime 4m ./internal/mmdb
+
+      # An input that failed is written to testdata/fuzz: shown here, to add to the seed corpus.
+      - name: Show the inputs that failed
+        if: failure()
+        run: |
+          git ls-files --others --exclude-standard -- '*/testdata/fuzz/*' | while read -r file; do
+            echo "== $file"
+            cat "$file"
+          done
