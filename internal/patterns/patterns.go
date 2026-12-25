@@ -19,6 +19,7 @@ import (
 	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/pairs"
 	"github.com/infrahackers/tlog/internal/summary"
 )
 
@@ -636,8 +637,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 		}
 	}
 	if len(counted) > 0 || len(changing) > 0 {
-		// Each pair of who and what once: the pairs are sorted, which is quicker than keeping a set of them.
-		var pairs, hitPairs, agentPairs []uint64
+		var actorPaths, hitPaths, agentPairs pairs.Set // who and what, each once
 		p.start(1)
 		for i, at := range view {
 			if i&(progressStep-1) == 0 {
@@ -646,8 +646,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 			r := log.At(int(at))
 			c := &clients[index[r.Client]-1]
 			if c.actor != 0 {
-				pair := uint64(c.actor)<<32 | uint64(r.Path)
-				pairs = append(pairs, pair)
+				actorPaths.Add(c.actor, r.Path)
 				a := counted[c.actor-1]
 				if t := r.Time(); t >= a.dayEnd {
 					a.days++
@@ -656,7 +655,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 				}
 				if class := paths[r.Path]; class&(pathAttack|pathProbe) != 0 && hit(r, class, c, hosts) {
 					a.hits++
-					hitPairs = append(hitPairs, pair)
+					hitPaths.Add(c.actor, r.Path)
 					if class&pathAttack != 0 && r.Status >= 200 && r.Status < 300 && !r.NoRoute() &&
 						!hosts.everything(r.Host) {
 						a.served++
@@ -667,31 +666,16 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 				}
 			}
 			if c.changing {
-				agentPairs = append(agentPairs, uint64(index[r.Client])<<32|uint64(r.Agent))
+				agentPairs.Add(index[r.Client], r.Agent)
 			}
 		}
-		slices.Sort(pairs)
-		for i, pair := range pairs {
-			if i == 0 || pair != pairs[i-1] {
-				counted[pair>>32-1].paths++
-			}
-		}
-		slices.Sort(hitPairs)
-		for i, pair := range hitPairs {
-			if i == 0 || pair != hitPairs[i-1] {
-				counted[pair>>32-1].attackPaths++
-			}
-		}
+		actorPaths.Each(func(a uint32, n int) { counted[a-1].paths = n })
+		hitPaths.Each(func(a uint32, n int) { counted[a-1].attackPaths = n })
 		byClient := map[uint32]*actor{}
 		for _, a := range changing {
 			byClient[index[a.members[0].id]] = a
 		}
-		slices.Sort(agentPairs)
-		for i, pair := range agentPairs {
-			if i == 0 || pair != agentPairs[i-1] {
-				byClient[uint32(pair>>32)].agents++
-			}
-		}
+		agentPairs.Each(func(client uint32, n int) { byClient[client].agents = n })
 	}
 
 	who := func(a *actor) (name, word string) {

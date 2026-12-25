@@ -9,6 +9,7 @@ import (
 	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/pairs"
 	"github.com/infrahackers/tlog/internal/summary"
 )
 
@@ -284,7 +285,7 @@ func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, re
 		}
 	}
 	// Their different pages: a second round, over their requests only.
-	var pairs []uint64
+	var pages pairs.Set
 	p.start(3)
 	for i, at := range view {
 		if i&(progressStep-1) == 0 {
@@ -294,15 +295,10 @@ func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, re
 		ci := index[r.Client] - 1
 		if a := readers[ci].actor; a != 0 && paths[r.Path]&(pathAsset|pathData|pathAttack|pathProbe) == 0 &&
 			methods[log.Method(r)] == 1 && r.Status >= 200 && r.Status < 400 {
-			pairs = append(pairs, uint64(a)<<32|uint64(r.Path))
+			pages.Add(a, r.Path)
 		}
 	}
-	slices.Sort(pairs)
-	for i, pair := range pairs {
-		if i == 0 || pair != pairs[i-1] {
-			actors[pair>>32-1].pages++
-		}
-	}
+	pages.Each(func(a uint32, n int) { actors[a-1].pages = n })
 	var found []Finding
 	for _, a := range actors {
 		if a.pages < ScrapePages {
