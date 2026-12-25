@@ -1094,6 +1094,10 @@ TLOG_SCREENSHOTS=docs go test ./internal/ui -run Screenshots
 
 Pull requests are tested by `.github/workflows/test.yml`: the formatting, `go vet`, and the tests with the race
 detector.
+Once a week, `.github/workflows/weekly.yml` looks for known vulnerabilities in what tlog calls, of Go and of the
+modules (`govulncheck`), and runs each fuzz target for a few minutes. Dependabot keeps the modules and the actions up
+to date, but not the Go image of the private runners (`container: image:` in `test.yml` and `release.yml`): bump
+that by hand when Go has a new release.
 
 ## Releases
 
