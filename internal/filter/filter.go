@@ -442,6 +442,9 @@ func statusTest(value string) (rule, error) {
 			m := rangeRE.FindStringSubmatch(part)
 			low, _ := strconv.Atoi(m[1])
 			high, _ := strconv.Atoi(m[2])
+			if low > high {
+				return rule{}, errorf("status: %q goes down: write the lower status first, as in %s-%s", part, m[2], m[1])
+			}
 			spans = append(spans, span{uint16(low), uint16(high)})
 		case codeRE.MatchString(part):
 			code, _ := strconv.Atoi(part)

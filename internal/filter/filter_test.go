@@ -200,7 +200,7 @@ func TestWords(t *testing.T) {
 func TestErrors(t *testing.T) {
 	for _, text := range []string{"status:abc", "status:", "slow:fast", "since:soon", "-since:2h", "client:nonsense",
 		"ua:~(", `ua:"open`, "slow:99999999999999999999s", "slow:9999999999999m", "since:99999999999999999999d",
-		"since:999999999999d", "until:40000d"} {
+		"since:999999999999d", "until:40000d", "status:500-400"} {
 		var unusable *Error
 		if _, err := Parse(text, now, home); !errors.As(err, &unusable) {
 			t.Errorf("%q: %v", text, err)
