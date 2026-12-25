@@ -40,7 +40,7 @@ func TestLongLine(t *testing.T) {
 	}
 	// One that's too long for a line, but not so long that it's never looked at as one.
 	long = long[:MaxLine+blockSize/2] + `"}`
-	if log, _ := Read([]Input{{Path: "-"}}, strings.NewReader(line+"\n"+long+"\n"+later), Options{}); log.Len() != 2 ||
+	if log, _ := Read([]Input{{Path: "-"}}, strings.NewReader(line+"\n"+long+"\n"+later), Options{KeepInput: true}); log.Len() != 2 ||
 		log.Skipped != 1 || log.Raw(log.At(1))["StartUTC"] != "2026-12-23T11:23:40.123456789Z" {
 		t.Errorf("%d requests, %d skipped", log.Len(), log.Skipped)
 	}
@@ -63,7 +63,7 @@ func TestLongTexts(t *testing.T) {
 	if r.Agent != strings.Repeat("a", MaxText) {
 		t.Errorf("an agent of MaxText was cut to %d", len(r.Agent))
 	}
-	log, _ := Read([]Input{{Path: "-"}}, strings.NewReader(text), Options{})
+	log, _ := Read([]Input{{Path: "-"}}, strings.NewReader(text), Options{KeepInput: true})
 	if data := log.Raw(log.At(0)); data == nil || data["RequestPath"] != path {
 		t.Error("the line doesn't give the whole path")
 	}

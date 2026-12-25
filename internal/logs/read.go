@@ -350,6 +350,10 @@ type Options struct {
 	// it, and so does what's followed later. The cache has cache files of their own for it, with the paths cut:
 	// loading those takes less too.
 	NoQueryString bool
+	// KeepInput keeps a copy of standard input as it's read, so that Raw finds the lines of its requests again;
+	// without it, Raw gives nil for those. For what shows a request's line, such as the browser's details: the
+	// copy takes as much memory as the input.
+	KeepInput bool
 }
 
 // Decision is what to do when reading takes more memory than it may.
@@ -529,7 +533,7 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 			defer readers.Done()
 			limit <- struct{}{}
 			defer func() { <-limit }()
-			sources[i].read(ctx, in, stdin, options.Since, whole, work)
+			sources[i].read(ctx, in, stdin, options.Since, options.KeepInput, whole, work)
 			if options.Progress != nil || watched {
 				// What wasn't read of it (left out for since:, gone, cut short) counts as done.
 				bytesRead.Add(max(sizes[i]-sources[i].bytes, 0))
@@ -622,8 +626,8 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 }
 
 // read reads one input, handing its blocks to the readers: from its cache file, as far as that has it, and the
-// rest from the input.
-func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int64, whole bool, work chan<- block) {
+// rest from the input. keep keeps a copy of standard input (Options.KeepInput).
+func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int64, keep, whole bool, work chan<- block) {
 	if ctx.Err() != nil {
 		s.cut = true
 		return
@@ -635,8 +639,11 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 	start := int64(0) // where reading starts: after what the cache file had
 	if in.Stdin() {
 		name = "standard input"
-		s.stdin = &spool{}
-		reader = io.TeeReader(stdin, s.stdin)
+		reader = stdin
+		if keep {
+			s.stdin = &spool{}
+			reader = io.TeeReader(stdin, s.stdin)
+		}
 	} else {
 		if since != 0 {
 			stat := os.Stat

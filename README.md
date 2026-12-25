@@ -896,7 +896,7 @@ Good to know:
   follow longer.
 - What the process takes is what Go's runtime has of the system: in the measurements within a few MB of what the
   system itself reported for the process. tlog can be past the limit by what 4 MB of log takes, less than 1 MB of
-  requests, or 4 MB more from standard input, which is kept as well.
+  requests, or in the browser 4 MB more from standard input, which it keeps as well.
 - `tlog patterns` has Go's garbage collector clean up more often than usual (`GOGC` 25, unless `GOGC` is set):
   it keeps the requests and makes a lot while it looks. In the measurements that took 12 to 24 % less memory at
   most, for 0 to 11 % more time. For the browser, `summary` and `top` it saved less, or cost more time, so they
@@ -955,8 +955,9 @@ A log with more methods or routers than that still has them all: those requests 
 
 **Files are read as a stream**, in blocks of 256 KiB of whole lines that as many readers as there are processors
 turn into requests. A gzipped file is unpacked while it's read: never to disk, and never whole in memory.
-**Standard input is the exception**: it can't be read again for the details, so all of it stays in memory, byte
-for byte, on top of the requests. A file is cheaper than a pipe.
+**Standard input is the exception** in the browser: it can't be read again for the details, so all of it stays in
+memory, byte for byte, on top of the requests. A file is cheaper than a pipe there. `tlog summary`, `top`,
+`patterns` and `list` show no details, and keep nothing of standard input but its requests.
 
 **The limit** (see above) is about the whole process.
 
@@ -1057,7 +1058,7 @@ limit: see [Memory](#memory), and [How tlog keeps memory low](#how-tlog-keeps-me
 - A path, agent or referrer is cut at 2 KiB, a host at 256 bytes and a method at 32, shown with `…`. No real host or
   method is that long, but whoever sends a request chooses them. The details of a request have them in full: they
   are read from the request's line in the file when you open it.
-- Standard input is kept in memory as well, for those details.
+- In the browser, standard input is kept in memory as well, for those details.
 - The filter, the summary and the groups ask their questions once for each different text, not for each request. So
   a regex on the agent is as quick as a status.
 

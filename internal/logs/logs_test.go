@@ -105,7 +105,7 @@ func TestReadAndRaw(t *testing.T) {
 func TestStdin(t *testing.T) {
 	t.Parallel()
 	text := sample.OldLine + "\n" + line + "\n" + strings.Replace(line, "11:23:35", "11:23:30", 1)
-	log, err := Read([]Input{{Path: "-"}}, strings.NewReader(text), Options{})
+	log, err := Read([]Input{{Path: "-"}}, strings.NewReader(text), Options{KeepInput: true})
 	if err != nil || log.Len() != 2 || log.Skipped != 1 || log.Followable() {
 		t.Fatalf("%v %+v", err, log)
 	}
@@ -114,6 +114,11 @@ func TestStdin(t *testing.T) {
 	}
 	if data := log.Raw(log.At(0)); data == nil || !strings.HasPrefix(data["StartUTC"].(string), "2026-12-23T11:23:30") {
 		t.Errorf("raw of a last line without newline: %v", data)
+	}
+	// Without KeepInput, standard input isn't kept: the requests are there, their lines aren't.
+	log, err = Read([]Input{{Path: "-"}}, strings.NewReader(text), Options{})
+	if err != nil || log.Len() != 2 || log.Inputs[0].stdin != nil || log.Raw(log.At(1)) != nil {
+		t.Errorf("%v: %d requests, kept %v", err, log.Len(), log.Inputs[0].stdin != nil)
 	}
 }
 
