@@ -361,7 +361,7 @@ func (m *Model) View() tea.View {
 	v := tea.NewView(strings.Join(lines, "\n"))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
-	v.WindowTitle = "tlog — " + m.cfg.Name
+	v.WindowTitle = "tlog — " + Clean(m.cfg.Name)
 	v.ProgressBar = m.progressBar()
 	return v
 }
@@ -381,7 +381,7 @@ func (m *Model) barView() string {
 		case inputs == 1 && m.log.Inputs[0].Stdin():
 			n += " from standard input"
 		case inputs == 1:
-			n += " in " + m.log.Inputs[0].Path
+			n += " in " + Clean(m.log.Inputs[0].Path)
 		case read < inputs:
 			n += fmt.Sprintf(" in %d of %d files", read, inputs)
 		default:
@@ -476,7 +476,7 @@ func (m *Model) countsView() string {
 		return line + muted.Render(credit)
 	}
 	if m.notice != "" {
-		return fit(m.look.red.Render(" " + m.notice))
+		return fit(m.look.red.Render(" " + Clean(m.notice)))
 	}
 	// The classes in their colours as the rows have them, and the rest faint: a faint colour is a paler one, which
 	// is hard to read on a light background.

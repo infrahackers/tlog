@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/sample"
 )
@@ -83,5 +85,30 @@ func TestMenuWordForControlCharacters(t *testing.T) {
 	}
 	if got := wordFor("ua", "curl/8"); got != "ua:curl/8" {
 		t.Errorf("a plain agent: %q", got)
+	}
+}
+
+// The filter line while it's edited doesn't draw control or format characters as they are.
+func TestFilterLineDrawsCleanText(t *testing.T) {
+	t.Parallel()
+	m, _ := browser(t, "")
+	press(m, "f")
+	m.input.SetValue("path:/a\u202eb x")
+	line := ansi.Strip(m.filterLine())
+	if strings.ContainsRune(line, '\u202e') || !strings.Contains(line, `path:/a\u202eb x`) {
+		t.Errorf("filter line %q", line)
+	}
+}
+
+// The name in the window's title and a notice are drawn clean as well, though they come from whoever runs tlog.
+func TestTitleAndNoticeAreClean(t *testing.T) {
+	t.Parallel()
+	m, _ := browserOn(t, "", writeSample, func(c *Config) { c.Name = "web\x1b]0;x\x07" })
+	if title := m.View().WindowTitle; strings.ContainsAny(title, "\x1b\x07") {
+		t.Errorf("title %q", title)
+	}
+	m.notice = "odd \u202e notice"
+	if s := m.View().Content; strings.ContainsRune(s, '\u202e') || !strings.Contains(ansi.Strip(s), `odd \u202e notice`) {
+		t.Errorf("notice not clean: %q", ansi.Strip(s))
 	}
 }

@@ -750,7 +750,7 @@ func (m *Model) filterLine() string {
 	for i := from; i <= len(text) && i < from+room; i++ {
 		c := " "
 		if i < len(text) {
-			c = string(text[i])
+			c = Clean(string(text[i])) // a format character such as U+202E is drawn as its code, not obeyed
 		}
 		style := bold
 		if slices.ContainsFunc(bad, func(s span) bool { return i >= s.from && i < s.to }) {
