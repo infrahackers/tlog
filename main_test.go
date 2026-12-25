@@ -76,7 +76,7 @@ func TestList(t *testing.T) {
 	if code != 0 || len(lines) < 10 || !strings.Contains(lines[0], sample.NoRouteHost+"/") {
 		t.Fatalf("%d %q", code, out)
 	}
-	if !strings.Contains(errOut, "skipped 3 lines") {
+	if !strings.Contains(errOut, "tlog: skipped 3 lines") {
 		t.Errorf("%q", errOut)
 	}
 }
@@ -277,7 +277,7 @@ func TestOddLines(t *testing.T) {
 		`{"StartUTC":"2026-12-22T10:00:01Z","RequestPath":"/` + strings.Repeat("a", 2*logs.MaxLine)
 	os.WriteFile(filepath.Join(dir, "access.log"), []byte(text), 0o644)
 	code, out, errOut := runMain("", "summary", dir)
-	if code != 0 || !strings.HasPrefix(out, "2 requests, ") || !strings.Contains(errOut, "skipped 3 lines") {
+	if code != 0 || !strings.HasPrefix(out, "2 requests, ") || !strings.Contains(errOut, "tlog: skipped 3 lines") {
 		t.Fatalf("%d %q\n%s", code, errOut, out)
 	}
 	for _, line := range strings.Split(out, "\n") {
