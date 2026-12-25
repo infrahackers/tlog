@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/infrahackers/tlog/internal/logs"
+	"github.com/infrahackers/tlog/internal/pairs"
 )
 
 // Buckets are the sizes for the requests over time; the smallest that gives at most MaxBuckets is used, and for
@@ -149,119 +150,186 @@ func most(counts []uint32, table *logs.Table, n int) []ranked {
 // It counts per different text, in lists with a place for each of the log's texts, so it takes as long for a
 // million requests of a hundred clients as for those of a hundred thousand.
 func Make(log *logs.Log, view []uint32, isHome func(string) bool, top int) Summary {
-	s := Summary{Total: len(view), Bucket: time.Hour, Statuses: map[string]int{}}
+	t := newTally()
+	t.room(log.Strings.Len())
+	for _, at := range view {
+		t.add(log.At(int(at)))
+	}
+	var countryOf func(uint32) uint32
+	if log.Countries() {
+		countryOf = log.CountryOf
+	}
+	return t.summary(log.Strings, countryOf, isHome, top)
+}
+
+// tally counts requests for a summary, in whatever order they come: those of a view (Make), and those that are
+// read (Counter).
+type tally struct {
+	n           int
+	first, last int64
+	minutes     map[int64]*[3]int // by the start of each minute: the requests, the 4xx and the 5xx
+	minute      int64             // the last minute that was counted, and its counts
+	inMinute    *[3]int
+	statuses    [len(classes)]int
+	noRoute     int
+	hosts       []uint32 // by a text's number
+	agents      []uint32
+	errorPaths  []uint32
+	clients     []clientCounts
+	hostAt      []uint32 // for a host's number, its place in hostClasses, from 1
+	hostClasses [][4]int
+	// pairs has a path and a client for each 4xx: how many clients got a 4xx on a path.
+	pairs pairs.Set
+}
+
+type clientCounts struct{ requests, errors, noRoute uint32 }
+
+func newTally() *tally {
+	return &tally{minutes: map[int64]*[3]int{}, minute: math.MinInt64}
+}
+
+// room makes room for a log's texts: size is its Table's Len.
+func (t *tally) room(size int) {
+	if len(t.hosts) >= size {
+		return
+	}
+	for _, list := range []*[]uint32{&t.hosts, &t.agents, &t.errorPaths, &t.hostAt} {
+		*list = append(*list, make([]uint32, size-len(*list))...)
+	}
+	t.clients = append(t.clients, make([]clientCounts, size-len(t.clients))...)
+}
+
+// add counts a request.
+func (t *tally) add(r *logs.Request) {
+	when := r.Time()
+	if t.n == 0 {
+		t.first, t.last = when, when
+	}
+	t.n++
+	t.first, t.last = min(t.first, when), max(t.last, when)
+	if minute := when - when%int64(time.Minute); minute != t.minute {
+		t.minute, t.inMinute = minute, t.minutes[minute]
+		if t.inMinute == nil {
+			t.inMinute = new([3]int)
+			t.minutes[minute] = t.inMinute
+		}
+	}
+	class := class(r.Status)
+	t.inMinute[0]++
+	if class == errors || class == errors+1 {
+		t.inMinute[1+class-errors]++
+	}
+	t.statuses[class]++
+	t.hosts[r.Host]++
+	if class < 4 {
+		at := t.hostAt[r.Host]
+		if at == 0 {
+			t.hostClasses = append(t.hostClasses, [4]int{})
+			at = uint32(len(t.hostClasses))
+			t.hostAt[r.Host] = at
+		}
+		t.hostClasses[at-1][class]++
+	}
+	t.agents[r.Agent]++
+	cl := &t.clients[r.Client]
+	cl.requests++
+	if class == errors {
+		cl.errors++
+		t.errorPaths[r.Path]++
+		t.pairs.Add(r.Path, r.Client)
+	}
+	if r.NoRoute() {
+		cl.noRoute++
+		t.noRoute++
+	}
+}
+
+// summary sums up what was counted: table has the texts, countryOf gives the number of the country of a client
+// (nil without countries), isHome tells the home addresses, top is how many of each list.
+func (t *tally) summary(table *logs.Table, countryOf func(client uint32) uint32, isHome func(string) bool, top int) Summary {
+	s := Summary{Total: t.n, Bucket: time.Hour, Statuses: map[string]int{}}
 	for _, class := range Classes {
 		s.Statuses[class] = 0
 	}
-	if len(view) == 0 {
+	if t.n == 0 {
 		return s
 	}
-	first, last := log.At(int(view[0])).Time(), log.At(int(view[len(view)-1])).Time()
+	first, last := t.first, t.last
 	s.First, s.Last = time.Unix(0, first), time.Unix(0, last)
-	span := max(time.Duration(last-first), time.Second)
-	s.Bucket = (span/(MaxBuckets*day) + 1) * day
-	for _, size := range Buckets {
-		if span/size <= MaxBuckets {
-			s.Bucket = size
-			break
-		}
-	}
+	s.Bucket = bucketFor(time.Duration(last - first))
 	bucket := int64(s.Bucket)
 	start := first - first%bucket
 	s.Timeline = make([]int, (last-start)/bucket+1)
 	s.Errors = [2][]int{make([]int, len(s.Timeline)), make([]int, len(s.Timeline))}
-
-	table := log.Strings
-	size := table.Len()
-	hosts, agents, errorPaths := make([]uint32, size), make([]uint32, size), make([]uint32, size)
-	type counts struct{ requests, errors, noRoute uint32 }
-	clients := make([]counts, size)
-	var statuses [len(classes)]int
-	for _, at := range view {
-		r := log.At(int(at))
-		at := (r.Time() - start) / bucket
-		s.Timeline[at]++
-		class := class(r.Status)
-		statuses[class]++
-		if class == errors || class == errors+1 {
-			s.Errors[class-errors][at]++
-		}
-		hosts[r.Host]++
-		agents[r.Agent]++
-		c := &clients[r.Client]
-		c.requests++
-		if class == errors {
-			c.errors++
-			errorPaths[r.Path]++
-		}
-		if r.NoRoute() {
-			c.noRoute++
-			s.NoRoute++
-		}
+	for minute, n := range t.minutes {
+		// A bucket is whole minutes from the start, so a minute is in one bucket.
+		at := (minute - start) / bucket
+		s.Timeline[at] += n[0]
+		s.Errors[0][at] += n[1]
+		s.Errors[1][at] += n[2]
 	}
-	for i, n := range statuses {
+	for i, n := range t.statuses {
 		if n > 0 {
 			s.Statuses[classes[i]] = n
 		}
 	}
-	// The classes of these few hosts are counted in a second round over the requests: two bytes for each text to
-	// tell which host is which, where counting every host's classes in the first round would take sixteen.
-	which := make([]uint16, size)
-	for i, h := range most(hosts, table, min(top, math.MaxUint16)) {
+	s.NoRoute = t.noRoute
+	for _, h := range most(t.hosts, table, min(top, math.MaxUint16)) {
 		s.Hosts = append(s.Hosts, Count{table.Text(h.id), int(h.n)})
-		which[h.id] = uint16(i + 1)
-	}
-	s.HostClasses = make([][4]int, len(s.Hosts))
-	for _, at := range view {
-		r := log.At(int(at))
-		if i, class := which[r.Host], class(r.Status); i != 0 && class < 4 {
-			s.HostClasses[i-1][class]++
+		var classes [4]int
+		if at := t.hostAt[h.id]; at != 0 {
+			classes = t.hostClasses[at-1]
 		}
+		s.HostClasses = append(s.HostClasses, classes)
 	}
-	for _, a := range most(agents, table, top) {
+	if s.HostClasses == nil {
+		s.HostClasses = [][4]int{}
+	}
+	for _, a := range most(t.agents, table, top) {
 		s.Agents = append(s.Agents, Count{table.Text(a.id), int(a.n)})
 	}
-	requests := make([]uint32, size)
-	for id := range clients {
-		requests[id] = clients[id].requests
+	requests := make([]uint32, len(t.clients))
+	for id := range t.clients {
+		requests[id] = t.clients[id].requests
 	}
-	if log.Countries() {
-		// A client has one country, so the countries are counted from the clients.
-		countries := hosts // from here on
-		clear(countries)
+	if countryOf != nil {
+		// The countries are found first: their codes can be new texts.
 		for id, n := range requests {
 			if n > 0 {
-				countries[log.CountryOf(uint32(id))] += n
+				countryOf(uint32(id))
+			}
+		}
+		countries := make([]uint32, table.Len())
+		for id, n := range requests {
+			if n > 0 {
+				countries[countryOf(uint32(id))] += n
 			}
 		}
 		s.Countries = []Count{}
-		for _, c := range most(countries, table, top) {
-			s.Countries = append(s.Countries, Count{table.Text(c.id), int(c.n)})
+		for _, country := range most(countries, table, top) {
+			s.Countries = append(s.Countries, Count{table.Text(country.id), int(country.n)})
 		}
 	}
-	for _, c := range most(requests, table, top) {
-		n, client := clients[c.id], table.Text(c.id)
+	for _, cl := range most(requests, table, top) {
+		n, client := t.clients[cl.id], table.Text(cl.id)
 		s.Clients = append(s.Clients, Client{client, int(n.requests), int(n.errors), int(n.noRoute), isHome(client)})
 	}
-	// How many clients got a 4xx on a path: only for the paths that are shown, so in a second round.
-	paths := most(errorPaths, table, top)
-	seen := make([]map[uint32]struct{}, len(paths))
-	shown := errorPaths // from here on: which of paths a path is, counted from 1
-	clear(shown)
-	for i, p := range paths {
-		seen[i], shown[p.id] = map[uint32]struct{}{}, uint32(i+1)
-	}
-	if len(paths) > 0 {
-		for _, at := range view {
-			if r := log.At(int(at)); shown[r.Path] != 0 && class(r.Status) == errors {
-				seen[shown[r.Path]-1][r.Client] = struct{}{}
-			}
-		}
-	}
-	for i, p := range paths {
-		s.ErrorPaths = append(s.ErrorPaths, ErrorPath{table.Text(p.id), int(p.n), len(seen[i])})
+	for _, p := range most(t.errorPaths, table, top) {
+		s.ErrorPaths = append(s.ErrorPaths, ErrorPath{table.Text(p.id), int(p.n), t.pairs.Count(p.id)})
 	}
 	return s
+}
+
+// bucketFor is the size of the buckets for requests over a span of time: the smallest of Buckets that gives at
+// most MaxBuckets, and for more than MaxBuckets days as many whole days as it takes.
+func bucketFor(span time.Duration) time.Duration {
+	span = max(span, time.Second)
+	for _, size := range Buckets {
+		if span/size <= MaxBuckets {
+			return size
+		}
+	}
+	return (span/(MaxBuckets*day) + 1) * day
 }
 
 // BucketName names a bucket size: 5 min, 3 h, day, 4 days.
