@@ -1026,15 +1026,17 @@ func (m *Model) summaryView() []string {
 	if s.Total == 0 {
 		return []string{"", "  No requests in this filter."}
 	}
-	peak := 0
-	for _, n := range s.Timeline {
-		peak = max(peak, n)
-	}
-	title := fmt.Sprintf(" Requests per %s · %s – %s · busiest %s", summary.BucketName(s.Bucket),
-		s.First.Format("01-02 15:04"), s.Last.Format("01-02 15:04"), comma(peak))
-	lines := []string{bold.Render(title)}
 	width := m.width - 2
-	lines = append(lines, m.timelineView(width)...)
+	var lines []string
+	if len(s.Timeline) == 0 {
+		// Requests followed into a summary that had none, before it's counted again: no times to draw yet.
+		lines = append(lines, bold.Render(" Requests: "+comma(s.Total)))
+	} else {
+		title := fmt.Sprintf(" Requests per %s · %s – %s · busiest %s", summary.BucketName(s.Bucket),
+			s.First.Format("01-02 15:04"), s.Last.Format("01-02 15:04"), comma(slices.Max(s.Timeline)))
+		lines = append(lines, bold.Render(title))
+		lines = append(lines, m.timelineView(width)...)
+	}
 	lines = append(lines, "")
 	sections := m.sections()
 	inner := width - 6
