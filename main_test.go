@@ -611,11 +611,11 @@ func TestPatternsOfAKind(t *testing.T) {
 	}
 	for filter, want := range map[string]string{
 		"since:2026-12-20T12:17 kind:scanner,login-attempts": "scanner,scanner,login attempts,scanner,login attempts",
-		`kind:"Login Attempts"`:                "login attempts,login attempts",
-		"kind:*crawler":                        "AI crawler,AI crawler,SEO crawler,search crawler",
-		"kind:*crawler -kind:ai-crawler":       "SEO crawler,search crawler",
-		"kind:scraper,quiet":                   "scraper,quiet",
-		"kind:x*":                              "",
+		`kind:"Login Attempts"`:                              "login attempts,login attempts",
+		"kind:*crawler":                                      "AI crawler,AI crawler,SEO crawler,search crawler",
+		"kind:*crawler -kind:ai-crawler":                     "SEO crawler,search crawler",
+		"kind:scraper,quiet":                                 "scraper,quiet",
+		"kind:x*":                                            "",
 	} {
 		code, out, errOut := runMain("", "patterns", "-f", filter, dir)
 		if got := strings.Join(kindsOf(out), ","); code != 0 || got != want || errOut != "" {
