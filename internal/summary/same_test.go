@@ -120,7 +120,8 @@ func plainGroups(requests []logs.Record, by string, limit int) ([]Group, int) {
 	hosts := map[string]map[string]bool{}
 	for _, r := range requests {
 		value := map[string]string{"client": r.Client, "network": Network(r.Client), "host": r.Host, "path": r.Path,
-			"route": r.Router, "agent": r.Agent, "status": strconv.Itoa(r.Status)}[by]
+			"route": r.Router, "agent": r.Agent, "status": strconv.Itoa(r.Status), "method": r.Method,
+			"referrer": r.Referrer}[by]
 		if by == "route" && r.Kind != logs.Traefik {
 			value = NoRouter
 		}
@@ -166,13 +167,21 @@ func TestAsCountedPlainly(t *testing.T) {
 				t.Fatalf("round %d, the %d most: the summary of %d requests is\n%+v\ncounted plainly it's\n%+v", round, n, len(view), got, want)
 			}
 		}
-		for _, by := range Fields {
-			for _, limit := range []int{GroupLimit, 5, 1} {
+		for _, by := range append(slices.Clone(Fields), "method", "referrer") {
+			for _, limit := range []int{GroupLimit, 5, 1, 0} {
 				got, count := GroupBy(log, view, by, limit)
 				want, wantCount := plainGroups(part, by, limit)
 				if count != wantCount || !reflect.DeepEqual(got, want) {
 					t.Fatalf("round %d, by %s, limit %d: %d groups of %d, plainly %d of %d", round, by, limit, len(got), count,
 						len(want), wantCount)
+				}
+				// CountBy gives the same groups, with only their requests.
+				for i := range want {
+					want[i] = Group{Value: want[i].Value, Requests: want[i].Requests}
+				}
+				if got, count := CountBy(log, view, by, limit); count != wantCount || !slices.Equal(got, want) {
+					t.Fatalf("round %d, by %s, limit %d: counted only %d groups of %d, plainly %d of %d", round, by, limit,
+						len(got), count, len(want), wantCount)
 				}
 			}
 		}

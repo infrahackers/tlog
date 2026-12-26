@@ -12,7 +12,6 @@ import (
 
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/memory"
-	"github.com/infrahackers/tlog/internal/ui"
 )
 
 // These are how the commands keep to the memory limit; the tests have their own.
@@ -99,20 +98,15 @@ func (w *watcher) answer() string {
 // before looks at how much reading the inputs would take, with what the cache knows of them; false when they
 // aren't to be read. counted is set when the requests are counted while reading, and not kept.
 func (w *watcher) before(inputs []logs.Input, since int64, cache *logs.Cache, counted bool) bool {
-	if w.limit.Bytes <= 0 {
+	text := w.limit.Needs(inputs, since, cache, w.noQuery, counted)
+	if text == "" {
 		return true
 	}
-	sizes := logs.MeasureWith(inputs, since, cache, w.noQuery)
-	sizes.Counted = counted
-	if sizes.Files == 0 || !w.limit.Over(sizes.Memory()) {
-		return true
-	}
-	text := ui.MemoryNeeded(sizes, w.limit)
 	if !w.someone() {
-		fmt.Fprintf(w.stderr, "tlog: %s %s\n", text, ui.MemoryRemedy)
+		fmt.Fprintf(w.stderr, "tlog: %s %s\n", text, memory.Remedy)
 		return false
 	}
-	fmt.Fprintf(w.out, "tlog: %s\n%s\nRead anyway? [y/N] ", text, ui.MemoryRemedy)
+	fmt.Fprintf(w.out, "tlog: %s\n%s\nRead anyway? [y/N] ", text, memory.Remedy)
 	if w.answer() != "y" {
 		return false
 	}
@@ -126,13 +120,13 @@ func (w *watcher) over() bool { return !w.free && w.limit.Over(heapUsed()) }
 
 func (w *watcher) ask(p logs.Progress) logs.Decision {
 	w.bar.clear()
-	text := ui.MemoryUsed(heapUsed(), w.limit, p)
+	text := memory.PastWhileReading(heapUsed(), w.limit, p)
 	if !w.someone() {
-		w.failed = text + " " + ui.MemoryRemedy
+		w.failed = text + " " + memory.Remedy
 		return logs.Stop
 	}
 	fmt.Fprintf(w.out, "tlog: %s\n%s\nc continue without a limit, s stop and print what is read so far, q quit [c/s/Q] ", text,
-		ui.MemoryRemedy)
+		memory.Remedy)
 	switch w.answer() {
 	case "c":
 		w.free = true
@@ -156,12 +150,12 @@ func (w *watcher) carryOn() bool {
 		return true
 	}
 	w.bar.clear()
-	text := ui.MemoryAfter(heapUsed(), w.limit, "Looking for patterns")
+	text := memory.PastAfter(heapUsed(), w.limit, "Looking for patterns")
 	if !w.someone() {
-		w.failed = text + " " + ui.MemoryRemedy
+		w.failed = text + " " + memory.Remedy
 		return false
 	}
-	fmt.Fprintf(w.out, "tlog: %s\n%s\nc continue without a limit, q quit [c/Q] ", text, ui.MemoryRemedy)
+	fmt.Fprintf(w.out, "tlog: %s\n%s\nc continue without a limit, q quit [c/Q] ", text, memory.Remedy)
 	if w.answer() == "c" {
 		w.free = true
 		liftLimit()

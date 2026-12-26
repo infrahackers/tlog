@@ -88,14 +88,25 @@ func (rec *recorder) add(f *found, offset int64) {
 // readers at once. It keeps only a hash of each, of 128 bits, which no two texts of a log share: the texts
 // themselves go to a file of their own as they come, so that reading with a filter doesn't keep the texts of the
 // requests it leaves out.
+//
+// The numbers are found by hash in a table of their own (open addressing), which takes less than a map: a file
+// can have millions of different texts, and the numbering of each file that's read is kept until it's read.
 type numbering struct {
 	seeds   [2]maphash.Seed
 	mu      sync.Mutex
-	ids     map[[2]uint64]uint32
-	lengths []uint32 // of each text, by its number from 1
+	slots   []uint32      // numbers, at the place their hash points to or the next free one after it; 0 is free
+	hashes  [][][2]uint64 // of each text, by its number from 1, in pieces of hashPiece
+	lengths []uint32      // of each text, by its number from 1
 	file    *os.File
 	w       *bufio.Writer
 	err     error
+}
+
+const hashPiece = 1 << 14
+
+func newNumbering(file *os.File) *numbering {
+	return &numbering{seeds: [2]maphash.Seed{maphash.MakeSeed(), maphash.MakeSeed()}, slots: make([]uint32, 1<<10),
+		file: file, w: bufio.NewWriterSize(file, 64<<10)}
 }
 
 // hash is what a text is known by.
@@ -103,20 +114,54 @@ func (n *numbering) hash(b []byte) [2]uint64 {
 	return [2]uint64{maphash.Bytes(n.seeds[0], b), maphash.Bytes(n.seeds[1], b)}
 }
 
+// hashOf is the hash of the text with a number.
+func (n *numbering) hashOf(id uint32) [2]uint64 {
+	return n.hashes[(id-1)/hashPiece][(id-1)%hashPiece]
+}
+
 // id is the number of a text, by its hash.
 func (n *numbering) id(b []byte, key [2]uint64) uint32 {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if id, ok := n.ids[key]; ok {
-		return id
+	mask := uint64(len(n.slots) - 1)
+	at := key[0] & mask
+	for ; n.slots[at] != 0; at = (at + 1) & mask {
+		if id := n.slots[at]; n.hashOf(id) == key {
+			return id
+		}
 	}
 	n.lengths = append(n.lengths, uint32(len(b)))
 	id := uint32(len(n.lengths))
-	n.ids[key] = id
+	if (id-1)%hashPiece == 0 {
+		n.hashes = append(n.hashes, make([][2]uint64, 0, hashPiece))
+	}
+	last := &n.hashes[len(n.hashes)-1]
+	*last = append(*last, key)
+	n.slots[at] = id
+	if 4*len(n.lengths) >= 3*len(n.slots) {
+		n.grow()
+	}
 	if n.err == nil {
 		_, n.err = n.w.Write(b)
 	}
 	return id
+}
+
+// grow doubles the table, when it's three quarters full.
+func (n *numbering) grow() {
+	slots := make([]uint32, 2*len(n.slots))
+	mask := uint64(len(slots) - 1)
+	for _, id := range n.slots {
+		if id == 0 {
+			continue
+		}
+		at := n.hashOf(id)[0] & mask
+		for slots[at] != 0 {
+			at = (at + 1) & mask
+		}
+		slots[at] = id
+	}
+	n.slots = slots
 }
 
 // builder makes the cache file of one log file from what's read of it: the requests come in the order of their
@@ -154,8 +199,7 @@ func (c *Cache) newBuilder(path string, id identity, gzipped, numbered, noQuery 
 			b.discard()
 			return nil
 		}
-		b.texts = &numbering{seeds: [2]maphash.Seed{maphash.MakeSeed(), maphash.MakeSeed()}, ids: map[[2]uint64]uint32{},
-			file: texts, w: bufio.NewWriterSize(texts, 64<<10)}
+		b.texts = newNumbering(texts)
 	}
 	if _, err := b.w.Write(make([]byte, headerSize)); err != nil {
 		b.fail(err)
@@ -218,10 +262,18 @@ func (b *builder) discard() {
 // finish writes the texts and the header, and puts the file in place. end is where the last whole line that was
 // read ends, skipped how many lines weren't a JSON request.
 func (b *builder) finish(end int64, skipped int) {
+	t := b.texts
+	defer func() {
+		// The numbers of its texts aren't asked for any more, though a reader may still have a recorder of it:
+		// they can go now.
+		t.mu.Lock()
+		t.slots, t.hashes, t.lengths, t.w = nil, nil, nil, nil
+		t.mu.Unlock()
+		b.w = nil
+	}()
 	if b.err != nil {
 		return
 	}
-	t := b.texts
 	if t.err == nil {
 		t.err = t.w.Flush()
 	}

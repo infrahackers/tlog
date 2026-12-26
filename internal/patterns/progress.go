@@ -40,6 +40,7 @@ type progress struct {
 	pass        string
 	done        int
 	last        time.Time
+	stopped     bool // carryOn said not to go on
 }
 
 func newProgress(report func(Progress), carryOn func() bool, requests int) *progress {
@@ -56,36 +57,39 @@ func newProgress(report func(Progress), carryOn func() bool, requests int) *prog
 	return p
 }
 
-// start begins a round over the requests.
-func (p *progress) start(pass int) {
+// start begins a round over the requests; false when it's not to be gone on with (see at).
+func (p *progress) start(pass int) bool {
 	if p == nil {
-		return
+		return true
 	}
 	p.base = 0
 	for _, before := range passes[:pass] {
 		p.base += before.weight * p.requests
 	}
 	p.weight, p.pass = passes[pass].weight, passes[pass].name
-	p.at(0)
+	return p.at(0)
 }
 
-// stopped is what at panics with when carryOn says not to go on; FindWatched recovers it.
-type stopped struct{}
-
-// at is called every progressStep requests of a round, with how many it has done.
-func (p *progress) at(requests int) {
+// at is called every progressStep requests of a round, with how many it has done. It's false when carryOn says
+// not to go on, and from then on: the round stops there, and so does Find.
+func (p *progress) at(requests int) bool {
 	if p == nil {
-		return
+		return true
 	}
-	if p.carryOn != nil && !p.carryOn() {
-		panic(stopped{})
+	if p.stopped || p.carryOn != nil && !p.carryOn() {
+		p.stopped = true
+		return false
 	}
 	p.done = max(p.done, p.base+p.weight*requests)
 	if now := time.Now(); now.Sub(p.last) >= progressEvery {
 		p.last = now
 		p.report(Progress{Done: p.done, Total: p.total, Pass: p.pass})
 	}
+	return true
 }
+
+// halted reports whether at said not to go on.
+func (p *progress) halted() bool { return p != nil && p.stopped }
 
 // end tells that all is done.
 func (p *progress) end() {

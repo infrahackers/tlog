@@ -115,7 +115,7 @@ func (m *Model) countValues() tea.Cmd {
 		gen, log, view, by := m.gen, m.log, m.view, f.by
 		cmds = append(cmds, func() tea.Msg {
 			defer log.Reading()()
-			rows, count := summary.GroupBy(log, view, by, MenuValues)
+			rows, count := summary.CountBy(log, view, by, MenuValues)
 			return valuesMsg{gen, by, rows, count}
 		})
 	}

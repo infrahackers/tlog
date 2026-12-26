@@ -14,24 +14,9 @@ import (
 )
 
 func (m *Model) patternsKey(k string) tea.Cmd {
-	rows, height := len(m.found), m.foundHeight()
-	switch k {
-	case "up", "k":
-		m.foundList.move(-1, rows, height)
-	case "down", "j":
-		m.foundList.move(1, rows, height)
-	case "pgup":
-		m.foundList.move(-height, rows, height)
-	case "pgdown", "space":
-		m.foundList.move(height, rows, height)
-	case "home":
-		m.foundList.move(-rows, rows, height)
-	case "end":
-		m.foundList.move(rows, rows, height)
-	case "enter":
-		if m.foundList.cursor < len(m.found) && m.foundGen == m.gen {
-			return m.addWords(m.found[m.foundList.cursor].Filter)
-		}
+	if !m.foundList.key(k, len(m.found), m.foundHeight()) && k == "enter" && m.foundList.cursor < len(m.found) &&
+		m.foundGen == m.gen {
+		return m.addWords(m.found[m.foundList.cursor].Filter)
 	}
 	return nil
 }

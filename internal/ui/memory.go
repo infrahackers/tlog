@@ -7,7 +7,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/memory"
 )
@@ -38,41 +37,6 @@ type askMsg struct {
 	text   string
 	reply  chan answer
 }
-
-// MemoryNeeded says that reading these inputs would take more than the limit: "These 9 files are 3.4 GB; to
-// read them tlog takes about 1.7 GB of memory, more than the limit of 450 MB (900 MB available)."
-func MemoryNeeded(sizes logs.Sizes, limit memory.Limit) string {
-	these, them := fmt.Sprintf("These %d files are", sizes.Files), "them"
-	if sizes.Files == 1 {
-		these, them = "This file is", "it"
-	}
-	text := fmt.Sprintf("%s %s; to read %s tlog takes about %s of memory, more than %s.", these, memory.Size(sizes.Bytes),
-		them, memory.Size(sizes.Memory()), limit)
-	if sizes.Unknown {
-		text += " Standard input comes on top of that."
-	}
-	return text
-}
-
-// MemoryUsed says that tlog takes more than the limit by now: "Reading has tlog at 460 MB of memory by
-// now, more than the limit of 450 MB (900 MB available); 3 of 9 files and 2,000,000 requests are read."
-func MemoryUsed(used int64, limit memory.Limit, p logs.Progress) string {
-	files := "files"
-	if p.Inputs == 1 {
-		files = "file"
-	}
-	return fmt.Sprintf("Reading has tlog at %s of memory by now, more than %s; %d of %d %s and %s requests are read.", memory.Size(used),
-		limit, p.Done, p.Inputs, files, format.Comma(p.Requests))
-}
-
-// MemoryAfter says that what comes after reading has tlog past the limit: "Looking for patterns has tlog at 460
-// MB of memory by now, more than the limit of 450 MB (900 MB available)."
-func MemoryAfter(used int64, limit memory.Limit, what string) string {
-	return fmt.Sprintf("%s has tlog at %s of memory by now, more than %s.", what, memory.Size(used), limit)
-}
-
-// MemoryRemedy is how to not run into the limit.
-const MemoryRemedy = "Read less with -f since:24h, or raise the limit with --max-memory 2G (0 for none) or TLOG_MAX_MEMORY."
 
 // guard watches the memory of one round of reading. free is set once it was agreed to go past the limit.
 type guard struct {
@@ -109,14 +73,11 @@ func (g *guard) ask(during bool, text string) (answer, bool) {
 // before asks, when reading the inputs would take more than the limit, whether to read them; false for no. What
 // the cache has of them is counted by its requests.
 func (g *guard) before(inputs []logs.Input, since int64, cache *logs.Cache) bool {
-	if g.limit.Bytes <= 0 {
+	text := g.limit.Needs(inputs, since, cache, g.noQuery, false)
+	if text == "" {
 		return true
 	}
-	sizes := logs.MeasureWith(inputs, since, cache, g.noQuery)
-	if sizes.Files == 0 || !g.limit.Over(sizes.Memory()) {
-		return true
-	}
-	a, ok := g.ask(false, MemoryNeeded(sizes, g.limit))
+	a, ok := g.ask(false, text)
 	return ok && a == answerRead
 }
 
@@ -124,7 +85,7 @@ func (g *guard) before(inputs []logs.Input, since int64, cache *logs.Cache) bool
 func (g *guard) over() bool { return !g.free && g.limit.Over(heapUsed()) }
 
 func (g *guard) stop(p logs.Progress) logs.Decision {
-	if a, ok := g.ask(true, MemoryUsed(heapUsed(), g.limit, p)); ok && a == answerStop {
+	if a, ok := g.ask(true, memory.PastWhileReading(heapUsed(), g.limit, p)); ok && a == answerStop {
 		return logs.Stop
 	}
 	return logs.GoOn

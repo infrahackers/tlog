@@ -300,6 +300,63 @@ func TestFollow(t *testing.T) {
 	}
 }
 
+// The followed files are read in the background, one read at a time, and what was read is put in the log on the
+// browser's own loop: when the log is being read by something else, at a next tick; when following stopped or the
+// log was read again meanwhile, not at all, and it's read again.
+func TestFollowInTheBackground(t *testing.T) {
+	t.Parallel()
+	m, dir := browser(t, "")
+	before := m.log.Len()
+	later := time.Unix(0, m.log.At(before-1).Time()).Add(time.Second)
+	write := func(path string) {
+		f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
+		f.WriteString(sample.Line(later, "192.0.2.9", "shop.example.org", "shop-1", "GET", path, 200, "x", "", nil) + "\n")
+		f.Close()
+	}
+	press(m, "F")
+	write("/one")
+	_, read := m.Update(tickMsg{})
+	if read == nil {
+		t.Fatal("nothing is read")
+	}
+	if _, again := m.Update(tickMsg{}); again != nil || m.log.Len() != before {
+		t.Fatal("a second read while one is on its way, or the log changed before the read was handed over")
+	}
+	msg := read()
+	done := m.log.Reading() // grouping, say
+	run(m, func() tea.Msg { return msg })
+	if m.log.Len() != before || m.unadded == nil {
+		t.Fatalf("%d requests while the log is being read", m.log.Len())
+	}
+	done()
+	run(m, func() tea.Msg { return tickMsg{} })
+	if m.log.Len() != before+1 || m.unadded != nil || shown(m, 0).Path != "/one" {
+		t.Fatalf("%d requests after the read was let go", m.log.Len())
+	}
+	// Stopped while reading: nothing is added, and it's read again when following starts again.
+	write("/two")
+	_, read = m.Update(tickMsg{})
+	press(m, "F")
+	run(m, read)
+	if m.log.Len() != before+1 {
+		t.Fatalf("%d requests after following stopped", m.log.Len())
+	}
+	press(m, "F")
+	run(m, func() tea.Msg { return tickMsg{} })
+	if m.log.Len() != before+2 || shown(m, 0).Path != "/two" || len(m.view) != before+2 {
+		t.Fatalf("%d requests, %d shown, newest %s", m.log.Len(), len(m.view), shown(m, 0).Path)
+	}
+	// Read again meanwhile: what was read of the old log is left.
+	write("/three")
+	_, read = m.Update(tickMsg{})
+	old := m.log
+	press(m, "r")
+	run(m, read)
+	if m.log == old || m.log.Len() != before+3 || len(m.view) != before+3 {
+		t.Fatalf("%d requests, %d shown", m.log.Len(), len(m.view))
+	}
+}
+
 // A request followed into a filter that had none is counted before the summary is made again, without its times:
 // the Summary tab shows it, and doesn't fall over the empty timeline.
 func TestFollowIntoAnEmptySummary(t *testing.T) {
@@ -313,7 +370,8 @@ func TestFollowIntoAnEmptySummary(t *testing.T) {
 	f, _ := os.OpenFile(filepath.Join(dir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString(sample.Line(later, "192.0.2.9", "shop.example.org", "shop-1", "GET", "/not-yet", 503, "x", "", nil) + "\n")
 	f.Close()
-	m.Update(tickMsg{}) // without what follows from it: the summary isn't made again yet
+	_, read := m.Update(tickMsg{})
+	m.Update(read()) // without what follows from it: the summary isn't made again yet
 	if m.summary.Total != 1 || len(m.summary.Timeline) != 0 {
 		t.Fatalf("total %d, timeline %d", m.summary.Total, len(m.summary.Timeline))
 	}
@@ -629,5 +687,55 @@ func TestReading(t *testing.T) {
 		if got := Reading(c.p); got != c.want {
 			t.Errorf("%+v:\n got %s\nwant %s", c.p, got, c.want)
 		}
+	}
+}
+
+// The lists of requests and of groups take the same keys, and a double click on a row is Enter there.
+func TestListKeysAndClicks(t *testing.T) {
+	t.Parallel()
+	m, _ := browser(t, "")
+	click := func(y int) { run(m, func() tea.Msg { return tea.MouseClickMsg{X: 10, Y: y, Button: tea.MouseLeft} }) }
+	for _, l := range []struct {
+		tab  string
+		list *list
+		rows func() int
+	}{{"", &m.requests, func() int { return len(m.view) }}, {"g", &m.groupList, func() int { return len(m.groups) }}} {
+		if l.tab != "" {
+			press(m, l.tab)
+		}
+		rows := l.rows()
+		if rows < 3 {
+			t.Fatalf("%q: %d rows", l.tab, rows)
+		}
+		press(m, "end")
+		if l.list.cursor != rows-1 {
+			t.Errorf("%q, end: %d of %d", l.tab, l.list.cursor, rows)
+		}
+		press(m, "home", "down", "j", "k")
+		if l.list.cursor != 1 {
+			t.Errorf("%q, home, down, j, k: %d", l.tab, l.list.cursor)
+		}
+		press(m, "pgdown", "pgup")
+		if l.list.cursor != 1 {
+			t.Errorf("%q, a page down and up: %d", l.tab, l.list.cursor)
+		}
+	}
+	press(m, "esc") // back to the requests
+	m.requests.cursor, m.requests.top = 0, 0
+	click(5)
+	if m.requests.cursor != 1 || m.details != nil {
+		t.Fatalf("a click: cursor %d, details %v", m.requests.cursor, m.details != nil)
+	}
+	click(5)
+	if m.details == nil {
+		t.Fatal("a double click didn't open the details")
+	}
+	press(m, "esc", "g")
+	m.groupList.cursor, m.groupList.top = 0, 0
+	value := m.groups[2].Value
+	click(7)
+	click(7)
+	if !strings.Contains(m.filterText, value) {
+		t.Errorf("a double click on %q: filter %q", value, m.filterText)
 	}
 }

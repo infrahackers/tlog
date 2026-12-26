@@ -29,6 +29,15 @@ Contents: [Installing](#installing) · [Quick start](#quick-start) · [The brows
 Each release has `tlog` for Linux (amd64, arm64) and macOS (arm64, Apple silicon), and a `SHA256SUMS` file. There is
 none for an Intel Mac: build it there with `go build`, see [Development](#development).
 
+From v0.17.0 on, each of those files has a build provenance attestation: signed proof that it was built by the release
+workflow of this repository, from which commit and tag. It is made on the same self-hosted runner that builds the
+files, so it proves where a file comes from, not that the runner was clean. Check a download with the
+[GitHub CLI](https://cli.github.com) (logged in):
+
+```sh
+gh attestation verify tlog-linux-amd64 --repo infrahackers/tlog
+```
+
 ### With the script
 
 `install-tlog.sh` downloads a release, checks it against the release's `SHA256SUMS` and installs it. Read it before
@@ -55,6 +64,11 @@ sh install-tlog.sh --help
 The script needs `curl`, `gzip`, and `sha256sum` (Linux) or `shasum` (macOS). It downloads over HTTPS only (TLS 1.2
 or later), also after a redirect. sudo doesn't pass the environment on, so with sudo write
 `sudo DEST=/opt/bin/tlog sh install-tlog.sh`.
+
+When `gh` (the GitHub CLI) is installed and logged in, the script also checks the release's build provenance with
+`gh attestation verify`, and installs nothing when that fails. Without `gh`, or when it isn't logged in (as is usual for
+root, with sudo), it says that it didn't check it and goes on with the checksum only; so it does for a release before
+v0.17.0, which has none.
 
 The country database:
 
@@ -1104,8 +1118,8 @@ that by hand when Go has a new release.
 A tag `vX.Y.Z` on a commit of `main` publishes the release `X.Y.Z` (`.github/workflows/release.yml`):
 
 1. A first job checks the formatting, runs `go mod verify`, `go vet` and the tests.
-2. A second job builds the binaries for Linux (amd64, arm64) and macOS (arm64), writes `SHA256SUMS`, and publishes
-   them. It runs no test code.
+2. A second job builds the binaries for Linux (amd64, arm64) and macOS (arm64), writes `SHA256SUMS`, attests the
+   build provenance of each file (`actions/attest-build-provenance`), and publishes them. It runs no test code.
 
 A tag that isn't on `main`, or a version that exists already, fails: a published version is never replaced.
 

@@ -3,7 +3,10 @@ package memory
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/infrahackers/tlog/internal/logs"
 )
 
 func TestParseSize(t *testing.T) {
@@ -128,5 +131,26 @@ func TestLinux(t *testing.T) {
 	write("proc/meminfo", "MemAvailable: lots kB\nMemTotal: -5 kB\nMemAvailable 12\n")
 	if available, total := linux(root); available != 0 || total != 0 {
 		t.Errorf("%d, %d", available, total)
+	}
+}
+
+// Needs says what reading takes only when that's past the limit, the same for the browser and the commands.
+func TestNeeds(t *testing.T) {
+	dir := t.TempDir()
+	line := `{"StartUTC":"2026-12-22T10:00:00Z","ClientHost":"192.0.2.1","DownstreamStatus":200,"RequestPath":"/"}` + "\n"
+	os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Repeat(line, 1000)), 0o644)
+	inputs, err := logs.Inputs([]string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := (Limit{}).Needs(inputs, 0, nil, false, false); text != "" {
+		t.Errorf("without a limit: %q", text)
+	}
+	if text := (Limit{Bytes: 1 << 30}).Needs(inputs, 0, nil, false, false); text != "" {
+		t.Errorf("under the limit: %q", text)
+	}
+	text := (Limit{Bytes: 1000, Given: true}).Needs(inputs, 0, nil, false, false)
+	if !strings.HasPrefix(text, "This file is ") || !strings.Contains(text, "more than the limit of") {
+		t.Errorf("past the limit: %q", text)
 	}
 }

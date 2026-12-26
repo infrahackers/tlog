@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
 )
 
@@ -77,7 +78,8 @@ func texts(match func(string) bool, fields ...logs.Field) rule {
 type Filter struct {
 	Text         string
 	Since, Until int64
-	Countries    bool // it asks for countries, which takes a country database
+	Countries    bool     // it asks for countries, which takes a country database
+	written      []string // the words of Text, as Split gives them
 	words        []rule
 	kinds        []kindWord
 }
@@ -151,9 +153,8 @@ func (f *Filter) KindsTogether() bool {
 
 // KindWords gives the filter's kind: words as they were written, for telling what's shown.
 func (f *Filter) KindWords() string {
-	words, _ := Split(f.Text)
 	var kinds []string
-	for _, word := range words {
+	for _, word := range f.written {
 		if key, _, colon := strings.Cut(strings.TrimPrefix(word, "-"), ":"); colon && strings.EqualFold(key, "kind") {
 			kinds = append(kinds, word)
 		}
@@ -343,17 +344,15 @@ func requestWord(word string) bool {
 // ReadingWords are the words that Reading asks about, as they were written: what a log that was read with them
 // has left out the others for.
 func (f *Filter) ReadingWords() string {
-	words, _ := Split(f.Text)
-	return Join(slices.DeleteFunc(words, func(word string) bool { return !requestWord(word) }))
+	return Join(slices.DeleteFunc(slices.Clone(f.written), func(word string) bool { return !requestWord(word) }))
 }
 
 // Within reports whether the filter asks everything that the words of another reading asked, and so shows
 // nothing that a log read with those doesn't have. A word counts when it's written the same.
 func (f *Filter) Within(readingWords string) bool {
 	read, _ := Split(readingWords)
-	mine, _ := Split(f.Text)
 	for _, word := range read {
-		if !slices.Contains(mine, word) {
+		if !slices.Contains(f.written, word) {
 			return false
 		}
 	}
@@ -646,7 +645,7 @@ func countryTest(value string) (rule, error) {
 		switch {
 		case strings.EqualFold(code, "none"):
 			wanted[""] = true
-		case len(code) == 2 && 'A' <= code[0] && code[0] <= 'Z' && 'A' <= code[1] && code[1] <= 'Z':
+		case geo.Code(code):
 			wanted[code] = true
 		default:
 			return rule{}, errorf("country: %q is not a country's code such as NL, or none", part)
@@ -702,7 +701,7 @@ func Parse(text string, now time.Time, home []netip.Prefix) (*Filter, error) {
 	if err != nil {
 		return nil, err
 	}
-	result := &Filter{Text: strings.TrimSpace(text)}
+	result := &Filter{Text: strings.TrimSpace(text), written: words}
 	for _, word := range words {
 		negate := strings.HasPrefix(word, "-") && len(word) > 1
 		if negate {

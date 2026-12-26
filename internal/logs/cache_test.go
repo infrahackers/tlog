@@ -920,3 +920,46 @@ func TestCacheRenamed(t *testing.T) {
 		}
 	})
 }
+
+// A cache file that's made while reading, as when counting or with a filter, is written as soon as its file is
+// read, not after all of them: by the time everything is read, they're there. Not parallel: it changes beforeDone.
+func TestCacheWrittenWhenRead(t *testing.T) {
+	old := beforeDone
+	defer func() { beforeDone = old }()
+	dir := cacheFolder(t)
+	cache := newCache(t)
+	var files []string
+	beforeDone = func() { files = cacheFiles(t, cache) }
+	readWith(t, dir, cache, Options{Count: func(*Log, []Request) {}})
+	if len(files) != 3 {
+		t.Errorf("%d cache files when everything was read, not 3", len(files))
+	}
+	counts(cache)
+	if got := sameAsWithout(t, dir, cache, Options{}); got != [3]int64{3, 0, 0} {
+		t.Errorf("after counting: %v", got)
+	}
+}
+
+// The numbering of a cache file's texts gives each different text its own number, in the order they come, past
+// growing its table and past a piece of hashes.
+func TestNumbering(t *testing.T) {
+	t.Parallel()
+	file, err := os.CreateTemp(t.TempDir(), "texts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	n := newNumbering(file)
+	const texts = 2*hashPiece + 100
+	for round := range 2 {
+		for i := range texts {
+			text := []byte(fmt.Sprintf("/path/%d", i))
+			if id := n.id(text, n.hash(text)); id != uint32(i+1) {
+				t.Fatalf("round %d: %q is %d, not %d", round, text, id, i+1)
+			}
+		}
+	}
+	if len(n.lengths) != texts || 4*texts >= 3*len(n.slots) {
+		t.Errorf("%d texts, %d slots", len(n.lengths), len(n.slots))
+	}
+}

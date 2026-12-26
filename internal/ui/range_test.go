@@ -242,7 +242,10 @@ func TestFollowWhileFilteringAndGrouping(t *testing.T) {
 		background(m.apply())
 		background(m.makeGroups())
 		waiting += 2
-		m.Update(tickMsg{})
+		if _, read := m.Update(tickMsg{}); read != nil {
+			background(read) // the files are read beside the rest
+			waiting++
+		}
 		m.View()
 		for waiting > 0 {
 			select {
