@@ -50,7 +50,7 @@ func BenchmarkFind(b *testing.B) {
 	view := all(log)
 	b.ResetTimer()
 	for b.Loop() {
-		findAll(log, view, nobody, nil)
+		_, _ = findAll(log, view, nobody, nil)
 	}
 }
 

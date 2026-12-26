@@ -160,10 +160,12 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 	hostIndex := make([]uint32, table.Len())
 	var hosts []hours
 
-	p.start(2)
+	if !p.start(2) {
+		return nil
+	}
 	for i, at := range view {
-		if i&(progressStep-1) == 0 {
-			p.at(i)
+		if i&(progressStep-1) == 0 && !p.at(i) {
+			return nil
 		}
 		r := log.At(int(at))
 		ci := index[r.Client] - 1
@@ -286,10 +288,12 @@ func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, re
 	}
 	// Their different pages: a second round, over their requests only.
 	var pages pairs.Set
-	p.start(3)
+	if !p.start(3) {
+		return nil
+	}
 	for i, at := range view {
-		if i&(progressStep-1) == 0 {
-			p.at(i)
+		if i&(progressStep-1) == 0 && !p.at(i) {
+			return nil
 		}
 		r := log.At(int(at))
 		ci := index[r.Client] - 1
