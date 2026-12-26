@@ -148,7 +148,8 @@ type (
 		request logs.Request
 		data    map[string]any
 	}
-	tickMsg struct{}
+	tickMsg     struct{}
+	followedMsg struct{ followed *logs.Followed }
 )
 
 // Model is the browser.
@@ -217,11 +218,15 @@ type Model struct {
 
 	details *details
 
-	following   bool
-	stale       bool // while following, the summary's lists and the groups weren't made again
-	lastRefresh time.Time
-	lastClick   time.Time
-	lastRow     int
+	following bool
+	stale     bool // while following, the summary's lists and the groups weren't made again
+	// While following, the files are read in the background (followReading), and what was read is put in the log
+	// here, when nothing else reads it; else it waits for a next tick (unadded).
+	followReading bool
+	unadded       *logs.Followed
+	lastRefresh   time.Time
+	lastClick     time.Time
+	lastRow       int
 }
 
 // New makes the browser.
@@ -308,6 +313,7 @@ func (m *Model) load() tea.Cmd {
 	m.status, m.readShare = "reading…", unknown
 	m.log, m.view, m.matcher, m.summary, m.fits = nil, nil, nil, summary.Summary{}, Fits{}
 	m.groups, m.groupCount, m.groupsGen = nil, 0, -1
+	m.unadded = nil
 	m.loadSince, m.loadKept = 0, ""
 	var country func(string) string
 	if m.cfg.Countries != nil {
@@ -571,6 +577,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tickMsg:
 		return m, m.follow()
+	case followedMsg:
+		m.followReading = false
+		switch {
+		case !m.following:
+			return m, nil // what was read isn't added: it's read again when following starts again
+		case msg.followed.Log() != m.log:
+			return m, m.tick() // read again since
+		}
+		return m, m.addFollowed(msg.followed)
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
 	case tea.MouseClickMsg:
@@ -637,20 +652,36 @@ func (m *Model) filtered(msg filteredMsg) tea.Cmd {
 	return nil
 }
 
-// follow reads what was added to the log, and adds what's in the filter on top.
+// follow reads what was added to the log in the background, unless what was read last is still to be added.
 func (m *Model) follow() tea.Cmd {
-	if !m.following {
-		return nil
+	if !m.following || m.followReading {
+		return nil // a read that's on its way asks for the next tick
 	}
 	if m.loading || m.log == nil {
 		return m.tick()
 	}
+	if m.unadded != nil {
+		return m.addFollowed(m.unadded)
+	}
+	m.followReading = true
+	log := m.log
+	return func() tea.Msg { return followedMsg{log.ReadFollowed()} }
+}
+
+// addFollowed puts what was read while following in the log, and what's in the filter of it in view; when
+// the log is being read in the background, at a next tick.
+func (m *Model) addFollowed(f *logs.Followed) tea.Cmd {
 	var under logs.Request // the request under the cursor
 	if m.requests.cursor < len(m.view) {
 		under = *m.row(m.requests.cursor)
 	}
 	added := 0
-	err := m.log.Follow(func(from, before int) { added = m.followed(from, under) })
+	if !f.Add(func(from, before int) { added = m.followed(from, under) }) {
+		m.unadded = f
+		return m.tick()
+	}
+	m.unadded = nil
+	err := f.Err
 	if errors.Is(err, logs.ErrRotated) {
 		if slices.ContainsFunc(m.log.Inputs, logs.Input.Stdin) {
 			// Reading again would lose what came from standard input.
