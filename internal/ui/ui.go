@@ -89,6 +89,30 @@ func (l *list) move(by, rows, height int) {
 	l.show(rows, height)
 }
 
+// key moves the cursor for a key of the lists: a row up or down, a page, to the start or the end. It's false for
+// another key.
+func (l *list) key(k string, rows, height int) bool {
+	var by int
+	switch k {
+	case "up", "k":
+		by = -1
+	case "down", "j":
+		by = 1
+	case "pgup":
+		by = -height
+	case "pgdown", "space":
+		by = height
+	case "home":
+		by = -rows
+	case "end":
+		by = rows
+	default:
+		return false
+	}
+	l.move(by, rows, height)
+	return true
+}
+
 func (l *list) show(rows, height int) {
 	height = max(height, 1)
 	if l.cursor < l.top {
@@ -901,45 +925,15 @@ func (m *Model) showTab(t tab) tea.Cmd {
 }
 
 func (m *Model) requestsKey(k string) tea.Cmd {
-	rows, height := len(m.view), m.listHeight()
-	switch k {
-	case "up", "k":
-		m.requests.move(-1, rows, height)
-	case "down", "j":
-		m.requests.move(1, rows, height)
-	case "pgup":
-		m.requests.move(-height, rows, height)
-	case "pgdown", "space":
-		m.requests.move(height, rows, height)
-	case "home":
-		m.requests.move(-rows, rows, height)
-	case "end":
-		m.requests.move(rows, rows, height)
-	case "enter":
+	if !m.requests.key(k, len(m.view), m.listHeight()) && k == "enter" {
 		return m.openDetails()
 	}
 	return nil
 }
 
 func (m *Model) groupsKey(k string) tea.Cmd {
-	rows, height := len(m.groups), m.contentHeight()-2
-	switch k {
-	case "up", "k":
-		m.groupList.move(-1, rows, height)
-	case "down", "j":
-		m.groupList.move(1, rows, height)
-	case "pgup":
-		m.groupList.move(-height, rows, height)
-	case "pgdown", "space":
-		m.groupList.move(height, rows, height)
-	case "home":
-		m.groupList.move(-rows, rows, height)
-	case "end":
-		m.groupList.move(rows, rows, height)
-	case "enter":
-		if m.groupList.cursor < len(m.groups) {
-			return m.addWords(summary.Term(m.groupsBy, m.groups[m.groupList.cursor].Value))
-		}
+	if !m.groupList.key(k, len(m.groups), m.contentHeight()-2) && k == "enter" && m.groupList.cursor < len(m.groups) {
+		return m.addWords(summary.Term(m.groupsBy, m.groups[m.groupList.cursor].Value))
 	}
 	return nil
 }
@@ -993,12 +987,8 @@ func (m *Model) click(mouse tea.Mouse) tea.Cmd {
 		return tea.Batch(m.input.Focus(), m.openMenu())
 	case m.editing && m.menu.open:
 		// A row of the menu: a click goes to it, a double click is Enter.
-		if row := m.menu.list.top + mouse.Y - 4; mouse.Y >= 4 && row < m.menuLen() {
-			double := row == m.lastRow && time.Since(m.lastClick) < 400*time.Millisecond
-			m.menu.list.cursor, m.lastRow, m.lastClick = row, row, time.Now()
-			if double {
-				return m.editKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-			}
+		if m.pick(&m.menu.list, mouse.Y, 4, m.menuLen()) {
+			return m.editKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 		}
 		return nil
 	case m.editing:
@@ -1012,35 +1002,32 @@ func (m *Model) click(mouse tea.Mouse) tea.Cmd {
 			}
 			x += width
 		}
-	case mouse.Y >= 4 && mouse.Y < 4+m.listHeight() && m.tab == tabRequests:
-		row := m.requests.top + mouse.Y - 4
-		if row < len(m.view) {
-			double := row == m.lastRow && time.Since(m.lastClick) < 400*time.Millisecond
-			m.requests.cursor, m.lastRow, m.lastClick = row, row, time.Now()
-			if double {
-				return m.openDetails()
-			}
+	case mouse.Y < 4+m.listHeight() && m.tab == tabRequests:
+		if m.pick(&m.requests, mouse.Y, 4, len(m.view)) {
+			return m.openDetails()
 		}
-	case mouse.Y >= 5 && mouse.Y < 5+m.foundHeight() && m.tab == tabPatterns:
-		row := m.foundList.top + mouse.Y - 5
-		if row < len(m.found) {
-			double := row == m.lastRow && time.Since(m.lastClick) < 400*time.Millisecond
-			m.foundList.cursor, m.lastRow, m.lastClick = row, row, time.Now()
-			if double {
-				return m.patternsKey("enter")
-			}
+	case mouse.Y < 5+m.foundHeight() && m.tab == tabPatterns:
+		if m.pick(&m.foundList, mouse.Y, 5, len(m.found)) {
+			return m.patternsKey("enter")
 		}
-	case mouse.Y >= 5 && mouse.Y < 5+m.contentHeight()-2 && m.tab == tabGroups:
-		row := m.groupList.top + mouse.Y - 5
-		if row < len(m.groups) {
-			double := row == m.lastRow && time.Since(m.lastClick) < 400*time.Millisecond
-			m.groupList.cursor, m.lastRow, m.lastClick = row, row, time.Now()
-			if double {
-				return m.groupsKey("enter")
-			}
+	case mouse.Y < 5+m.contentHeight()-2 && m.tab == tabGroups:
+		if m.pick(&m.groupList, mouse.Y, 5, len(m.groups)) {
+			return m.groupsKey("enter")
 		}
 	}
 	return nil
+}
+
+// pick puts the cursor of a list on the row of a click at line y, when there's one there: first is the line of
+// the list's first row shown. It reports whether it was a double click: on the same row again, soon after.
+func (m *Model) pick(l *list, y, first, rows int) (double bool) {
+	row := l.top + y - first
+	if y < first || row >= rows {
+		return false
+	}
+	double = row == m.lastRow && time.Since(m.lastClick) < 400*time.Millisecond
+	l.cursor, m.lastRow, m.lastClick = row, row, time.Now()
+	return double
 }
 
 func (m *Model) wheel(mouse tea.Mouse) {

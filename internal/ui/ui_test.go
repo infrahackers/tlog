@@ -689,3 +689,53 @@ func TestReading(t *testing.T) {
 		}
 	}
 }
+
+// The lists of requests and of groups take the same keys, and a double click on a row is Enter there.
+func TestListKeysAndClicks(t *testing.T) {
+	t.Parallel()
+	m, _ := browser(t, "")
+	click := func(y int) { run(m, func() tea.Msg { return tea.MouseClickMsg{X: 10, Y: y, Button: tea.MouseLeft} }) }
+	for _, l := range []struct {
+		tab  string
+		list *list
+		rows func() int
+	}{{"", &m.requests, func() int { return len(m.view) }}, {"g", &m.groupList, func() int { return len(m.groups) }}} {
+		if l.tab != "" {
+			press(m, l.tab)
+		}
+		rows := l.rows()
+		if rows < 3 {
+			t.Fatalf("%q: %d rows", l.tab, rows)
+		}
+		press(m, "end")
+		if l.list.cursor != rows-1 {
+			t.Errorf("%q, end: %d of %d", l.tab, l.list.cursor, rows)
+		}
+		press(m, "home", "down", "j", "k")
+		if l.list.cursor != 1 {
+			t.Errorf("%q, home, down, j, k: %d", l.tab, l.list.cursor)
+		}
+		press(m, "pgdown", "pgup")
+		if l.list.cursor != 1 {
+			t.Errorf("%q, a page down and up: %d", l.tab, l.list.cursor)
+		}
+	}
+	press(m, "esc") // back to the requests
+	m.requests.cursor, m.requests.top = 0, 0
+	click(5)
+	if m.requests.cursor != 1 || m.details != nil {
+		t.Fatalf("a click: cursor %d, details %v", m.requests.cursor, m.details != nil)
+	}
+	click(5)
+	if m.details == nil {
+		t.Fatal("a double click didn't open the details")
+	}
+	press(m, "esc", "g")
+	m.groupList.cursor, m.groupList.top = 0, 0
+	value := m.groups[2].Value
+	click(7)
+	click(7)
+	if !strings.Contains(m.filterText, value) {
+		t.Errorf("a double click on %q: filter %q", value, m.filterText)
+	}
+}
