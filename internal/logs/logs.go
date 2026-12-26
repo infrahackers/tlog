@@ -86,6 +86,20 @@ func (in Input) open() (*os.File, error) {
 
 var errNotRegular = errors.New("not a regular file")
 
+// regular gives what the input's file is, when it's a regular file: as open, a file that was found in a folder is
+// looked at without following a link.
+func (in Input) regular() (os.FileInfo, bool) {
+	stat := os.Stat
+	if in.listed {
+		stat = os.Lstat
+	}
+	info, err := stat(in.Path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	return info, true
+}
+
 // Inputs turns command line arguments into inputs: a folder becomes its log files, oldest first; "-" is standard
 // input; anything else is a file.
 func Inputs(args []string) ([]Input, error) {

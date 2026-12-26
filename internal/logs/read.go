@@ -689,12 +689,7 @@ func (s *source) read(ctx context.Context, in Input, stdin io.Reader, since int6
 		}
 	} else {
 		if since != 0 {
-			stat := os.Stat
-			if in.listed {
-				stat = os.Lstat
-			}
-			info, err := stat(in.Path)
-			if err == nil && info.Mode().IsRegular() && info.ModTime().Add(margin).UnixNano() < since {
+			if info, ok := in.regular(); ok && info.ModTime().Add(margin).UnixNano() < since {
 				s.older = true
 				if s.growing {
 					s.file, s.end = info, info.Size() // followed from here on
@@ -805,11 +800,7 @@ func inputSizes(inputs []Input, sizes []int64) int64 {
 		if in.Stdin() {
 			return 0
 		}
-		stat := os.Stat
-		if in.listed {
-			stat = os.Lstat
-		}
-		if info, err := stat(in.Path); err == nil && info.Mode().IsRegular() {
+		if info, ok := in.regular(); ok {
 			sizes[i] = info.Size()
 			total += sizes[i]
 		}

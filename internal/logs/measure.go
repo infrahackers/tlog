@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"encoding/binary"
 	"io"
-	"os"
 )
 
 // Sizes is how much there is to read in inputs.
@@ -74,12 +73,8 @@ func MeasureWith(inputs []Input, since int64, cache *Cache, noQuery bool) Sizes 
 			sizes.Unknown = true
 			continue
 		}
-		stat := os.Stat
-		if in.listed {
-			stat = os.Lstat
-		}
-		info, err := stat(in.Path)
-		if err != nil || !info.Mode().IsRegular() {
+		info, ok := in.regular()
+		if !ok {
 			continue
 		}
 		if since != 0 && info.ModTime().Add(margin).UnixNano() < since {
