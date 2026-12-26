@@ -142,8 +142,7 @@ type grouper struct {
 	names    []string
 	requests []uint32  // of each group
 	whole    bool      // every group is tallied from the start: while reading
-	tallies  []tallied // of each group while reading; of the groups that are kept in a second round
-	kept     []uint32  // in a second round: for each group, its place in tallies, from 1; 0 when it isn't kept
+	tallies  []tallied // of each group, while reading
 }
 
 // named marks a group's value as one of names.
@@ -168,7 +167,6 @@ func newGrouper(log *logs.Log, by string, country func(string) string) *grouper 
 			g.network = func(client string) string { return NetworkOf(client, bits4, bits6) }
 		}
 	}
-	g.room(log.Strings.Len())
 	return g
 }
 
@@ -200,6 +198,9 @@ func (g *grouper) named(name string) uint32 {
 
 // text is the group of a text: the one with name's answer for it, or with the text itself.
 func (g *grouper) text(id uint32, name func(string) string) uint32 {
+	if int(id) >= len(g.byText) {
+		g.room(g.log.Strings.Len())
+	}
 	n := g.byText[id]
 	if n == 0 {
 		if name != nil {
@@ -280,25 +281,113 @@ func (g *grouper) count(r *logs.Request) {
 // It counts the requests of each group first, and the rest only for the groups it gives, in a second round: there
 // can be as many groups as requests, such as of paths.
 func GroupBy(log *logs.Log, view []uint32, by string, limit int) ([]Group, int) {
-	g := newGrouper(log, by, nil)
-	for _, at := range view {
-		g.requests[g.group(log.At(int(at)))-1]++
-	}
-	best := g.best(limit)
-	g.kept = make([]uint32, len(g.values))
-	g.tallies = make([]tallied, len(best))
-	for i, n := range best {
-		g.kept[n-1] = uint32(i + 1)
-	}
-	if len(best) > 0 {
+	c := countBy(log, view, by, limit)
+	kept, tallies := c.keep(), make([]tallied, len(c.best))
+	if len(c.best) > 0 {
 		for _, at := range view {
 			r := log.At(int(at))
-			if i := g.kept[g.group(r)-1]; i != 0 {
-				g.tallies[i-1].add(r)
+			if i := kept[c.group(r)-1]; i != 0 {
+				tallies[i-1].add(r)
 			}
 		}
 	}
-	return g.groups(best, func(n uint32) *tallied { return &g.tallies[g.kept[n-1]-1] }), len(g.values)
+	groups := make([]Group, len(c.best))
+	for i, n := range c.best {
+		groups[i] = tallies[i].group(c.value(n), c.requests[i])
+	}
+	return groups, c.count
+}
+
+// CountBy groups requests of a log by a field as GroupBy does, but counts only their requests: the Value and
+// Requests of each group are set, nothing else. It takes one round over the requests where GroupBy takes two.
+func CountBy(log *logs.Log, view []uint32, by string, limit int) ([]Group, int) {
+	c := countBy(log, view, by, limit)
+	groups := make([]Group, len(c.best))
+	for i, n := range c.best {
+		groups[i] = Group{Value: c.value(n), Requests: int(c.requests[i])}
+	}
+	return groups, c.count
+}
+
+// counts is what countBy found: the groups with the most requests (best, by their numbers from 1) with their
+// requests, and how many groups there are.
+type counts struct {
+	best     []uint32
+	requests []uint32 // of each of best
+	count    int
+	group    func(r *logs.Request) uint32 // the number of a request's group
+	value    func(n uint32) string        // a group's value
+	// of has a place for each group number; keep turns it into which of best a group is, from 1.
+	of []uint32
+}
+
+// countBy counts the requests of each group in a view, and picks the ones with the most.
+//
+// A field whose value is one of the log's texts (a client, a path) is counted in a list with a place for each text,
+// by its number: four bytes for each text, and nothing for each group. Other fields have their groups numbered as
+// they're found (a grouper).
+func countBy(log *logs.Log, view []uint32, by string, limit int) *counts {
+	c := &counts{}
+	if text := textField(log, by); text != nil {
+		per := make([]uint32, log.Strings.Len())
+		for _, at := range view {
+			per[text(log.At(int(at)))]++
+		}
+		for _, n := range per {
+			if n != 0 {
+				c.count++
+			}
+		}
+		c.group = func(r *logs.Request) uint32 { return text(r) + 1 }
+		c.value = func(n uint32) string { return log.Text(n - 1) }
+		c.best = best(len(per), limit, func(n uint32) uint32 { return per[n-1] }, c.value)
+		c.of = per
+	} else {
+		g := newGrouper(log, by, nil)
+		for _, at := range view {
+			g.requests[g.group(log.At(int(at)))-1]++
+		}
+		c.count, c.group, c.value, c.best = len(g.values), g.group, g.value, g.best(limit)
+		c.of = g.requests
+	}
+	c.requests = make([]uint32, len(c.best))
+	for i, n := range c.best {
+		c.requests[i] = c.of[n-1]
+	}
+	return c
+}
+
+// keep gives, for each group number, which of best it is, counted from 1; 0 for one that isn't kept. It takes the
+// place of the counts.
+func (c *counts) keep() []uint32 {
+	kept := c.of
+	clear(kept)
+	for i, n := range c.best {
+		kept[n-1] = uint32(i + 1)
+	}
+	return kept
+}
+
+// textField gives, for a field whose value is one of the log's texts, the number of that text of a request; nil for
+// another field.
+func textField(log *logs.Log, by string) func(r *logs.Request) uint32 {
+	switch by {
+	case "client":
+		return func(r *logs.Request) uint32 { return r.Client }
+	case "country":
+		return log.Country
+	case "host":
+		return func(r *logs.Request) uint32 { return r.Host }
+	case "path":
+		return func(r *logs.Request) uint32 { return r.Path }
+	case "agent":
+		return func(r *logs.Request) uint32 { return r.Agent }
+	case "method":
+		return log.Method
+	case "referrer":
+		return func(r *logs.Request) uint32 { return r.Referrer }
+	}
+	return nil
 }
 
 // add counts a request in what's shown of its group.
@@ -322,34 +411,36 @@ func (t *tallied) add(r *logs.Request) {
 
 // best gives the groups with the most requests, at most limit: their numbers.
 func (g *grouper) best(limit int) []uint32 {
+	return best(len(g.values), limit, func(n uint32) uint32 { return g.requests[n-1] }, g.value)
+}
+
+// best gives, of the groups numbered 1 to n, those with the most requests, at most limit; equal ones by their
+// value. A group without requests isn't one.
+func best(n, limit int, requests func(n uint32) uint32, value func(n uint32) string) []uint32 {
 	// The busiest, without sorting them all: there can be as many groups as requests.
 	order := func(a, b uint32) int {
-		return cmp.Or(cmp.Compare(g.requests[b-1], g.requests[a-1]), cmp.Compare(g.value(a), g.value(b)))
+		return cmp.Or(cmp.Compare(requests(b), requests(a)), cmp.Compare(value(a), value(b)))
 	}
 	limit = max(limit, 0)
 	best := make([]uint32, 0, limit+1)
-	for n := uint32(1); int(n) <= len(g.values); n++ {
-		if len(best) == limit && (limit == 0 || order(n, best[limit-1]) >= 0) {
+	for i := uint32(1); int(i) <= n; i++ {
+		if requests(i) == 0 || len(best) == limit && (limit == 0 || order(i, best[limit-1]) >= 0) {
 			continue
 		}
-		at, _ := slices.BinarySearchFunc(best, n, order)
-		best = slices.Insert(best, at, n)
+		at, _ := slices.BinarySearchFunc(best, i, order)
+		best = slices.Insert(best, at, i)
 		best = best[:min(len(best), limit)]
 	}
 	return best
 }
 
-// groups gives the groups with these numbers; of is what was tallied of each.
-func (g *grouper) groups(numbers []uint32, of func(n uint32) *tallied) []Group {
-	out := make([]Group, len(numbers))
-	for i, n := range numbers {
-		t := of(n)
-		out[i] = Group{Value: g.value(n), Requests: int(g.requests[n-1]), Hosts: max(len(t.hosts), 1), First: t.first, Last: t.last}
-		for j, s := range t.statuses {
-			out[i].Statuses[j] = int(s)
-		}
+// group is the group with what was tallied of it.
+func (t *tallied) group(value string, requests uint32) Group {
+	g := Group{Value: value, Requests: int(requests), Hosts: max(len(t.hosts), 1), First: t.first, Last: t.last}
+	for j, s := range t.statuses {
+		g.Statuses[j] = int(s)
 	}
-	return out
+	return g
 }
 
 // Literal turns a value into a wildcard pattern that only matches itself, but for a character that can't be typed

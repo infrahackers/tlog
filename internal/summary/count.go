@@ -73,5 +73,10 @@ func (c *Counter) Groups(limit int) ([]Group, int) {
 	if g == nil {
 		return []Group{}, 0
 	}
-	return g.groups(g.best(limit), func(n uint32) *tallied { return &g.tallies[n-1] }), len(g.values)
+	best := g.best(limit)
+	groups := make([]Group, len(best))
+	for i, n := range best {
+		groups[i] = g.tallies[n-1].group(g.value(n), g.requests[n-1])
+	}
+	return groups, len(g.values)
 }
