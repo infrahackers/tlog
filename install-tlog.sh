@@ -10,10 +10,12 @@
 #   DEST=$HOME/.local/bin/tlog sh install-tlog.sh
 #
 # DEST is where tlog goes, GEOIP_DEST where the country database goes. Needs curl, gzip, and sha256sum
-# (Linux) or shasum (macOS).
+# (Linux) or shasum (macOS). With the GitHub CLI (gh, logged in) it also checks the release's build provenance.
 set -eu
 
 repo=https://github.com/infrahackers/tlog
+# The first release with build provenance: an older one is checked against its SHA256SUMS only.
+attested_from=0.17.0
 dest=${DEST:-/usr/local/bin/tlog}
 geoip_dest=${GEOIP_DEST:-/var/lib/tlog/country.mmdb}
 version=""
@@ -24,7 +26,7 @@ for arg in "$@"; do
   case $arg in
     --countries) countries=yes ;;
     --countries-only) countries=yes install_tlog=no ;;
-    -h | --help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,14p' "$0"; exit 0 ;;
     -*) echo "tlog install: unknown option $arg" >&2; exit 2 ;;
     *) version=$arg ;;
   esac
@@ -36,6 +38,45 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 # Every download over HTTPS only, also after a redirect, and with TLS 1.2 or later.
 fetch() {
   curl --proto '=https' --tlsv1.2 "$@"
+}
+
+# older tells whether a version (1.2.3, without the v) comes before another.
+older() {
+  a=$1 b=$2
+  for _ in 1 2 3; do
+    x=${a%%.*} y=${b%%.*}
+    x=${x%%[!0-9]*} y=${y%%[!0-9]*}
+    [ "${x:-0}" -lt "${y:-0}" ] && return 0
+    [ "${x:-0}" -gt "${y:-0}" ] && return 1
+    a=${a#*.} b=${b#*.}
+  done
+  return 1
+}
+
+# provenance checks that a downloaded file was built by tlog's release workflow, from its repository, with gh: a file
+# that isn't is not installed. Without gh, or with a gh that isn't logged in, it says so and leaves it to the
+# checksum.
+provenance() {
+  if older "${version#v}" "$attested_from"; then
+    echo "No build provenance to check: $version is older than the first release that has it ($attested_from)"
+    return
+  fi
+  if ! command -v gh > /dev/null; then
+    echo "Build provenance not checked: gh (GitHub CLI) is not installed; the checksum is checked"
+    return
+  fi
+  status=0
+  gh attestation verify "$tmp/$file" --repo infrahackers/tlog \
+    --signer-workflow infrahackers/tlog/.github/workflows/release.yml > "$tmp/provenance" 2>&1 || status=$?
+  case $status in
+    0) echo "Build provenance verified: built by the release workflow of infrahackers/tlog" ;;
+    4) echo "Build provenance not checked: gh is not logged in (gh auth login); the checksum is checked" ;;
+    *)
+      cat "$tmp/provenance" >&2
+      echo "tlog install: $file has no build provenance of infrahackers/tlog's release workflow: not installed" >&2
+      exit 1
+      ;;
+  esac
 }
 
 install_release() {
@@ -85,6 +126,7 @@ install_release() {
       shasum -a 256 -c check
     fi
   )
+  provenance
 
   mkdir -p "$(dirname "$dest")"
   install -m 0755 "$tmp/$file" "$dest"
