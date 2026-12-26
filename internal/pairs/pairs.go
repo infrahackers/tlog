@@ -9,6 +9,7 @@ import "slices"
 type Set struct {
 	list   []uint64 // high<<32 | low
 	unique int      // how many were left when the list was made unique last
+	added  []uint64 // room for the pairs added since then, while they're merged with the others
 }
 
 // least is how many pairs there are, at least, before they're made unique.
@@ -22,13 +23,27 @@ func (s *Set) Add(high, low uint32) {
 	}
 }
 
-// compact sorts the pairs and leaves each once.
+// compact sorts the pairs and leaves each once. Those that were made unique before are sorted already: only the
+// ones added since are sorted, and then merged with them, from the back, in the list's own place.
 func (s *Set) compact() {
 	if len(s.list) == s.unique {
 		return
 	}
-	slices.Sort(s.list)
-	s.list = slices.Compact(s.list)
+	old := s.list[:s.unique]
+	added := s.list[s.unique:]
+	slices.Sort(added)
+	s.added = append(s.added[:0], slices.Compact(added)...)
+	i, j := len(old)-1, len(s.added)-1
+	for k := len(old) + len(s.added) - 1; j >= 0; k-- {
+		if i >= 0 && old[i] > s.added[j] {
+			s.list[k] = old[i]
+			i--
+		} else {
+			s.list[k] = s.added[j]
+			j--
+		}
+	}
+	s.list = slices.Compact(s.list[:len(old)+len(s.added)])
 	s.unique = len(s.list)
 }
 
