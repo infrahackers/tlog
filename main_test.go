@@ -718,7 +718,7 @@ func TestPatternsOfAKind(t *testing.T) {
 	}
 	// A kind that there isn't.
 	code, _, errOut = runMain("", "patterns", "-f", "kind:scaner", dir)
-	if code != 2 || !strings.Contains(errOut, `no kind "scaner"; the kinds are scanner, login attempts, `) {
+	if code != 2 || !strings.Contains(errOut, `no kind "scaner"; the kinds are scanner, login-attempts, `) {
 		t.Errorf("%d %q", code, errOut)
 	}
 	// The other commands print what they print without it.

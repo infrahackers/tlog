@@ -213,7 +213,7 @@ func TestPatternsOfAKind(t *testing.T) {
 	press(m, "f")
 	typeText(m, " kind:scaner")
 	press(m, "enter")
-	if s := screen(m); !strings.Contains(m.notice, `no kind "scaner"; the kinds are scanner, login attempts,`) || len(m.found) != 4 ||
+	if s := screen(m); !strings.Contains(m.notice, `no kind "scaner"; the kinds are scanner, login-attempts,`) || len(m.found) != 4 ||
 		!strings.Contains(s, "no kind") {
 		t.Errorf("%q, %d findings\n%s", m.notice, len(m.found), s)
 	}

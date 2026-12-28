@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -448,8 +449,16 @@ func TestKinds(t *testing.T) {
 		}
 	}
 	_, err := Parse("kind:scaner", now, home)
-	if want := `kind: no kind "scaner"; the kinds are scanner, login attempts, AI crawler, SEO crawler, search crawler, script, long URLs` +
-		" (a - may stand for a space)"; err == nil || err.Error() != want {
+	if want := `kind: no kind "scaner"; the kinds are scanner, login-attempts, AI-crawler, SEO-crawler, search-crawler, script, long-URLs`; err == nil || err.Error() != want {
+		t.Errorf("%v", err)
+	}
+	// A name with a space whose quotes were lost, as a shell does with -f kind:"login attempts": the error says how.
+	_, err = Parse("kind:login attempts", now, home)
+	if want := `kind: no kind "login", but "login attempts" is one: write kind:login-attempts, with a - for the space ` +
+		`(a shell takes the quotes of kind:"login attempts" away)`; err == nil || err.Error() != want {
+		t.Errorf("%v", err)
+	}
+	if _, err := Parse("kind:scaner attempts", now, home); err == nil || strings.Contains(err.Error(), "a shell") {
 		t.Errorf("%v", err)
 	}
 	// The words as they were written, for showing; and requests don't see them.
