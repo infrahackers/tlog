@@ -21,8 +21,9 @@ goaccess, for one server at a time.
   [Providers](#providers).
 
 Contents: [Installing](#installing) · [Quick start](#quick-start) · [The browser](#the-browser) ·
-[The filter](#the-filter) · [Patterns](#patterns) · [Countries](#countries) · [Providers](#providers) · [Commands](#commands) ·
-[The cache](#the-cache) · [Memory](#memory) · [Log formats](#log-formats) · [Good to know](#good-to-know) · [Development](#development) ·
+[The filter](#the-filter) · [Patterns](#patterns) · [Countries](#countries) · [Providers](#providers) ·
+[Recipes](#recipes) · [Commands](#commands) · [The cache](#the-cache) · [Memory](#memory) ·
+[Log formats](#log-formats) · [Good to know](#good-to-know) · [Development](#development) ·
 [Releases](#releases) · [License](#license)
 
 ## Installing
@@ -451,7 +452,7 @@ The filter word `kind:` chooses kinds of findings, in the tab and in `tlog patte
 | You write | You get |
 | --- | --- |
 | `kind:scanner` | The findings of that kind. The name is the one in the Kind column, ignoring case. |
-| `kind:"login attempts"` or `kind:login-attempts` | A name with a space: in quotes, or with `-` for the space. |
+| `kind:login-attempts` or `kind:"login attempts"` | A name with a space: with `-` for the space, or in quotes. The `-` works everywhere, also on the command line. |
 | `kind:*crawler` | Wildcards: here the three kinds of crawler. |
 | `kind:scanner,scraper` | Either of them. |
 | `-kind:script` | All but that kind. |
@@ -460,6 +461,8 @@ The filter word `kind:` chooses kinds of findings, in the tab and in `tlog patte
 | `-kind:small-scans` | All but the small scanners: the line for them, or each of them, is left out. |
 
 - A kind that doesn't exist is an error that lists the kinds.
+- On the command line, write `kind:login-attempts`. A shell takes the double quotes of `-f kind:"login attempts"`
+  away, so tlog gets two words; it says so, with the way to write it.
 - `small scans` is not a kind but a name for some of the scanners: they are scanners, and `kind:scanner` shows them
   too, as one line when there are many. Only a word that asks for the small scans and not for every scanner (so
   `kind:small-scans`, not `kind:scanner,small-scans` or `kind:s*`) shows them a line each.
@@ -777,12 +780,44 @@ number and the organisation that runs it, as `AS64496 Example Networks`. You get
 - **Group by** provider and `tlog top asn`;
 - the filter word `asn:`.
 
+An AS number can be written with or without `AS`, in any case: `asn:13335`, `asn:AS13335` and `asn:as13335` are
+the same. The examples here use both. tlog itself shows it as `AS13335`.
+
 ```sh
 tlog --asn /var/lib/tlog/asn.mmdb             # name the database
 tlog top asn -f 'status:4xx since:24h'        # which providers the 4xx come from
 tlog -f 'asn:64496'                           # from this AS; AS64496 is the same
 tlog -f 'asn:"*example*",64497'               # an organisation by a pattern, or another AS
 tlog patterns -f '-asn:64496'                 # what stands out, but not from this AS
+```
+
+For the demo log (see [Development](#development)) with a small test database, `tlog top asn` prints:
+
+```
+requests     2xx    3xx    4xx    5xx  hosts  last         asn
+   24789   24366      0    378     45      4  12-28 17:07  AS64496 Example Networks
+    9342    9164      0    165     13      5  12-28 17:07  AS64499 Example IPv6 Networks
+      98       0      0     98      0      1  12-28 14:10  AS64497
+      20       0      0     20      0      1  12-28 13:21  AS64498 Example Hosting
+      12       0      0     12      0      1  12-28 13:47  none
+IP Geolocation by DB-IP
+```
+
+`AS64497` has a number but no organisation in the database; `none` are addresses that aren't in it. In `tlog
+patterns` the provider comes after the why:
+
+```
+34.8  scanner         198.51.100.0/24   2026-12-28 13:21  5 addresses: 4 paths, 20 × 4xx, 4 attack paths, in 12 min · AS64498 Example Hosting
+28.7  login attempts  2001:db8:5::/48   2026-12-28 14:42  9 addresses: 45 POSTs to a login page, 45 failed, in 3 min · AS64499 Example IPv6 Networks
+27.9  scanner         203.0.113.7       2026-12-28 12:12  38 paths, 38 × 4xx, 8 attack paths, in 3 min · AS64497
+```
+
+To see which sites get requests from one provider, group the hosts with its `asn:`. For a CDN that's the sites
+behind it, whose visitors are logged with the CDN's addresses (see [Recipes](#recipes)):
+
+```sh
+tlog top host -f 'asn:13335'                  # the sites behind Cloudflare (AS13335)
+tlog top host -f 'asn:"*fastly*","*akamai*"'  # other CDNs, by their names in the database
 ```
 
 - **The word**: a number (`64496` or `AS64496`) is that AS; anything else is a pattern for the organisation's name,
@@ -803,6 +838,76 @@ tlog patterns -f '-asn:64496'                 # what stands out, but not from th
 - Each different client is looked up once, when the log is read, and nothing of it is kept in [the
   cache](#the-cache). It takes the database's file in memory, 4 bytes for each different text of the log, and each
   provider's text once.
+
+## Recipes
+
+Commands for questions that come up often. Each is one `tlog top`, `tlog summary` or `tlog patterns` with a
+filter; put `sudo` in front where the log can only be read by root.
+
+On the command line, put the whole filter in single quotes, as here, and write a kind with a space with a `-` for
+it: `kind:many-agents`. The shell takes double quotes away, so `-f kind:"many agents"` reaches tlog as
+`kind:many agents`: two words, and no kind "many".
+
+With `--home` or `TLOG_HOME` set, add `-client:home` to leave your own addresses out.
+
+**Attacks and probes**
+
+```sh
+tlog top client -f 'path:/wp-* status:4xx'                        # who looks for WordPress
+tlog top path -f 'path:/.env* status:2xx'                         # a secret that was answered: look at it first
+tlog top path -f 'path:/.git/* status:2xx'                        # the same for a Git folder
+tlog top client -f 'method:POST path:*login* status:4xx'          # failed logins, per address
+tlog top network/16 -f 'status:4xx since:24h'                     # the widest sources of errors today
+tlog top host -f 'route:none'                                     # host names no router knows: often guessed
+tlog patterns -f 'kind:scanner,login-attempts'                    # the scanners and login attempts
+tlog patterns -f 'kind:small-scans' --limit 0                     # all the small scanners, a line each
+```
+
+**Bots and crawlers**
+
+```sh
+tlog top agent -f 'ua:bot since:24h'                              # which bots, and how much
+tlog patterns -f 'kind:*crawler'                                  # the crawlers, a line each
+tlog top host -f 'ua:~(GPTBot|ClaudeBot)'                         # the sites these crawlers read most (a regex)
+tlog top agent -f 'ua:~^(curl|python|go-http|wget)'               # scripts and tools
+```
+
+A comma in `path:` or `ua:` is part of the text, not "or": use a regex in `ua:~…`, or one command for each path.
+
+**Countries and providers** (with a [country](#countries) or an [ASN database](#providers); `asn:13335` and
+`asn:AS13335` are the same)
+
+```sh
+tlog top country -f 'status:403,429,444 since:24h'                # where refused requests come from
+tlog top asn -f 'since:24h'                                       # who sends the most
+tlog top asn -f 'status:4xx'                                      # providers by errors
+tlog top host -f 'asn:AS64496'                                    # the sites that get requests from one provider
+tlog top host -f 'asn:13335'                                      # sites behind Cloudflare (see below)
+tlog patterns -f 'asn:"*example cloud*"'                          # what stands out from one provider
+```
+
+A site behind a CDN or a proxy logs the address of the CDN, not of the visitor, unless the web server takes the
+visitor's from a header (for nginx: `real_ip_header` and `set_real_ip_from` with the CDN's addresses). Then many
+visitors look like a few clients, which can look like bursts or many agents in Patterns. `tlog top host` with the
+CDN's `asn:` shows which sites that is; `tlog top asn` shows how the provider names are written.
+
+**Speed and errors**
+
+```sh
+tlog top host -f 'slow:2s since:today'                            # the slow sites today
+tlog top path -f 'slow:1s host:shop.example.org'                  # the slow pages of one site
+tlog top host -f 'status:5xx since:24h'                           # where the errors are
+tlog top status -f 'host:www.example.org since:1h'                # how one site is doing right now
+tlog summary -f 'since:yesterday until:today'                     # yesterday, as one summary
+```
+
+**Patterns**
+
+```sh
+tlog patterns -f 'since:24h' --min-score 30                       # only what stands out most today
+tlog patterns -f 'since:7d' --measure                             # how the thresholds fit this log: counts only
+tlog patterns -f 'since:7d kind:burst' --near                     # what just misses: has addresses, don't share
+```
 
 ## Commands
 

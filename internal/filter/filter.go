@@ -40,8 +40,9 @@ A leading - turns a word around (-client:home, -status:2xx); values with spaces 
 
 One word isn't about the requests but about the findings of Patterns (the tab, and tlog patterns):
 
-    kind:scanner  kind:login-attempts  kind:"AI crawler"     the kind of a finding, as its Kind column has it,
-    kind:*crawler  kind:scanner,scraper  -kind:script        ignoring case, with - for a space if you like;
+    kind:scanner  kind:login-attempts  kind:AI-crawler       the kind of a finding, as its Kind column has it,
+    kind:*crawler  kind:scanner,scraper  -kind:script        ignoring case, with - for a space (quotes get lost
+                                                             in a shell);
                                                              wildcards; commas: any of them; several words:
                                                              all of them, as for the other words
     kind:small-scans  -kind:small-scans                      the small scanners a line each, where they're one
@@ -122,12 +123,30 @@ func kindWords(value string, negate bool) (kindWord, error) {
 			known = known || re.MatchString(kindName(name))
 		}
 		if !known {
-			return word, errorf("kind: no kind %q; the kinds are %s (a - may stand for a space)", strings.TrimSpace(part),
-				strings.Join(Kinds, ", "))
+			names := make([]string, len(Kinds))
+			for i, name := range Kinds {
+				names[i] = kindName(name)
+			}
+			return word, errorf("kind: no kind %q; the kinds are %s", strings.TrimSpace(part), strings.Join(names, ", "))
 		}
 		word.match = append(word.match, re)
 	}
 	return word, nil
+}
+
+// spaceInKind makes the error of a kind that there isn't say what was meant when the next word completes a kind
+// with a space in its name: kind:many agents, mostly because a shell took the quotes of -f kind:"many agents"
+// away. Otherwise it gives err back.
+func spaceInKind(err error, value string, rest []string) error {
+	if len(rest) == 0 || strings.Contains(value, ",") {
+		return err
+	}
+	name := value + " " + rest[0]
+	if _, other := kindWords(name, false); other != nil || strings.ContainsAny(name, "*?[") {
+		return err
+	}
+	return errorf("kind: no kind %q, but %q is one: write kind:%s, with a - for the space (a shell takes the "+
+		"quotes of kind:%q away)", value, name, kindName(name), name)
 }
 
 // HasKinds reports whether the filter has kind: words, and so shows only some of the findings.
@@ -794,7 +813,7 @@ func Parse(text string, now time.Time, home []netip.Prefix) (*Filter, error) {
 		return nil, err
 	}
 	result := &Filter{Text: strings.TrimSpace(text), written: words}
-	for _, word := range words {
+	for i, word := range words {
 		negate := strings.HasPrefix(word, "-") && len(word) > 1
 		if negate {
 			word = word[1:]
@@ -810,7 +829,7 @@ func Parse(text string, now time.Time, home []netip.Prefix) (*Filter, error) {
 		case key == "kind":
 			kind, err := kindWords(value, negate)
 			if err != nil {
-				return nil, err
+				return nil, spaceInKind(err, value, words[i+1:])
 			}
 			result.kinds = append(result.kinds, kind)
 			continue

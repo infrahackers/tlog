@@ -602,8 +602,8 @@ func TestFindKinds(t *testing.T) {
 			}
 		}
 	}
-	if _, err := filter.Parse("kind:scaner", noon, nil); err == nil || !strings.Contains(err.Error(), "the kinds are scanner, login attempts, overload,") ||
-		!strings.Contains(err.Error(), ", old browser, refused, small scans (") {
+	if _, err := filter.Parse("kind:scaner", noon, nil); err == nil || !strings.Contains(err.Error(), "the kinds are scanner, login-attempts, overload,") ||
+		!strings.Contains(err.Error(), ", old-browser, refused, small-scans") {
 		t.Errorf("%v", err)
 	}
 }
