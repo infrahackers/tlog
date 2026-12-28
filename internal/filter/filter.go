@@ -48,6 +48,7 @@ One word isn't about the requests but about the findings of Patterns (the tab, a
                                                              all of them, as for the other words
     kind:small-scans  -kind:small-scans                      the small scanners a line each, where they're one
                                                              line when there are many; or all but them
+    kind:small-bots  -kind:small-bots                        the same for the other bots with few requests
 
 It leaves the requests as they are: the list, the summary and the groups don't change with it.
 

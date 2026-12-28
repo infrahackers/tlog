@@ -599,7 +599,8 @@ func TestPatternsOfLongValues(t *testing.T) {
 		t.Fatalf("%d %q", code, errOut)
 	}
 	found := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	if len(found) < 600 || len(out) > 200<<10 {
+	// The 300 made-up bots are one line of small bots, with the demo's one; the 300 methods a line each.
+	if len(found) < 300 || len(out) > 200<<10 || !strings.Contains(out, "  other bot       301 bots  ") {
 		t.Errorf("%d findings in %d bytes", len(found), len(out))
 	}
 	cut := strings.Repeat("h", logs.MaxHost) + "…"

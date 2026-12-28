@@ -67,6 +67,8 @@ var Crawlers = []Agent{
 	{"PetalBot", AICrawler},
 	{"iaskspider", AICrawler},
 	{"Kangaroo Bot", AICrawler},
+	{"ExaSearchBot", AICrawler}, // and ExaSearchBot-Images: Exa's search for AI
+	{"exauser.crawler", AICrawler},
 
 	// Search engines.
 	{"Googlebot", SearchCrawler},
@@ -92,6 +94,8 @@ var Crawlers = []Agent{
 	{"Yeti/", SearchCrawler},
 	{"coccocbot", SearchCrawler},
 	{"Kagibot", SearchCrawler},
+	{"Bravebot", SearchCrawler},
+	{"YisouSpider", SearchCrawler},
 
 	// SEO: crawlers of services that map links and rank sites.
 	{"AhrefsBot", SEOCrawler},
@@ -114,22 +118,32 @@ var Crawlers = []Agent{
 	{"SISTRIX", SEOCrawler},
 	{"ZoominfoBot", SEOCrawler},
 
-	// Others that name themselves: link previews, archives, monitoring, feed readers.
-	{"facebookexternalhit", OtherBot},
-	{"Twitterbot", OtherBot},
-	{"LinkedInBot", OtherBot},
-	{"Slackbot", OtherBot},
-	{"Discordbot", OtherBot},
-	{"TelegramBot", OtherBot},
-	{"WhatsApp", OtherBot},
+	// Link previews: what a chat app or a social network fetches to show a preview of a link that was shared.
+	{"facebookexternalhit", LinkPreview},
+	{"TelegramBot", LinkPreview}, // before Twitterbot: it sends "TelegramBot (like TwitterBot)"
+	{"Twitterbot", LinkPreview},
+	{"LinkedInBot", LinkPreview},
+	{"Slackbot", LinkPreview}, // Slackbot-LinkExpanding and the others
+	{"Discordbot", LinkPreview},
+	{"WhatsApp", LinkPreview},
+	{"SkypeUriPreview", LinkPreview},
+	{"redditbot", LinkPreview},
+
+	// Monitors: services that check that a site answers, mostly for its owner.
+	{"UptimeRobot", Monitor},
+	{"Pingdom", Monitor},
+	{"StatusCake", Monitor},
+	{"Site24x7", Monitor},
+	{"GoogleStackdriverMonitoring-UptimeChecks", Monitor},
+	{"NewRelicPinger", Monitor},
+	{"Uptime-Kuma", Monitor},
+	{"HetrixTools", Monitor},
+	{"Freshping", Monitor},
+
+	// Others that name themselves: archives, feed readers.
 	{"Pinterestbot", OtherBot},
-	{"redditbot", OtherBot},
 	{"ia_archiver", OtherBot},
 	{"archive.org_bot", OtherBot},
-	{"UptimeRobot", OtherBot},
-	{"Pingdom", OtherBot},
-	{"StatusCake", OtherBot},
-	{"Site24x7", OtherBot},
 	{"Feedly", OtherBot},
 }
 

@@ -1,6 +1,7 @@
 package patterns
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -211,6 +212,9 @@ type rates struct {
 	networkOf map[string]uint32
 	hosts     []hours
 	scraped   map[scrapeKey][]*scrapeActor // the scrapers' pages, kept for other limits when the judge is loose
+	// The agents of a client's or a network's requests in a minute, by their group: for a burst's why, kept for
+	// other limits.
+	clientAgents, networkAgents map[[2]int64]map[uint32]int
 }
 
 // countRates goes through the requests once more, for the scrapers, the bursts and the hosts that are overloaded
@@ -559,15 +563,18 @@ func (rt *rates) bursts(lim *limits, obs *observer) []Finding {
 				Reason: reasons[t.members[0]], Score: score(Burst, int(rd.peak), false), Requests: int(rd.peak),
 				Addresses: 1, First: at, Last: at + minute - 1,
 				Filter: filter.Join(append([]string{"client:" + name}, span(at, minute)...)),
+				agents: rt.agentsOfClient(t.members[0]),
 			})
 			continue
 		}
 		var members []*client
 		requests, least, most := 0, uint32(math.MaxUint32), uint32(0)
 		first, last := int64(math.MaxInt64), int64(0)
+		agents := map[uint32]int{}
 		for _, m := range t.members {
 			rd := &readers[m]
 			members = append(members, &clients[m])
+			addAgents(agents, rt.agentsOfClient(m))
 			requests += int(rd.peak)
 			least, most = min(least, rd.peak), max(most, rd.peak)
 			first, last = min(first, rd.peakAt*minute), max(last, rd.peakAt*minute+minute)
@@ -583,10 +590,12 @@ func (rt *rates) bursts(lim *limits, obs *observer) []Finding {
 				format.Comma(requests), Took(last-first)),
 			Score: score(Burst, requests, true), Requests: requests, Addresses: len(members), First: first, Last: last - 1,
 			Filter: filter.Join(append([]string{"client:" + t.name}, span(first, last-first)...)),
+			agents: agents,
 		})
 	}
 	// Networks whose addresses do it together, where it isn't one of them by itself: many requests in a minute,
 	// or many addresses.
+
 	var most []uint32
 	for i := range networks {
 		if networks[i].requests >= 10 {
@@ -623,6 +632,7 @@ func (rt *rates) bursts(lim *limits, obs *observer) []Finding {
 				Score:  score(Burst, int(network.peak), true), Requests: int(network.peak), Addresses: int(network.peakFrom),
 				First: at, Last: at + minute - 1,
 				Filter: filter.Join(append([]string{"client:" + name}, span(at, minute)...)),
+				agents: rt.agentsOfNetwork(n, network.peakAt),
 			})
 			continue
 		}
@@ -633,10 +643,91 @@ func (rt *rates) bursts(lim *limits, obs *observer) []Finding {
 				Score: score(Burst, int(network.crowdOf), true), Requests: int(network.crowdOf),
 				Addresses: int(network.crowd), First: at, Last: at + minute - 1,
 				Filter: filter.Join(append([]string{"client:" + name}, span(at, minute)...)),
+				agents: rt.agentsOfNetwork(n, network.crowdAt),
 			})
 		}
 	}
+	for i := range found {
+		f.nameAgent(&found[i])
+	}
 	return found
+}
+
+// agentsOfClient counts the agents of a client's requests in its busiest minute, by their group.
+func (rt *rates) agentsOfClient(c uint32) map[uint32]int {
+	m := rt.readers[c].peakAt
+	key := [2]int64{int64(c), m}
+	if a, ok := rt.clientAgents[key]; ok {
+		return a
+	}
+	a := rt.agentsIn(m, func(ci uint32) bool { return ci == c })
+	if rt.clientAgents == nil {
+		rt.clientAgents = map[[2]int64]map[uint32]int{}
+	}
+	rt.clientAgents[key] = a
+	return a
+}
+
+// agentsOfNetwork counts the agents of a network's requests in a minute, by their group.
+func (rt *rates) agentsOfNetwork(n uint32, m int64) map[uint32]int {
+	key := [2]int64{int64(n), m}
+	if a, ok := rt.networkAgents[key]; ok {
+		return a
+	}
+	a := rt.agentsIn(m, func(ci uint32) bool { return rt.readers[ci].network == n })
+	if rt.networkAgents == nil {
+		rt.networkAgents = map[[2]int64]map[uint32]int{}
+	}
+	rt.networkAgents[key] = a
+	return a
+}
+
+// agentsIn counts the agents of the requests in a minute of the clients that of says, by their group (1 for an
+// agent that isn't recognised). The requests are in the order of their times, so only that minute's are read.
+func (rt *rates) agentsIn(m int64, of func(ci uint32) bool) map[uint32]int {
+	log, view, f := rt.log, rt.view, rt.f
+	from, to := m*minute, (m+1)*minute
+	i, _ := slices.BinarySearchFunc(view, from, func(at uint32, t int64) int { return cmp.Compare(log.At(int(at)).Time(), t) })
+	out := map[uint32]int{}
+	for ; i < len(view); i++ {
+		r := log.At(int(view[i]))
+		if r.Time() >= to {
+			break
+		}
+		ci := f.index[r.Client] - 1
+		if f.clients[ci].home || !of(ci) {
+			continue
+		}
+		out[max(f.groupOf[r.Agent], 1)]++
+	}
+	return out
+}
+
+// addAgents adds the counts of agents to those in to.
+func addAgents(to, agents map[uint32]int) {
+	for g, n := range agents {
+		to[g] += n
+	}
+}
+
+// AgentShare is the share of a burst's requests that one agent has to have for its why to name it: the name of
+// a crawler, a link preview, a monitor, a script or a tool, as its own line has it. A browser's agent says
+// nothing, as anyone can send it, and isn't named.
+const AgentShare = 0.8
+
+// nameAgent ends a burst's why with the agent that made AgentShare or more of its requests, when that's one that's
+// recognised: "… · facebookexternalhit".
+func (f *firstRound) nameAgent(x *Finding) {
+	total, most, group := 0, 0, uint32(0)
+	for g, n := range x.agents {
+		total += n
+		if g > 1 && (n > most || n == most && g < group) {
+			most, group = n, g
+		}
+	}
+	if group > 1 && float64(most) >= AgentShare*float64(total) {
+		x.Reason += " · " + f.groups[group].name
+	}
 }
 
 // crowded tells whether a network had a minute with far more addresses than usual, or than the others (the most

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/infrahackers/tlog/internal/memory"
@@ -113,9 +114,18 @@ func (m *Model) helpLines() (lines []string, kinds int) {
 		}
 		add(m.look.kind(patterns.Scanner).Render(fit(name, helpKeyWidth, false)) + " " + line)
 	}
+	for i, line := range wrap(fmt.Sprintf("not a kind: the other bots with fewer than %d requests each, which are one other bot "+
+		"line when there are many. kind:small-bots shows them a line each, -kind:small-bots leaves them out.", patterns.SmallBot),
+		max(width-helpKeyWidth-1, 20)) {
+		name := ""
+		if i == 0 {
+			name = patterns.SmallBotsName
+		}
+		add(m.look.kind(patterns.OtherBot).Render(fit(name, helpKeyWidth, false)) + " " + line)
+	}
 	lines = append(lines, "")
 	for _, line := range wrap("Rules of thumb, not proof: a finding is worth a look, and can be wrong. The score is the kind's "+
-		"weight (10 for a scanner, down to 2) times one more than the number of digits of how much there is of it; a "+
+		"weight (10 for a scanner, down to 1) times one more than the number of digits of how much there is of it; a "+
 		"network of addresses acting together scores a fifth more: a /24, or a wider range that's theirs, up to a /16. "+
 		"Home addresses are left out. The list has the 500 highest scores; its title says when there are more.", width) {
 		add(muted.Render(line))

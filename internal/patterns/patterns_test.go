@@ -94,7 +94,16 @@ func TestRecognise(t *testing.T) {
 		"Mozilla/5.0 (compatible; AhrefsBot/7.0; +https://crawler.example/about)":                                                                                                                            "SEO crawler AhrefsBot ua:AhrefsBot",
 		"Mozilla/5.0 (compatible; SemrushBot/7~bl; +https://crawler.example/about)":                                                                                                                          "SEO crawler SemrushBot ua:SemrushBot",
 		"Mozilla/5.0 (compatible; MJ12bot/v1.4.8; https://crawler.example/about)":                                                                                                                            "SEO crawler MJ12bot ua:MJ12bot",
-		"facebookexternalhit/1.1 (+https://crawler.example/about)":                                                                                                                                           "other bot facebookexternalhit ua:facebookexternalhit",
+		"facebookexternalhit/1.1 (+https://crawler.example/about)":                                                                                                                                           "link preview facebookexternalhit ua:facebookexternalhit",
+		"WhatsApp/2.23.20.0":                                                                "link preview WhatsApp ua:WhatsApp",
+		"TelegramBot (like TwitterBot)":                                                     "link preview TelegramBot ua:TelegramBot",
+		"Slackbot-LinkExpanding 1.0 (+https://crawler.example/about)":                       "link preview Slackbot ua:Slackbot",
+		"Mozilla/5.0 (compatible; UptimeRobot/2.0; https://crawler.example/about)":          "monitor UptimeRobot ua:UptimeRobot",
+		"GoogleStackdriverMonitoring-UptimeChecks(https://crawler.example/about)":           "monitor GoogleStackdriverMonitoring-UptimeChecks ua:GoogleStackdriverMonitoring-UptimeChecks",
+		"Mozilla/5.0 (compatible; ExaSearchBot-Images/1.0; +https://crawler.example/about)": "AI crawler ExaSearchBot ua:ExaSearchBot",
+		"Mozilla/5.0 (compatible; Bravebot/1.0; +https://crawler.example/about)":            "search crawler Bravebot ua:Bravebot",
+		"Mozilla/5.0 (Windows NT 6.1; Win64; x64) YisouSpider/5.0 Safari/537.36":            "search crawler YisouSpider ua:YisouSpider",
+		"Uptime-Kuma/1.23.16":   "monitor Uptime-Kuma ua:Uptime-Kuma",
 		"Mozilla/5.0 zgrab/0.x": "scan tool zgrab ua:zgrab",
 		"Mozilla/5.0 (compatible; Nmap Scripting Engine; https://crawler.example/about)": "scan tool Nmap Scripting Engine ua:Nmap Scripting Engine",
 		"python-requests/2.32.3": "script python-requests ua:python-requests",
@@ -648,5 +657,56 @@ func TestFindKinds(t *testing.T) {
 	if _, err := filter.Parse("kind:scaner", noon, nil); err == nil || !strings.Contains(err.Error(), "the kinds are scanner, login-attempts, overload,") ||
 		!strings.Contains(err.Error(), ", old-browser, refused, small-scans") {
 		t.Errorf("%v", err)
+	}
+}
+
+// The long tail of other bots with few requests is one line when there are SmallScans of them or more;
+// kind:small-bots shows them a line each, and a bot with SmallBot requests or more is a line of its own.
+func TestSmallBots(t *testing.T) {
+	var records []logs.Record
+	for i := range SmallScans + 2 {
+		for j := range 5 {
+			records = append(records, request(i*10+j, fmt.Sprintf("192.0.2.%d", 1+i%4), "GET", "/", 200, fmt.Sprintf("Example%dBot/1.0", i)))
+		}
+	}
+	for i := range SmallBot {
+		records = append(records, request(200+i, "192.0.2.50", "GET", "/", 200, "BigExampleBot/2.0"))
+	}
+	log := logs.Of(sorted(records)...)
+	bots := func(text string) (out []Finding) {
+		chosen, err := filter.Parse(text, noon, nil)
+		if err != nil {
+			t.Fatalf("%q: %v", text, err)
+		}
+		found, _ := FindKinds(log, all(log), nobody, chosen)
+		for _, f := range found {
+			if f.Kind == OtherBot {
+				out = append(out, f)
+			}
+		}
+		return out
+	}
+	got := bots("")
+	if len(got) != 2 || got[0].Who != "BigExampleBot" || got[0].SmallBot || got[1].Who != "12 bots" || !got[1].SmallBot ||
+		got[1].Reason != "small bots, under 100 requests each: 12 bots, 60 requests from 4 addresses" || got[1].Addresses != 4 ||
+		got[1].Filter != SmallBotsWord || got[1].Many != 12 || got[1].Score != score(OtherBot, 5, false) {
+		t.Errorf("the bots: %+v", got)
+	}
+	for text, want := range map[string]int{
+		"kind:small-bots": SmallScans + 2, "kind:other-bot": 2, "-kind:small-bots": 1, "kind:small-bots,other-bot": 2,
+		"kind:*bot*": 2, "kind:small-bots -kind:other-bot": 0,
+	} {
+		if got := bots(text); len(got) != want {
+			t.Errorf("%q: %d bots, not %d: %+v", text, len(got), want, got)
+		}
+	}
+	for _, f := range bots("kind:small-bots") {
+		if !f.SmallBot || f.Requests != 5 || !strings.HasPrefix(f.Filter, "ua:Example") {
+			t.Errorf("kind:small-bots: %+v", f)
+		}
+	}
+	// Fewer than SmallScans are a line each.
+	if got := find(OtherBot, sorted(records[:5*(SmallScans-1)])...); len(got) != SmallScans-1 {
+		t.Errorf("nine: %d", len(got))
 	}
 }

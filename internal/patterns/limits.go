@@ -19,6 +19,7 @@ type limits struct {
 	longRequests           int
 	addressHostMin         int
 	smallScan, smallScans  int
+	smallBot               int
 
 	scrapePages                   int
 	scrapeAssets, scrapeReferrers float64
@@ -28,6 +29,7 @@ type limits struct {
 	burstFactor, burstOthers      float64
 	burstGap                      time.Duration
 	burstAddresses                int
+	burstDayGap                   time.Duration
 	overRequests                  int
 	overFactor                    float64
 	overBad                       int
@@ -45,11 +47,11 @@ var defaults = limits{
 	refusedRequests: RefusedRequests, refusedShare: RefusedShare,
 	loginPosts: LoginPosts, loginShare: LoginShare,
 	together: Together, togetherAttacks: TogetherAttacks, agentCount: AgentCount, agentRequests: AgentRequests,
-	longRequests: LongRequests, addressHostMin: AddressHostMin, smallScan: SmallScan, smallScans: SmallScans,
+	longRequests: LongRequests, addressHostMin: AddressHostMin, smallScan: SmallScan, smallScans: SmallScans, smallBot: SmallBot,
 
 	scrapePages: ScrapePages, scrapeAssets: ScrapeAssets, scrapeReferrers: ScrapeReferrers, scrapeTime: ScrapeTime,
 	scrapeSpread: ScrapeSpread, burstRequests: BurstRequests, burstFactor: BurstFactor, burstOthers: BurstOthers,
-	burstGap: BurstGap, burstAddresses: BurstAddresses,
+	burstGap: BurstGap, burstAddresses: BurstAddresses, burstDayGap: BurstDayGap,
 	overRequests: OverRequests, overFactor: OverFactor, overBad: OverBad, overShare: OverShare,
 	quietUsual: QuietUsual, quietShare: QuietShare,
 	providerTogether: ProviderTogether, providerWindow: ProviderWindow, providerFactor: ProviderFactor,

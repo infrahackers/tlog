@@ -47,7 +47,7 @@ you run it as root. Take it from a release's tag, not from main, so that what ru
 any release's script installs the latest release unless it's given a version:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/infrahackers/tlog/v0.20.0/install-tlog.sh
+curl -fsSLO https://raw.githubusercontent.com/infrahackers/tlog/v0.21.0/install-tlog.sh
 sudo sh install-tlog.sh                       # the latest release, to /usr/local/bin/tlog
 sudo sh install-tlog.sh v0.7.0                # that release
 sudo sh install-tlog.sh --countries           # the latest release and this month's country database
@@ -353,8 +353,8 @@ few of its values in the requests that are shown now. You can type the words, pi
 - Status, Host, Path, Client, Country (with a country database), Provider (with an ASN database), Method, Agent,
   Referrer and Route (when the log has routes) list their most common values in what is shown, with how many requests each has. They are counted
   in the background, at most the 200 most common.
-- Time has `since:` and `until:` with 1h, 24h, today and 7d; Slow has 1s and 5s; Kind has the kinds of Patterns
-  and `small-scans` (it is about the findings, not the requests).
+- Time has `since:` and `until:` with 1h, 24h, today and 7d; Slow has 1s and 5s; Kind has the kinds of Patterns,
+  `small-scans` and `small-bots` (it is about the findings, not the requests).
 - Typing narrows the list. What you typed is also in it as a value of your own, marked "as typed": a pattern
   (`shop.*`, `/wp-*`), a network (`203.0.113.0/24`), a list (`4xx,5xx`), a time (`2h`). A value that can't be used
   says why.
@@ -460,13 +460,16 @@ The filter word `kind:` chooses kinds of findings, in the tab and in `tlog patte
 | `kind:scanner kind:scraper` | Nothing: all words have to match, and a finding has one kind. Use the comma. |
 | `kind:small-scans` | The [small scanners](#the-kinds) a line each, where there are so many that they are one line otherwise. |
 | `-kind:small-scans` | All but the small scanners: the line for them, or each of them, is left out. |
+| `kind:small-bots` | The [small bots](#the-kinds) a line each: other bots with fewer than 100 requests, where there are so many that they are one line otherwise. |
+| `-kind:small-bots` | All but the small bots. |
 
 - A kind that doesn't exist is an error that lists the kinds.
 - On the command line, write `kind:login-attempts`. A shell takes the double quotes of `-f kind:"login attempts"`
   away, so tlog gets two words; it says so, with the way to write it.
 - `small scans` is not a kind but a name for some of the scanners: they are scanners, and `kind:scanner` shows them
   too, as one line when there are many. Only a word that asks for the small scans and not for every scanner (so
-  `kind:small-scans`, not `kind:scanner,small-scans` or `kind:s*`) shows them a line each.
+  `kind:small-scans`, not `kind:scanner,small-scans` or `kind:s*`) shows them a line each. `small bots` is the
+  same for some of the other bots: `kind:small-bots` shows them a line each, `kind:other-bot` in their one line.
 - `kind:` doesn't choose requests. The findings are still looked for in all the requests of the rest of the filter.
   Requests, Summary and Group by don't change with it, and say so in the line with the counts.
 - The tab says how many findings it shows: "5 of 24 findings, kind:scanner".
@@ -488,7 +491,7 @@ The weight is what the score starts from; see [The score](#the-score).
 | overload | 8 | A host with far more requests, 5xx or slow answers in an hour than is usual for it. |
 | scan tool | 8 | The agent is that of a program made to scan. |
 | scraper | 7 | A client that reads 100 or more different pages at a steady pace, without assets and mostly without a referrer. |
-| burst | 6 | A client or network with 60 or more requests in one minute, far above its usual; a network whose addresses have their bursts within minutes of each other, or with 20 or more addresses in one minute; with an ASN database, a provider whose addresses each have a burst in the same hour. |
+| burst | 6 | A client or network with 60 or more requests in one minute, far above its usual; a network whose addresses have their bursts within minutes of each other, or with 20 or more addresses in one minute; with an ASN database, a provider whose addresses each have a burst in the same hour. A network's bursts within a day are one finding. |
 | quiet | 6 | A host that got a tenth or less of what is usual for it in an hour. |
 | many agents | 5 | One address with 10 or more different agents in one hour, and on average at most 5 requests with each in it. |
 | odd method | 5 | A method that sites rarely use, such as CONNECT, PROPFIND or TRACE. |
@@ -501,6 +504,8 @@ The weight is what the score starts from; see [The score](#the-score).
 | address as host | 3 | 10 or more requests to an address in place of a site's name. |
 | search crawler | 2 | An agent that names itself as a search engine's crawler. |
 | other bot | 2 | Any other agent that calls itself a bot, a crawler or a spider, or has a URL in it. |
+| link preview | 2 | An agent that names itself as what a chat app or a social network fetches a shared link with, to show a preview of it. |
+| monitor | 1 | An agent that names itself as an uptime monitoring service. |
 | old browser | 2 | The agent of a browser that has been out of use for years. |
 | refused | 2 | One finding for all addresses that aren't scanners and had 15 or more requests refused (403, 429 or 444), more than half of theirs. |
 
@@ -541,10 +546,17 @@ The details per kind:
   Enter on one of those shows its requests as for any scanner. `tlog patterns -f kind:small-scans` prints them so.
   `-kind:small-scans` leaves them out. A filter such as `status:4xx` or `path:/.env` finds their requests among the
   others.
+- **small bots.** A busy server gets a long tail of hundreds of other bots, each with a few to a few hundred
+  requests: on one server they were most of the findings, each a line that says next to nothing. An other bot with
+  fewer than 100 requests (a score under 6) is a small one, and when there are 10 or more they are one other bot
+  line: `1,180 bots  small bots, under 100 requests each: 1,180 bots, 23,412 requests from 1,377 addresses`. It
+  scores as the largest of them. As for the small scans, Enter on it adds `kind:small-bots` and stays in Patterns,
+  which lists them a line each; `-kind:small-bots` leaves them out. Link previews, monitors and the known crawlers
+  are kinds of their own and never small bots.
 - **refused.** Rate limits (429) and blocks (403, 444) make a crawler look like a scanner: nearly all its requests
   get a 4xx. A client that isn't a scanner, with 15 or more requests refused that are more than half of its
   requests, is counted in one refused finding: how many addresses, their requests, and the refused ones by status.
-  Its weight is the lowest, as refusing them is what was asked for. Enter shows all refused requests
+  Its weight is low, as refusing them is what was asked for. Enter shows all refused requests
   (`status:403,429,444`). Attack paths count for a scanner whatever the answer, a 403 too; probe paths that were
   refused don't, for a client that is refused more than half of its requests.
 - **login attempts.** Login pages are paths such as `/login`, `/wp-login.php`, `/xmlrpc.php` and `/api/auth`. A POST
@@ -570,7 +582,11 @@ The details per kind:
   A client that names itself as a crawler isn't listed again as a scraper: it has its own line.
 - **burst.** 60 or more requests in one minute, and 10 times the client's average in its other minutes; it needs 5
   other minutes. A client that is only there for a moment is compared with the others: 20 times the busiest minute
-  of the client in the middle, when there are 20 clients with 10 requests or more.
+  of the client in the middle, when there are 20 clients with 10 requests or more. When one agent that is
+  recognised (a crawler, a link preview, a monitor, a script or a tool, by the name its own line has) made 80 % or
+  more of a burst's requests, the why ends with it: `40 addresses in 1 min, with 900 requests, … ·
+  facebookexternalhit`. So also for a network's bursts, those of a day and a provider's. A browser's agent isn't
+  named: anyone can send it, and it says nothing.
 - **many agents.** An agent that's made up anew for each request comes by the tens in seconds to minutes; the
   address of a proxy, a link preview fetcher or a carrier's NAT has as many over days. So the agents are counted
   per hour: in the hour with the most of them (from any minute on, not a clock hour), with the requests of that
@@ -578,6 +594,13 @@ The details per kind:
   min`); one that was there longer says that it's its busiest hour (`… in its busiest hour (11 min), of 2,090
   requests in 22 h`), and Enter shows that hour, with `since:` and `until:`.
 - **crawlers and bots.** Counted per name, over all their addresses. The known names are in a list; see below.
+- **link previews.** What a chat app or a social network fetches when someone shares a link, to show its title and
+  picture: `facebookexternalhit`, `Twitterbot`, `LinkedInBot`, `Slackbot`, `Discordbot`, `TelegramBot`,
+  `WhatsApp`, `SkypeUriPreview`, `redditbot`. Harmless, and worth seeing: a link that is shared widely brings them
+  by the tens of addresses in a minute, which can be a burst too. Weight 2, as the other bots they were before.
+- **monitors.** Services that check that a site answers: `UptimeRobot`, `Pingdom`, `StatusCake`, `Site24x7`,
+  `GoogleStackdriverMonitoring-UptimeChecks`, `NewRelicPinger`, `Uptime-Kuma`, `HetrixTools`, `Freshping`. Mostly
+  one that the site's owner set up, asking for the same few paths all day: the lowest weight, 1.
 
 **Networks.** When 3 or more addresses of one network (a /24, or a /48 for IPv6) each scan or try logins, the
 network is the finding, with their numbers added up. When each of them asks for attack paths, 2 are enough:
@@ -595,6 +618,15 @@ scrapers, when each address reads 20 pages or more that way. Bursts of a network
   proxies send a request each from tens of addresses of one /24 in the same minute, which no count of requests
   shows. A network that's only there for a moment is compared with the others: 20 times the most addresses in a
   minute of the network in the middle, when there are 20 networks with 10 requests or more.
+
+A network's bursts within a day are one finding too, where they aren't one already: those of single addresses, of
+the network, and for a wider range with a burst those of the networks and addresses in it, each at most 12 hours
+after the one before and within a day of the first. A /24 with a burst of three addresses and four bursts of single
+addresses hours apart in one night is one line: `203.0.113.0/24  5 bursts between 23:02 and 05:58, 2,600 requests
+in their minutes, the biggest 1,200`. Twelve hours keep the bursts of one night together, and those of the next
+night, seventeen hours later, apart. It scores by its biggest burst, as a network does, not by them all: a network
+that is busy all day doesn't outrank a real burst. Enter shows the network from the first burst to the end of the
+last, with its other requests of that time too.
 
 **Wider ranges.** A scanner with addresses all over a provider's range has one or two in each /24, and none of
 them does enough to be a finding. So scanners, login attempts and scrapers are looked for a step wider too: in a
@@ -626,10 +658,16 @@ findings about single addresses of one provider that are each a scanner (without
 a burst, and that aren't in a network's finding already, are one finding when:
 
 - 10 or more of them start within an hour of the first: a large provider has a few unrelated scanners in any
-  hour, and 10 is where small scanners are one line too. A window and not a gap, as a provider with scanners all
-  day would otherwise chain them into one.
-- That's 5 times the provider's usual: as many of its scanners (or bursts) per hour in the rest of what is looked
-  at. A provider with ten unrelated scanners in many of its hours has no campaign.
+  hour, and 10 is where small scanners are one line too. A window and not a gap to begin with, as a provider with
+  scanners all day would otherwise chain them into one.
+- Once begun, it goes on as long as the next address that is in such an hour starts at most an hour after the one
+  before: a campaign of three hours is one line (`within 2 h 55 min`), not one for each hour. Addresses in between
+  that are in no such hour, a large provider's unrelated scanners, aren't in it.
+- That's 5 times the provider's usual: the median of its scanners (or bursts) per hour in the other hours of what
+  is looked at, and at least 1. A provider with ten unrelated scanners in many of its hours has no campaign. The
+  median, as for an overload, so that a campaign doesn't raise its own usual: after an evening campaign, a
+  provider with none in most of its hours still has a usual of 1, and its ten in a morning hour are a campaign
+  too.
 
 Who is the provider, and the why says how many addresses in how many networks, with what each did:
 `AS64496 Example Cloud  121 addresses in 121 networks: scanners, 3–7 attack paths each, none answered with a 2xx,
@@ -669,7 +707,8 @@ that seems to answer everything with a 2xx (see scanner). The score ranks the fi
 
 "How much" is: for a scanner its 4xx (but 401, 407, 408, 429 and 499) and no-route requests, plus three for each
 request for an attack path or a probe path that counts; the failed logins; the pages of a scraper; the requests in a
-burst's minute (for a network or a provider: of all its addresses together) or an overloaded hour (or its 5xx or
+burst's minute (for a network or a provider: of all its addresses together; for a network's bursts of a day: those of
+its biggest burst) or an overloaded hour (or its 5xx or
 slow answers); the requests a quiet host is short of; the
 different agents of many agents in their busiest hour; the requests of the others.
 
@@ -701,7 +740,7 @@ These are rules of thumb on what is in the log, and they can be wrong both ways:
   up to the end of the log is only seen while other hosts still get requests.
 
 The lists are in `internal/patterns`: `agents.go` for the agents and `paths.go` for the paths, a line each. The
-thresholds are constants in `patterns.go`, `rates.go` and `campaigns.go`.
+thresholds are constants in `patterns.go`, `rates.go`, `burstdays.go` and `campaigns.go`.
 
 ### Measuring the thresholds
 
@@ -761,11 +800,12 @@ QuietShare = 0.1, at most
 ```
 
 A range such as `5–6` has its lower end in it for a threshold of at least, and its upper end for one of at most.
-Each threshold counts the findings of its kind, the small scanners a line each; the refused ones count the
-addresses in the refused finding, `Together` and `TogetherAttacks` the findings about networks, `ProviderTogether`,
-`ProviderWindow` and `ProviderFactor` the findings about providers' campaigns, and `SmallScan` and `SmallScans` the
-scanner lines as they're printed. The day counts take the days of a finding's clients (or agent, method or host),
-also their requests that aren't part of the finding.
+Each threshold counts the findings of its kind, the small scanners and the small bots a line each; the refused ones
+count the addresses in the refused finding, `Together` and `TogetherAttacks` the findings about networks,
+`ProviderTogether`, `ProviderWindow` and `ProviderFactor` the findings about providers' campaigns, `BurstDayGap` the
+burst findings, `SmallScan` and `SmallScans` the scanner lines as they're printed, and `SmallBot` the other bot lines.
+The day counts take the days of a finding's clients (or agent, method or host), also their requests that aren't part
+of the finding.
 
 ## Countries
 
@@ -920,6 +960,8 @@ tlog patterns -f 'kind:small-scans' --limit 0                     # all the smal
 ```sh
 tlog top agent -f 'ua:bot since:24h'                              # which bots, and how much
 tlog patterns -f 'kind:*crawler'                                  # the crawlers, a line each
+tlog patterns -f 'kind:small-bots' --limit 0                      # the long tail of bots, a line each
+tlog patterns -f 'kind:link-preview,monitor'                      # link previews and uptime checks
 tlog top host -f 'ua:~(GPTBot|ClaudeBot)'                         # the sites these crawlers read most (a regex)
 tlog top agent -f 'ua:~^(curl|python|go-http|wget)'               # scripts and tools
 ```

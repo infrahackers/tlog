@@ -49,7 +49,7 @@ func TestPatterns(t *testing.T) {
 	if s := screen(m); !strings.Contains(s, "Rules of thumb") || !strings.Contains(s, "old browser") || strings.Contains(s, "login attempts") {
 		t.Errorf("the end of the kinds:\n%s", s)
 	}
-	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 50} })
+	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 60} })
 	if s := screen(m); !strings.Contains(s, "Rules of thumb") || !strings.Contains(s, "login attempts") || !strings.Contains(s, "Kinds of findings") {
 		t.Errorf("the kinds in a high window:\n%s", s)
 	}

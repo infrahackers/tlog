@@ -41,6 +41,8 @@ const (
 	SEOCrawler
 	SearchCrawler
 	OtherBot
+	LinkPreview
+	Monitor
 	Script
 	NoAgentKind
 	OldBrowserKind
@@ -71,7 +73,7 @@ var Kinds = [kinds]About{
 	Burst: {"burst", 6, "a client, or the addresses of a network together, with far more requests in one minute" +
 		" than in its other minutes, or than other clients ever have; addresses of a network with a burst each," +
 		" within minutes, are one; so are tens of a network's addresses in one minute, and with an ASN database a" +
-		" provider's addresses with a burst each in the same hour"},
+		" provider's addresses with a burst each in the same hour; and a network's bursts within a day"},
 	Quiet: {"quiet", 6, "a host that's usually busy in an hour and got next to nothing: it may be down, or" +
 		" unreachable"},
 	ScanTool: {"scan tool", 8, "the agent is that of a program made to look for weak spots"},
@@ -86,9 +88,13 @@ var Kinds = [kinds]About{
 	SEOCrawler: {"SEO crawler", 3, "names itself as a crawler of a service that maps links and ranks sites"},
 	Script: {"script", 3, "the agent of a library or a command-line tool: a script, honest (a health check, an API" +
 		" client) or not"},
-	NoAgentKind:    {"no agent", 3, "requests without a user agent, which no browser sends"},
-	SearchCrawler:  {"search crawler", 2, "names itself as a search engine's crawler; anyone can send that name"},
-	OtherBot:       {"other bot", 2, "calls itself a bot, a crawler or a spider, or has a URL in its agent"},
+	NoAgentKind:   {"no agent", 3, "requests without a user agent, which no browser sends"},
+	SearchCrawler: {"search crawler", 2, "names itself as a search engine's crawler; anyone can send that name"},
+	OtherBot:      {"other bot", 2, "calls itself a bot, a crawler or a spider, or has a URL in its agent"},
+	LinkPreview: {"link preview", 2, "names itself as the fetcher of a chat app or a social network that shows a" +
+		" preview of a link that was shared; a link shared widely brings them in bursts"},
+	Monitor: {"monitor", 1, "names itself as an uptime or synthetic monitoring service that checks that a site" +
+		" answers: mostly one that the site's owner set up"},
 	OldBrowserKind: {"old browser", 2, "the agent of a browser from years ago: mostly scripts with a copied agent"},
 	Refused: {"refused", 2, "addresses whose requests were mostly refused (403, 429 or nginx's 444) and that aren't" +
 		" scanners: blocked or slowed down, which is what was asked for; all of them in one finding"},
@@ -144,6 +150,15 @@ const (
 	// own: they're scanners, and kind:scanner shows them too, in the one line.
 	SmallScansName = "small scans"
 	SmallScansWord = "kind:small-scans"
+	// A small bot is an other bot with fewer than SmallBot requests. When there are SmallScans or more, they're one
+	// finding together, as the small scans are: a busy server gets a long tail of hundreds of bots with a few to a
+	// few hundred requests each, of which each is a line that says next to nothing. Below SmallBot an other bot
+	// scores under 6; with 100 and more it's seen a lot, and stays a line of its own. kind:small-bots shows them a
+	// line each, and -kind:small-bots leaves them out; they're other bots, and kind:other-bot shows them too, in
+	// the one line.
+	SmallBot      = 100
+	SmallBotsName = "small bots"
+	SmallBotsWord = "kind:small-bots"
 	// TogetherBonus is how much more a finding about a network scores than one about a single address.
 	TogetherBonus = 1.2
 	// ServedBonus is how many times a scanner scores when a host answered one of its attack paths with a 2xx (and
@@ -167,14 +182,18 @@ type Finding struct {
 	Last      int64
 	Filter    string // the filter words that show the requests behind it; added to the filter they were found in
 	// Small is a small scanner, or the one line for many of them: what kind:small-scans asks for. The one line's
-	// Filter is that word, as no filter can name thousands of addresses.
-	Small bool
+	// Filter is that word, as no filter can name thousands of addresses. SmallBot is the same for the small bots
+	// (kind:small-bots).
+	Small, SmallBot bool
+	Many            int // for the one line of many small ones: how many it has
 
-	size        int     // what a scanner scores by: its misses plus three for each hit
-	served      int     // a scanner's attack paths that were answered with a 2xx
-	attackPaths int     // a scanner's different attack paths
-	campaign    bool    // about a provider's campaign: see campaigns
-	src         *source // whose requests it's about, for --measure; nil otherwise
+	size        int                 // what a scanner scores by: its misses plus three for each hit
+	served      int                 // a scanner's attack paths that were answered with a 2xx
+	attackPaths int                 // a scanner's different attack paths
+	campaign    bool                // about a provider's campaign: see campaigns
+	clients     map[uint32]struct{} // an other bot's, for the one line of the small bots; nil once it's folded
+	agents      map[uint32]int      // a burst's requests by the group of their agent, for its why; nil once it's found
+	src         *source             // whose requests it's about, for --measure; nil otherwise
 }
 
 // Why is the reason, with the provider after it when there's one: where it comes from helps to judge it.
@@ -190,6 +209,9 @@ func (f *Finding) Why() string {
 func (f *Finding) Names() []string {
 	if f.Small {
 		return []string{f.Kind.String(), SmallScansName}
+	}
+	if f.SmallBot {
+		return []string{f.Kind.String(), SmallBotsName}
 	}
 	return []string{f.Kind.String()}
 }
@@ -371,7 +393,7 @@ func missing(status uint16) bool {
 // Like the summary it counts per different text, and asks what a path or an agent is once for each different one.
 // Different paths per client are only counted, in a second round, for the clients that may be scanners.
 func Find(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
-	found, _ := findAll(log, view, isHome, nil, false)
+	found, _ := findAll(log, view, isHome, nil, unfolding{})
 	return found[:min(len(found), Limit)]
 }
 
@@ -408,11 +430,15 @@ func FindUpTo(log *logs.Log, view []uint32, isHome func(string) bool, chosen *fi
 // asked. It's asked from the goroutine that Find is called in.
 //
 // Many small scanners are one finding, unless the filter asks for the small scans by name and not for all
-// scanners (kind:small-scans, not kind:scanner): then they're a finding each, whose filter shows its requests.
+// scanners (kind:small-scans, not kind:scanner): then they're a finding each, whose filter shows its requests. The
+// same for the small bots (kind:small-bots, not kind:other-bot).
 func FindWatched(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter, limit int,
 	report func(Progress), carryOn func() bool) (found []Finding, counts Counts, ok bool) {
 	p := newProgress(report, carryOn, len(view))
-	unfold := chosen != nil && chosen.Asks(SmallScansName) && !chosen.Asks(Scanner.String())
+	unfold := unfolding{
+		scans: chosen != nil && chosen.Asks(SmallScansName) && !chosen.Asks(Scanner.String()),
+		bots:  chosen != nil && chosen.Asks(SmallBotsName) && !chosen.Asks(OtherBot.String()),
+	}
 	if found, ok = findAll(log, view, isHome, p, unfold); !ok {
 		return nil, Counts{}, false
 	}
@@ -432,7 +458,7 @@ func init() {
 	for _, kind := range Kinds[1:] {
 		filter.Kinds = append(filter.Kinds, kind.Name)
 	}
-	filter.Kinds = append(filter.Kinds, SmallScansName)
+	filter.Kinds = append(filter.Kinds, SmallScansName, SmallBotsName)
 }
 
 // hit reports whether a request for an attack or a probe path counts for a scanner. An attack path always does,
@@ -506,4 +532,18 @@ func textHash(text string) uint64 {
 		h = (h ^ uint64(text[i])) * 1099511628211
 	}
 	return h
+}
+
+// tookLong is Took with the minutes after the hours, from 2 h to 2 days: 3 h 10 min. A campaign that went on for
+// hours is told more exactly than in hours.
+func tookLong(nanoseconds int64) string {
+	d := time.Duration(nanoseconds)
+	if d < 2*time.Hour || d >= 48*time.Hour {
+		return Took(nanoseconds)
+	}
+	h, m := int(d.Hours()), int(d.Minutes())%60
+	if m == 0 {
+		return fmt.Sprintf("%d h", h)
+	}
+	return fmt.Sprintf("%d h %d min", h, m)
 }

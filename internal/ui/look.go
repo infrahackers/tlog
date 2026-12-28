@@ -55,7 +55,7 @@ func (l look) kind(kind patterns.Kind) lipgloss.Style {
 	switch kind {
 	case patterns.Scanner, patterns.Logins, patterns.ScanTool, patterns.Overload, patterns.Scraper, patterns.Quiet:
 		return l.red
-	case patterns.AICrawler, patterns.SEOCrawler, patterns.SearchCrawler, patterns.OtherBot:
+	case patterns.AICrawler, patterns.SEOCrawler, patterns.SearchCrawler, patterns.OtherBot, patterns.LinkPreview, patterns.Monitor:
 		return l.blue
 	}
 	return l.yellow

@@ -13,11 +13,12 @@ import (
 	"github.com/infrahackers/tlog/internal/logs"
 )
 
-// withoutSource leaves out what only --measure keeps, to compare findings with those of Find.
+// withoutSource leaves out what only --measure keeps, and what only fold needs, to compare findings with those of
+// Find.
 func withoutSource(found []Finding) []Finding {
 	out := slices.Clone(found)
 	for i := range out {
-		out[i].src = nil
+		out[i].src, out[i].clients, out[i].agents = nil, nil, nil
 	}
 	return out
 }
@@ -26,7 +27,7 @@ func withoutSource(found []Finding) []Finding {
 func TestLooseFindsTheSame(t *testing.T) {
 	scanners := logOf(t, Scanners(noon, 400))
 	for name, log := range map[string]*logs.Log{"demo": demoLog(), "scanners": scanners, "many paths": manyPaths()} {
-		want, _ := findAll(log, all(log), nobody, nil, false)
+		want, _ := findAll(log, all(log), nobody, nil, unfolding{})
 		j, ok := newJudge(log, all(log), nobody, nil, true)
 		if !ok {
 			t.Fatal("stopped")
@@ -41,7 +42,7 @@ func TestLooseFindsTheSame(t *testing.T) {
 		again, _ := j.judge(&defaults, nil)
 		again = fold(again, &defaults)
 		sortFindings(again)
-		if fmt.Sprint(again) != fmt.Sprint(want) {
+		if fmt.Sprint(withoutSource(again)) != fmt.Sprint(want) {
 			t.Errorf("%s: again finds\n%v", name, again)
 		}
 	}
