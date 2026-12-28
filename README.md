@@ -1089,13 +1089,13 @@ tlog keeps the requests in memory (the browser and `tlog patterns`; `tlog summar
 them), and a log server often has little to spare. So there is a limit, and tlog asks
 before it goes past it. What it does to need little is in [How tlog keeps memory low](#how-tlog-keeps-memory-low).
 
-**The limit** is half of the memory that is available when tlog starts, and 512 MB at most. It is about all the
+**The limit** is half of the memory that is available when tlog starts, and 1 GB at most. It is about all the
 memory that the tlog process takes, not only the requests it keeps.
 
 - On Linux, available is `MemAvailable` of `/proc/meminfo` (not `MemFree`). In a container or a systemd unit with a
   memory limit (control groups version 2, `memory.max`), what that limit leaves counts when it is less.
 - On macOS there is no such figure to rely on, so it is half of the memory the machine has.
-- When neither can be read, it is 512 MB.
+- When neither can be read, it is 1 GB.
 - `--max-memory SIZE` or `TLOG_MAX_MEMORY` sets it yourself, and then nothing is measured: `512M`, `2G`, `1.5G`
   (K, M, G and T are steps of 1024), or a number of bytes. `0` means no limit.
 
@@ -1228,7 +1228,7 @@ memory, byte for byte, on top of the requests. A file is cheaper than a pipe the
 - While reading: what Go's runtime has of the system (`runtime/metrics`: the total, less what it gave back),
   looked at every 100 ms and after every 4 MB of lines.
 - The runtime is told as well (`debug.SetMemoryLimit`), and collects harder near it.
-- The default is the lower of 512 MB and half of what is available: on Linux `MemAvailable`, or what a control
+- The default is the lower of 1 GB and half of what is available: on Linux `MemAvailable`, or what a control
   group (version 2) leaves when that is less; on macOS half of all the memory.
 
 **Counting while reading.** `tlog summary` and `tlog top` only need totals, so they count the requests as they

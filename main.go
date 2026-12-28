@@ -77,7 +77,7 @@ Options:
     --max-memory SIZE   how much memory tlog, the whole process, may take before it asks, such as 512M, 2G or
                         1.5G; 0 for no limit
                         (TLOG_MAX_MEMORY). Without it: half of the memory that's available when tlog starts
-                        (on macOS: half of what the machine has), and 512 MB at most.
+                        (on macOS: half of what the machine has), and 1 GB at most.
     -v, --version       the version
 
 tlog summary and tlog top count the requests while reading and keep none, so they take far less memory than the
