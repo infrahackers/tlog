@@ -501,6 +501,8 @@ The weight is what the score starts from; see [The score](#the-score).
 | address as host | 3 | 10 or more requests to an address in place of a site's name. |
 | search crawler | 2 | An agent that names itself as a search engine's crawler. |
 | other bot | 2 | Any other agent that calls itself a bot, a crawler or a spider, or has a URL in it. |
+| link preview | 2 | An agent that names itself as what a chat app or a social network fetches a shared link with, to show a preview of it. |
+| monitor | 1 | An agent that names itself as an uptime monitoring service. |
 | old browser | 2 | The agent of a browser that has been out of use for years. |
 | refused | 2 | One finding for all addresses that aren't scanners and had 15 or more requests refused (403, 429 or 444), more than half of theirs. |
 
@@ -544,7 +546,7 @@ The details per kind:
 - **refused.** Rate limits (429) and blocks (403, 444) make a crawler look like a scanner: nearly all its requests
   get a 4xx. A client that isn't a scanner, with 15 or more requests refused that are more than half of its
   requests, is counted in one refused finding: how many addresses, their requests, and the refused ones by status.
-  Its weight is the lowest, as refusing them is what was asked for. Enter shows all refused requests
+  Its weight is low, as refusing them is what was asked for. Enter shows all refused requests
   (`status:403,429,444`). Attack paths count for a scanner whatever the answer, a 403 too; probe paths that were
   refused don't, for a client that is refused more than half of its requests.
 - **login attempts.** Login pages are paths such as `/login`, `/wp-login.php`, `/xmlrpc.php` and `/api/auth`. A POST
@@ -578,6 +580,13 @@ The details per kind:
   min`); one that was there longer says that it's its busiest hour (`… in its busiest hour (11 min), of 2,090
   requests in 22 h`), and Enter shows that hour, with `since:` and `until:`.
 - **crawlers and bots.** Counted per name, over all their addresses. The known names are in a list; see below.
+- **link previews.** What a chat app or a social network fetches when someone shares a link, to show its title and
+  picture: `facebookexternalhit`, `Twitterbot`, `LinkedInBot`, `Slackbot`, `Discordbot`, `TelegramBot`,
+  `WhatsApp`, `SkypeUriPreview`, `redditbot`. Harmless, and worth seeing: a link that is shared widely brings them
+  by the tens of addresses in a minute, which can be a burst too. Weight 2, as the other bots they were before.
+- **monitors.** Services that check that a site answers: `UptimeRobot`, `Pingdom`, `StatusCake`, `Site24x7`,
+  `GoogleStackdriverMonitoring-UptimeChecks`, `NewRelicPinger`, `Uptime-Kuma`, `HetrixTools`, `Freshping`. Mostly
+  one that the site's owner set up, asking for the same few paths all day: the lowest weight, 1.
 
 **Networks.** When 3 or more addresses of one network (a /24, or a /48 for IPv6) each scan or try logins, the
 network is the finding, with their numbers added up. When each of them asks for attack paths, 2 are enough:

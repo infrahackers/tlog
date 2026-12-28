@@ -319,7 +319,7 @@ func (f *firstRound) agent(r *logs.Request, c *client) {
 		c.group = g
 		group.clients[r.Client] = struct{}{}
 		switch group.kind {
-		case AICrawler, SEOCrawler, SearchCrawler, OtherBot:
+		case AICrawler, SEOCrawler, SearchCrawler, OtherBot, LinkPreview, Monitor:
 			c.crawler = true
 		}
 	}

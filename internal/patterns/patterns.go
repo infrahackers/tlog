@@ -41,6 +41,8 @@ const (
 	SEOCrawler
 	SearchCrawler
 	OtherBot
+	LinkPreview
+	Monitor
 	Script
 	NoAgentKind
 	OldBrowserKind
@@ -86,9 +88,13 @@ var Kinds = [kinds]About{
 	SEOCrawler: {"SEO crawler", 3, "names itself as a crawler of a service that maps links and ranks sites"},
 	Script: {"script", 3, "the agent of a library or a command-line tool: a script, honest (a health check, an API" +
 		" client) or not"},
-	NoAgentKind:    {"no agent", 3, "requests without a user agent, which no browser sends"},
-	SearchCrawler:  {"search crawler", 2, "names itself as a search engine's crawler; anyone can send that name"},
-	OtherBot:       {"other bot", 2, "calls itself a bot, a crawler or a spider, or has a URL in its agent"},
+	NoAgentKind:   {"no agent", 3, "requests without a user agent, which no browser sends"},
+	SearchCrawler: {"search crawler", 2, "names itself as a search engine's crawler; anyone can send that name"},
+	OtherBot:      {"other bot", 2, "calls itself a bot, a crawler or a spider, or has a URL in its agent"},
+	LinkPreview: {"link preview", 2, "names itself as the fetcher of a chat app or a social network that shows a" +
+		" preview of a link that was shared; a link shared widely brings them in bursts"},
+	Monitor: {"monitor", 1, "names itself as an uptime or synthetic monitoring service that checks that a site" +
+		" answers: mostly one that the site's owner set up"},
 	OldBrowserKind: {"old browser", 2, "the agent of a browser from years ago: mostly scripts with a copied agent"},
 	Refused: {"refused", 2, "addresses whose requests were mostly refused (403, 429 or nginx's 444) and that aren't" +
 		" scanners: blocked or slowed down, which is what was asked for; all of them in one finding"},
