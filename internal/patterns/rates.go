@@ -24,14 +24,15 @@ import (
 const (
 	// A scraper: this many different pages, with at most this share of assets next to them and of pages with a
 	// referrer, for at least this long, at a steady pace: the spread of the time between two pages (its standard
-	// deviation) is at most this many times its average. People read in fits and starts, which is a spread well
-	// over 1; a loop with a pause is far under it. A break of more than ScrapePause isn't counted as time between
-	// pages: a scraper that runs each night is as steady as one that runs once.
+	// deviation) is at most this many times its average. A loop with a fixed pause is far under 1, one with a
+	// random pause about 1, and people read in fits and starts. On busy servers the clients between 1 and 2 were
+	// scrapers too. A break of more than ScrapePause isn't counted as time between pages: a scraper that runs each
+	// night is as steady as one that runs once.
 	ScrapePages     = 100
 	ScrapeAssets    = 0.05
 	ScrapeReferrers = 0.2
 	ScrapeTime      = 5 * time.Minute
-	ScrapeSpread    = 1.0
+	ScrapeSpread    = 2.0
 	ScrapePause     = 10 * time.Minute
 	ScrapeMember    = 20 // pages of each address of a network that scrapes together
 	// A burst: this many requests in one minute, and this many times the average of its other minutes, of which

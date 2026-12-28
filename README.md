@@ -555,8 +555,10 @@ The details per kind:
   - 100 or more different pages;
   - assets next to them for at most 5 % of the pages, and a referrer on at most 20 %;
   - for 5 minutes or more. Breaks of over 10 minutes don't count;
-  - at a steady pace: the spread of the time between two pages is no more than its average. A person reads in fits
-    and starts.
+  - at a steady pace: the spread of the time between two pages (its standard deviation) is no more than twice its
+    average. A loop with a fixed pause is far under its average, one with a random pause about at it, and a person
+    reads in fits and starts. On busy servers the clients between once and twice their average were scrapers as
+    well.
 
   A client that names itself as a crawler isn't listed again as a scraper: it has its own line.
 - **burst.** 60 or more requests in one minute, and 10 times the client's average in its other minutes; it needs 5
