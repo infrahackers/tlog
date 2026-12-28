@@ -67,6 +67,8 @@ var Crawlers = []Agent{
 	{"PetalBot", AICrawler},
 	{"iaskspider", AICrawler},
 	{"Kangaroo Bot", AICrawler},
+	{"ExaSearchBot", AICrawler}, // and ExaSearchBot-Images: Exa's search for AI
+	{"exauser.crawler", AICrawler},
 
 	// Search engines.
 	{"Googlebot", SearchCrawler},
@@ -92,6 +94,8 @@ var Crawlers = []Agent{
 	{"Yeti/", SearchCrawler},
 	{"coccocbot", SearchCrawler},
 	{"Kagibot", SearchCrawler},
+	{"Bravebot", SearchCrawler},
+	{"YisouSpider", SearchCrawler},
 
 	// SEO: crawlers of services that map links and rank sites.
 	{"AhrefsBot", SEOCrawler},
