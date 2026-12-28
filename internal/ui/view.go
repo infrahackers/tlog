@@ -601,6 +601,10 @@ func (m *Model) groupsView() []string {
 	if network {
 		hint = " · g next field · + - wider, narrower · enter filters on it"
 	}
+	if m.groupsStop && m.groupsBy == by {
+		return append([]string{bold.Render(" Grouped by "+summary.FieldName(by)+" · stopped at the memory limit") + muted.Render(hint)},
+			m.stoppedView(grouping(by))...)
+	}
 	lines := []string{bold.Render(title) + muted.Render(hint)}
 	if m.groupsBy != by || m.groupsGen != m.gen {
 		return append(lines, "", "  grouping…")

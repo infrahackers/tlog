@@ -926,7 +926,13 @@ Good to know:
 - **`tlog patterns`** looks at the memory while it looks for patterns too, after reading, and asks the same:
   `c` continue without a limit, `q` quit; without a terminal it stops with exit status 1. Once it was agreed to
   go past the limit, it doesn't ask again. `tlog summary` and `tlog top` count while reading, so reading's
-  question covers them. The browser's Patterns tab and Group by aren't asked about yet.
+  question covers them.
+- **The browser's Patterns tab and Group by** look at it as well, every 16,384 requests, and past the limit ask
+  (`Looking for patterns has tlog at 460 MB of memory by now, …`): `c` continue, without a limit for this log;
+  `s` stop, `q` quit. After `s` the tab shows nothing of what was found so far, as findings or groups of part of
+  the requests aren't what all of them give, but says that it was stopped; coming back to the tab, or another
+  filter, tries again. Once it was agreed to go past the limit for a log, while reading it or after, nothing
+  about that log asks again, until it's read again.
 - The remedies: read less (`-f since:24h`, or `2` in the browser), or raise the limit (`--max-memory 2G`, or `0`).
 
 ### How tlog keeps memory low

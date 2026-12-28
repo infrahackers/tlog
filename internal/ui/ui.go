@@ -148,10 +148,11 @@ type (
 		matcher *filter.Matcher
 	}
 	groupedMsg struct {
-		gen   int
-		by    string
-		rows  []summary.Group
-		count int
+		gen     int
+		by      string
+		rows    []summary.Group
+		count   int
+		stopped bool // at the memory limit: no rows
 	}
 	lookingMsg struct { // how far looking for patterns is
 		gen, find int
@@ -159,10 +160,11 @@ type (
 		share     int // how much is done, in percents, or unknown
 	}
 	patternsMsg struct {
-		gen   int
-		find  int
-		found []patterns.Finding
-		all   patterns.Counts
+		gen     int
+		find    int
+		found   []patterns.Finding
+		all     patterns.Counts
+		stopped bool // at the memory limit: nothing found
 	}
 	chanMsg struct {
 		msg tea.Msg
@@ -202,6 +204,7 @@ type Model struct {
 	rangeIndex int
 	ask        *askMsg // the memory is asked about: its keys are the only ones
 	unlimited  bool    // it was agreed that this log may take more than the memory limit
+	watch      *guard  // the memory of the newest round of reading, and of what's done with its log
 	used       int64   // how much memory tlog takes, as the top bar says it
 	chosen     *filter.Filter
 	gen        int
@@ -227,6 +230,7 @@ type Model struct {
 	groupsGen   int // the filter the groups are for; -1 when there are none
 	groupsBy    string
 	groupList   list
+	groupsStop  bool // Group by was stopped at the memory limit
 	found       []patterns.Finding
 	foundGen    int    // the filter the findings are for; -1 when there are none
 	foundOf     int    // the filter that the findings that show were found for, counted from 1
@@ -235,6 +239,7 @@ type Model struct {
 	lookShare   int    // and in percents, or unknown
 	readShare   int    // how much of the log is read, in percents, or unknown
 	foundList   list
+	foundStop   bool // looking for patterns was stopped at the memory limit
 	foundAll    int  // how many findings there are of every kind, where kind: words show some
 	foundChosen int  // how many there are of the kinds that are shown: more than are in the list when it's cut
 	help        bool // the help shows, in place of the lists
@@ -353,6 +358,7 @@ func (m *Model) load() tea.Cmd {
 	applyLimit(m.cfg.Memory) // again, after a round that was let past it
 	ch := make(chan tea.Msg, 64)
 	watch := &guard{limit: m.cfg.Memory, load: id, ch: ch, ctx: ctx, noQuery: m.cfg.NoQueryString}
+	m.watch = watch
 	resolve, stdin, cache, noQuery := m.cfg.Inputs, m.cfg.Stdin, m.cfg.Cache, m.cfg.NoQueryString
 	go func() {
 		defer close(ch)
@@ -380,7 +386,7 @@ func (m *Model) load() tea.Cmd {
 			options.Over, options.Ask = watch.over, watch.stop
 		}
 		log, err := logs.Read(inputs, stdin, options)
-		ch <- loadedMsg{load: id, log: log, err: err, free: watch.free}
+		ch <- loadedMsg{load: id, log: log, err: err, free: watch.free.Load()}
 	}()
 	return wait(ch)
 }
@@ -436,28 +442,30 @@ func (m *Model) apply() tea.Cmd {
 func (m *Model) findPatterns() tea.Cmd {
 	m.foundGen = m.gen
 	m.findID++
-	m.looking = ""
+	m.looking, m.foundStop = "", false
 	gen, id, log, view, isHome, chosen := m.gen, m.findID, m.log, m.view, m.isHome, m.chosen
 	ch := make(chan tea.Msg, 16)
+	carryOn := m.watch.after(ch, "looking for patterns") // past the memory limit, it asks as reading does
 	go func() {
 		defer close(ch)
-		defer log.Reading()()
-		found, all := findKinds(log, view, isHome, chosen, func(p patterns.Progress) {
+		done := log.Reading()
+		found, all, ok := findKinds(log, view, isHome, chosen, func(p patterns.Progress) {
 			select { // how far it is can be missed, what's found can't
 			case ch <- lookingMsg{gen, id, Looking(p), LookShare(p)}:
 			default:
 			}
-		})
-		ch <- patternsMsg{gen, id, found, all}
+		}, carryOn)
+		done() // before the findings are there: what was followed meanwhile can be added then
+		ch <- patternsMsg{gen, id, found, all, !ok}
 	}()
 	return wait(ch)
 }
 
 // findKinds looks for the patterns, and gives the highest scores: the list is for looking through, and the title
-// says how many there are. The tests have a slow one.
+// says how many there are. ok is false when carryOn said to stop. The tests have a slow one.
 var findKinds = func(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter,
-	report func(patterns.Progress)) ([]patterns.Finding, patterns.Counts) {
-	return patterns.FindUpTo(log, view, isHome, chosen, patterns.Limit, report)
+	report func(patterns.Progress), carryOn func() bool) ([]patterns.Finding, patterns.Counts, bool) {
+	return patterns.FindWatched(log, view, isHome, chosen, patterns.Limit, report, carryOn)
 }
 
 // groupBy is the field that Group by groups by: one of summary.Fields, a network with its width.
@@ -469,15 +477,29 @@ func (m *Model) groupBy() string {
 	return by
 }
 
+// grouping is what Group by does, as the memory limit's question says it: "grouping by path".
+func grouping(by string) string {
+	return "grouping by " + strings.SplitN(summary.FieldName(by), " (", 2)[0]
+}
+
 // makeGroups groups what's in the filter, in the background.
 func (m *Model) makeGroups() tea.Cmd {
-	m.groupsGen = m.gen
+	m.groupsGen, m.groupsStop = m.gen, false
 	by := m.groupBy()
 	gen, log, view := m.gen, m.log, m.view
+	ch := make(chan tea.Msg, 1)
+	// Past the memory limit, it asks as reading does.
+	carryOn := m.watch.after(ch, grouping(by))
+	// It starts when the command runs, as filtering does; it asks through ch, so the command waits on that.
 	return func() tea.Msg {
-		defer log.Reading()()
-		rows, count := summary.GroupBy(log, view, by, summary.GroupLimit)
-		return groupedMsg{gen, by, rows, count}
+		go func() {
+			defer close(ch)
+			done := log.Reading()
+			rows, count, ok := summary.GroupWatched(log, view, by, summary.GroupLimit, carryOn)
+			done() // before the rows are there: what was followed meanwhile can be added then
+			ch <- groupedMsg{gen, by, rows, count, !ok}
+		}()
+		return wait(ch)()
 	}
 }
 
@@ -576,6 +598,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.gen == m.gen && msg.by == m.groupBy() {
 			m.groups, m.groupCount, m.groupsBy = msg.rows, msg.count, msg.by
 			m.groupList.show(len(m.groups), m.contentHeight()-2)
+			if msg.stopped {
+				m.groupsGen, m.groupsStop = -1, true // tried again when the tab is shown again
+			}
 		}
 		return m, nil
 	case lookingMsg:
@@ -592,6 +617,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.found, m.foundAll, m.foundChosen = msg.found, msg.all.All, msg.all.Chosen
 			m.foundList.cursor = min(m.foundList.cursor, max(len(m.found)-1, 0))
 			m.foundList.show(len(m.found), m.foundHeight())
+			if msg.stopped {
+				m.foundGen, m.foundStop = -1, true // tried again when the tab is shown again
+			}
 		}
 		return m, nil
 	case rawMsg:

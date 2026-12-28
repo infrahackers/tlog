@@ -45,6 +45,9 @@ func (m *Model) patternsView() []string {
 				Clean(m.chosen.KindWords()))
 		}
 	}
+	if m.foundStop {
+		return append([]string{bold.Render(" Patterns · stopped at the memory limit")}, m.stoppedView("looking for patterns")...)
+	}
 	lines := []string{bold.Render(title) + muted.Render(" · rules of thumb, the most unusual first · ? the kinds")}
 	if m.foundGen != m.gen || m.foundOf != m.gen+1 {
 		// Nothing for this filter yet. While following, what was found stays until the newer is there.

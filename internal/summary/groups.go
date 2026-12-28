@@ -281,27 +281,69 @@ func (g *grouper) count(r *logs.Request) {
 // It counts the requests of each group first, and the rest only for the groups it gives, in a second round: there
 // can be as many groups as requests, such as of paths.
 func GroupBy(log *logs.Log, view []uint32, by string, limit int) ([]Group, int) {
-	c := countBy(log, view, by, limit)
+	groups, count, _ := GroupWatched(log, view, by, limit, nil)
+	return groups, count
+}
+
+// WatchEvery is how many requests GroupWatched goes through between two questions to carryOn.
+const WatchEvery = 1 << 14
+
+// GroupWatched is GroupBy that asks carryOn, every WatchEvery requests of each round and between them, whether to
+// go on, as for a memory limit. When it says no, it stops there: no groups, and ok is false. A nil carryOn is
+// never asked. It's asked from the goroutine that GroupWatched is called in.
+func GroupWatched(log *logs.Log, view []uint32, by string, limit int, carryOn func() bool) (groups []Group, count int, ok bool) {
+	w := watch(carryOn)
+	c := countBy(log, view, by, limit, w)
+	if !w.on(0) {
+		return nil, 0, false
+	}
 	kept, tallies := c.keep(), make([]tallied, len(c.best))
 	if len(c.best) > 0 {
-		for _, at := range view {
+		for i, at := range view {
+			if !w.on(i) {
+				return nil, 0, false
+			}
 			r := log.At(int(at))
-			if i := kept[c.group(r)-1]; i != 0 {
-				tallies[i-1].add(r)
+			if k := kept[c.group(r)-1]; k != 0 {
+				tallies[k-1].add(r)
 			}
 		}
 	}
-	groups := make([]Group, len(c.best))
+	groups = make([]Group, len(c.best))
 	for i, n := range c.best {
 		groups[i] = tallies[i].group(c.value(n), c.requests[i])
 	}
-	return groups, c.count
+	return groups, c.count, true
+}
+
+// watcher asks a carryOn whether to go on, every WatchEvery requests; once it said no, it stays no.
+type watcher struct {
+	carryOn func() bool
+	stopped bool
+}
+
+func watch(carryOn func() bool) *watcher {
+	if carryOn == nil {
+		return nil
+	}
+	return &watcher{carryOn: carryOn}
+}
+
+// on is called with the place in a round of each request: false when it's not to be gone on with.
+func (w *watcher) on(i int) bool {
+	if w == nil {
+		return true
+	}
+	if !w.stopped && i%WatchEvery == 0 && !w.carryOn() {
+		w.stopped = true
+	}
+	return !w.stopped
 }
 
 // CountBy groups requests of a log by a field as GroupBy does, but counts only their requests: the Value and
 // Requests of each group are set, nothing else. It takes one round over the requests where GroupBy takes two.
 func CountBy(log *logs.Log, view []uint32, by string, limit int) ([]Group, int) {
-	c := countBy(log, view, by, limit)
+	c := countBy(log, view, by, limit, nil)
 	groups := make([]Group, len(c.best))
 	for i, n := range c.best {
 		groups[i] = Group{Value: c.value(n), Requests: int(c.requests[i])}
@@ -325,12 +367,16 @@ type counts struct {
 //
 // A field whose value is one of the log's texts (a client, a path) is counted in a list with a place for each text,
 // by its number: four bytes for each text, and nothing for each group. Other fields have their groups numbered as
-// they're found (a grouper).
-func countBy(log *logs.Log, view []uint32, by string, limit int) *counts {
+// they're found (a grouper). w is asked whether to go on as it counts; when it says no, what's counted is of part
+// of the view.
+func countBy(log *logs.Log, view []uint32, by string, limit int, w *watcher) *counts {
 	c := &counts{}
 	if text := textField(log, by); text != nil {
 		per := make([]uint32, log.Strings.Len())
-		for _, at := range view {
+		for i, at := range view {
+			if !w.on(i) {
+				break
+			}
 			per[text(log.At(int(at)))]++
 		}
 		for _, n := range per {
@@ -344,7 +390,10 @@ func countBy(log *logs.Log, view []uint32, by string, limit int) *counts {
 		c.of = per
 	} else {
 		g := newGrouper(log, by, nil)
-		for _, at := range view {
+		for i, at := range view {
+			if !w.on(i) {
+				break
+			}
 			g.requests[g.group(log.At(int(at)))-1]++
 		}
 		c.count, c.group, c.value, c.best = len(g.values), g.group, g.value, g.best(limit)

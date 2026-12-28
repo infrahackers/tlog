@@ -264,6 +264,9 @@ func TestFollowWhileFilteringAndGrouping(t *testing.T) {
 	for ; waiting > 0; waiting-- {
 		run(m, func() tea.Msg { return <-pending })
 	}
+	// What was read but not yet added, while the log was being read, goes in at a tick; what came after it is read
+	// at the next.
+	run(m, func() tea.Msg { return tickMsg{} })
 	run(m, func() tea.Msg { return tickMsg{} })
 	run(m, m.apply())
 	if m.log.Len() != 960 || len(m.view) != 960 || m.summary.Total != 960 {

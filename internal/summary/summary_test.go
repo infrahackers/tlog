@@ -134,6 +134,32 @@ func TestGroupBy(t *testing.T) {
 	}
 }
 
+// GroupWatched asks whether to go on every WatchEvery requests of each round and between them; when it's told
+// no, it gives nothing. Told yes, it gives what GroupBy does.
+func TestGroupWatched(t *testing.T) {
+	requests := make([]logs.Record, 2*WatchEvery+5)
+	for i := range requests {
+		requests[i] = request(i%600, fmt.Sprintf("192.0.2.%d", i%200), 200+i%4*100, fmt.Sprintf("/%d", i%300), "r")
+	}
+	log := logs.Of(requests...)
+	for _, by := range []string{"path", "network"} { // a text of the log, and a grouper
+		want, wantCount := GroupBy(log, all(log), by, 10)
+		asked := 0
+		got, count, ok := GroupWatched(log, all(log), by, 10, func() bool { asked++; return true })
+		// Three times in each of the two rounds, and once between them.
+		if !ok || count != wantCount || !slices.Equal(got, want) || asked != 7 {
+			t.Errorf("%s: ok %v, %d groups, asked %d times", by, ok, count, asked)
+		}
+		for at := 1; at <= 7; at++ {
+			asked = 0
+			got, count, ok = GroupWatched(log, all(log), by, 10, func() bool { asked++; return asked < at })
+			if ok || got != nil || count != 0 || asked != at {
+				t.Errorf("%s, no at %d: ok %v, %d groups, asked %d times", by, at, ok, count, asked)
+			}
+		}
+	}
+}
+
 // Every term matches exactly the requests of its group.
 func TestTermsMatchTheirGroup(t *testing.T) {
 	requests := []logs.Record{

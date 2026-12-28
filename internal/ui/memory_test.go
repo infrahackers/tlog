@@ -361,3 +361,86 @@ func TestMemoryInTheTopBar(t *testing.T) {
 		t.Errorf("while reading: %q", got)
 	}
 }
+
+// Looking for patterns and Group by keep to the limit as reading does: past it they ask, and stopped they show
+// nothing of what they found, but say why. Once it was agreed to go past the limit, the log isn't asked about
+// again.
+func TestMemoryAskedAfterReading(t *testing.T) {
+	used := int64(10 << 20)
+	lifted := limited(t, &used)
+	m, _ := browserOn(t, "", writeSample, func(c *Config) { c.Memory = memory.Limit{Bytes: 100 << 20, Available: 200 << 20} })
+	if m.ask != nil || m.log == nil {
+		t.Fatal("asked, or nothing read")
+	}
+	used = 200 << 20
+	ask := func(t *testing.T, cmd tea.Cmd, text string) []tea.Cmd {
+		t.Helper()
+		rest := untilAsked(m, cmd)
+		if m.ask == nil || !m.ask.during {
+			t.Fatalf("not asked: %+v", m.ask)
+		}
+		s := screen(m)
+		for _, want := range []string{
+			text + " has tlog at 200 MB of memory by now, more than the limit of 100 MB (200 MB available).",
+			"c continue, without a limit for this log", "s stop " + strings.ToLower(text[:1]) + text[1:] + ", and show nothing of it",
+			"q quit", "c Continue s Stop q Quit", "waiting for your answer",
+		} {
+			if !strings.Contains(flat(s), want) {
+				t.Errorf("no %q in\n%s", want, s)
+			}
+		}
+		if os.Getenv("TLOG_SHOW") != "" {
+			t.Log("\n" + s)
+		}
+		press(m, "enter", "2", "7", "x") // not keys of this question
+		if m.ask == nil {
+			t.Fatal("another key answered")
+		}
+		return rest
+	}
+
+	// s: nothing found shows, and why.
+	rest := ask(t, m.showTab(tabPatterns), "Looking for patterns")
+	press(m, "s")
+	run(m, tea.Batch(rest...))
+	s := screen(m)
+	if m.ask != nil || len(m.found) != 0 || m.unlimited || *lifted != 0 || strings.Contains(s, "waiting") ||
+		!strings.Contains(s, "Patterns · stopped at the memory limit") ||
+		!strings.Contains(flat(s), "Looking for patterns was stopped at the memory limit, so nothing of it shows") ||
+		strings.Contains(s, "findings") {
+		t.Fatalf("after s:\n%s", s)
+	}
+	if os.Getenv("TLOG_SHOW") != "" {
+		t.Log("\n" + s)
+	}
+	// Back to the tab asks again; c finds them all, without a limit for this log.
+	m.showTab(tabRequests)
+	rest = ask(t, m.showTab(tabPatterns), "Looking for patterns")
+	press(m, "c")
+	run(m, tea.Batch(rest...))
+	if s := screen(m); m.ask != nil || len(m.found) == 0 || !m.unlimited || *lifted != 1 || strings.Contains(s, "stopped") {
+		t.Fatalf("after c: %d found\n%s", len(m.found), s)
+	}
+	// So Group by doesn't ask.
+	run(m, m.showTab(tabGroups))
+	if m.ask != nil || len(m.groups) == 0 || *lifted != 1 {
+		t.Fatalf("grouping asked again: %+v", m.ask)
+	}
+
+	// Read again, the log is asked about again: by Group by too, on its own.
+	used = 10 << 20
+	m.showTab(tabRequests)
+	run(m, m.load())
+	used = 200 << 20
+	rest = ask(t, m.showTab(tabGroups), "Grouping by client")
+	if m.unlimited || *lifted != 1 {
+		t.Fatalf("read again: unlimited %v, lifted %d", m.unlimited, *lifted)
+	}
+	press(m, "s")
+	run(m, tea.Batch(rest...))
+	s = screen(m)
+	if m.ask != nil || len(m.groups) != 0 || !strings.Contains(s, "Grouped by client · stopped at the memory limit") ||
+		!strings.Contains(flat(s), "Grouping by client was stopped at the memory limit, so nothing of it shows") {
+		t.Fatalf("after s:\n%s", s)
+	}
+}
