@@ -7,6 +7,7 @@ import "time"
 type limits struct {
 	scanAttacks, scanPaths int
 	scanShare              float64
+	scanErrors             int
 	refusedRequests        int
 	refusedShare           float64
 	loginPosts             int
@@ -35,7 +36,7 @@ type limits struct {
 
 // defaults are the thresholds that Find uses: the constants.
 var defaults = limits{
-	scanAttacks: ScanAttacks, scanPaths: ScanPaths, scanShare: ScanShare,
+	scanAttacks: ScanAttacks, scanPaths: ScanPaths, scanShare: ScanShare, scanErrors: ScanErrors,
 	refusedRequests: RefusedRequests, refusedShare: RefusedShare,
 	loginPosts: LoginPosts, loginShare: LoginShare,
 	together: Together, togetherAttacks: TogetherAttacks, agentCount: AgentCount, agentRequests: AgentRequests,
@@ -52,13 +53,13 @@ func (l *limits) wideTogether() int { return l.together + 1 }
 
 // secondKey is what the second round and the suspects depend on: with the same, its counts can be used again.
 type secondKey struct {
-	together, togetherAttacks int
-	scanShare, refusedShare   float64
+	together, togetherAttacks, scanErrors int
+	scanShare, refusedShare               float64
 }
 
 func (l *limits) secondKey() secondKey {
-	return secondKey{together: l.together, togetherAttacks: l.togetherAttacks, scanShare: l.scanShare,
-		refusedShare: l.refusedShare}
+	return secondKey{together: l.together, togetherAttacks: l.togetherAttacks, scanErrors: l.scanErrors,
+		scanShare: l.scanShare, refusedShare: l.refusedShare}
 }
 
 // scrapeKey is what the different pages of scrapers depend on: who reads steadily, and how they're grouped.

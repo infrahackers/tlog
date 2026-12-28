@@ -58,7 +58,8 @@ type About struct {
 // Kinds describes each kind.
 var Kinds = [kinds]About{
 	Scanner: {"scanner", 10, "asks for attack paths (/.env, /.git/, ../ and the like), for software the site doesn't" +
-		" have (wp-login.php and such that got a 4xx), or for many different paths that nearly all aren't there"},
+		" have (wp-login.php and such that got a 4xx), or for many different paths that nearly all aren't there, or" +
+		" that are thousands of 404s"},
 	Logins: {"login attempts", 9, "many POSTs to a login page that failed: a 401, 403 or 429, or a 200 that the" +
 		" client didn't follow up with any other request"},
 	Overload: {"overload", 8, "a host with far more requests in an hour than it usually has in that hour, or far more" +
@@ -101,6 +102,12 @@ const (
 	ScanAttacks = 3
 	ScanPaths   = 15
 	ScanShare   = summary.ScannerShare
+	// Or this many requests that weren't there (404, 410 or no route), on ScanPaths different paths that weren't,
+	// whatever their share: a scanner that also asks for pages that are there can have thousands of 404s on
+	// hundreds of paths and stay under ScanShare. Refused requests (403, 429, 444) don't count, as the share
+	// doesn't count them either: being refused says nothing about the path, and those clients are the refused
+	// finding's. ScanPaths of them so that one missing asset, asked for with each page, isn't a scanner.
+	ScanErrors = 1000
 	// Refused: who isn't a scanner and has this many requests refused (403, 429 or 444), more than half of its
 	// requests, is one of the addresses of the one refused finding. The same number as the different paths of a
 	// scanner, so that what used to look like one is in it.
@@ -250,6 +257,7 @@ type actor struct {
 	together    // its network, when it's one
 	members     []*client
 	paths       int    // different paths
+	missPaths   int    // different ones of those that weren't there: no route, 404 or 410
 	attackPaths int    // different ones of those that are hits
 	agents      int    // different agents, for one client that changes them
 	hits        int    // requests for attack paths, and for probe paths that missed and count: see hit
@@ -257,6 +265,7 @@ type actor struct {
 	served      int    // requests for attack paths answered with a 2xx, by a host that doesn't answer everything
 	days        int    // the days, of the clock here, that it was seen on
 	dayEnd      int64  // the end of the last of those days
+	measured    bool   // only measured, for --measure: see suspects
 }
 
 // answers is what a host answered to attack and probe paths: what software it has, and whether it answers

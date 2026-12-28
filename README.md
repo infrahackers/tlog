@@ -482,7 +482,7 @@ The weight is what the score starts from; see [The score](#the-score).
 
 | Kind | Weight | When it is a finding |
 | --- | --- | --- |
-| scanner | 10 | A client with 3 or more requests for attack paths, or with 15 or more different paths of which 90 % weren't there: a 404, a 410 or no route. |
+| scanner | 10 | A client with 3 or more requests for attack paths, or with 15 or more different paths of which 90 % weren't there: a 404, a 410 or no route. Or with 1,000 or more requests that weren't there, on 15 or more paths, whatever the share. |
 | login attempts | 9 | 10 or more POSTs to a login page, of which 70 % failed. |
 | overload | 8 | A host with far more requests, 5xx or slow answers in an hour than is usual for it. |
 | scan tool | 8 | The agent is that of a program made to scan. |
@@ -522,6 +522,12 @@ The details per kind:
   always count. Many different paths that aren't there are only those
   with a 404, a 410 or no route: a 403, a 429 or nginx's 444 says that the request was refused, not that the path
   is missing.
+- **Thousands of 404s.** A scanner that also asks for pages that are there can have thousands of requests that
+  weren't there, on hundreds of paths, and stay under the 90 %. So 1,000 or more of them (a 404, a 410 or no
+  route) on 15 or more different paths that weren't there make a scanner too, whatever their share. Its why says
+  so: `7,012 not there on 281 paths, 80 % of its requests`. The 15 paths are so that one missing asset, asked for
+  with every page, isn't one. Refused requests (403, 429, 444) don't count, as for the share: a crawler that was
+  slowed down gets thousands of 429s for pages that are there.
 - **A scanner's why** counts the attack paths that counted: attack paths, and probe paths that missed and count as
   above. It ends with how long its visit took (`in 11 s`), or, when it came over a day or more, on how many days
   of the clock it was seen (`on 3 days`): two visits a week apart aren't one of a week.

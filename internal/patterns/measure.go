@@ -31,6 +31,7 @@ const (
 	kScanAttacks knobID = iota
 	kScanPaths
 	kScanShare
+	kScanErrors
 	kRefusedRequests
 	kRefusedShare
 	kLoginPosts
@@ -143,6 +144,8 @@ var knobs = func() (k [knobCount]knob) {
 		clients, true, func(l *limits) *int { return &l.scanPaths }, "scanners", scanners)
 	ratio(kScanShare, "ScanShare", "scanner: share of the requests not there, of who has ScanPaths different paths",
 		clients, true, false, true, func(l *limits) *float64 { return &l.scanShare }, "scanners", scanners)
+	whole(kScanErrors, "ScanErrors", "scanner: requests not there (404, 410, no route), of who has ScanPaths paths not there and is under ScanShare",
+		clients, true, func(l *limits) *int { return &l.scanErrors }, "scanners", scanners)
 	whole(kRefusedRequests, "RefusedRequests", "refused: requests refused, of who isn't a scanner and is refused more than RefusedShare",
 		clients, true, func(l *limits) *int { return &l.refusedRequests }, "addresses in the refused finding", refusedAddresses)
 	ratio(kRefusedShare, "RefusedShare", "refused: share refused, of who isn't a scanner and has RefusedRequests refused (more than the share)",

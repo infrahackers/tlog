@@ -87,9 +87,15 @@ func (j *judge) judge(lim *limits, obs *observer) (found []Finding, ok bool) {
 			f.clients[i].actor, f.clients[i].changing = 0, false
 		}
 		sec = &seconds{}
-		sec.scanning, sec.trying = f.suspects()
+		var measured []uint32
+		sec.scanning, sec.trying, measured = f.suspects()
 		sec.logins = f.acting(sec.trying)
-		sec.s = f.secondRound(f.acting(sec.scanning))
+		actors := f.acting(sec.scanning)
+		for _, c := range measured {
+			actors = append(actors, &actor{together: together{members: []uint32{c}}, members: []*client{&f.clients[c]},
+				measured: true})
+		}
+		sec.s = f.secondRound(actors)
 		if !sec.s.run(f, j.view, j.p) {
 			return nil, false
 		}
@@ -324,7 +330,12 @@ func (f *firstRound) agent(r *logs.Request, c *client) {
 
 // suspects gives the clients that may be scanners, and those that may try logins, by their place in clients. A
 // login that got a 200 and was the client's last request failed.
-func (f *firstRound) suspects() (scanning, trying []uint32) {
+//
+// Loose, measured are the other clients that can have ScanPaths paths that weren't there: for --measure to see
+// who's under ScanErrors. They're counted by themselves, and never a finding: in a network with the suspects they'd
+// make other findings than Find's.
+func (f *firstRound) suspects() (scanning, trying, measured []uint32) {
+	errors := uint32(f.lim.scanErrors)
 	for i := range f.clients {
 		c := &f.clients[i]
 		if c.pending {
@@ -335,14 +346,16 @@ func (f *firstRound) suspects() (scanning, trying []uint32) {
 			continue
 		}
 		if c.attacks > 0 || c.missed >= 3 && float64(c.missed) >= f.lim.scanShare*float64(c.requests) ||
-			c.refused >= 3 && float64(c.refused) > f.lim.refusedShare*float64(c.requests) {
+			c.refused >= 3 && float64(c.refused) > f.lim.refusedShare*float64(c.requests) || c.notThere >= errors {
 			scanning = append(scanning, uint32(i))
+		} else if f.loose && c.notThere >= uint32(f.lim.scanPaths) {
+			measured = append(measured, uint32(i))
 		}
 		if c.posts > 0 && c.failed > 0 {
 			trying = append(trying, uint32(i))
 		}
 	}
-	return scanning, trying
+	return scanning, trying, measured
 }
 
 // acting puts clients that do something together: one by itself, or those of a network that each do some of it.
@@ -420,9 +433,9 @@ func attacksOf(c *client) uint32  { return c.attacks }
 // those that have enough requests to be a scanner, and the different agents of the clients that change theirs a
 // lot.
 type secondRound struct {
-	counted                          []*actor  // who may scan; its clients' actor is its place in it, from 1
-	changing                         []*actor  // one client each, that's changing
-	actorPaths, hitPaths, agentPairs pairs.Set // who and what, each once
+	counted                                     []*actor  // who may scan; its clients' actor is its place in it, from 1
+	changing                                    []*actor  // one client each, that's changing
+	actorPaths, hitPaths, missPaths, agentPairs pairs.Set // who and what, each once
 }
 
 // secondRound picks who it counts: who the limits pick, or when it's loose all who may scan and who changed
@@ -481,6 +494,7 @@ func (s *secondRound) run(f *firstRound, view []uint32, p *progress) bool {
 	}
 	s.actorPaths.Each(func(a uint32, n int) { s.counted[a-1].paths = n })
 	s.hitPaths.Each(func(a uint32, n int) { s.counted[a-1].attackPaths = n })
+	s.missPaths.Each(func(a uint32, n int) { s.counted[a-1].missPaths = n })
 	byClient := map[uint32]*actor{}
 	for _, a := range s.changing {
 		byClient[f.index[a.members[0].id]] = a
@@ -494,6 +508,9 @@ func (s *secondRound) add(f *firstRound, r *logs.Request) {
 	c := &f.clients[f.index[r.Client]-1]
 	if c.actor != 0 {
 		s.actorPaths.Add(c.actor, r.Path)
+		if r.NoRoute() || r.Status == 404 || r.Status == 410 {
+			s.missPaths.Add(c.actor, r.Path)
+		}
 		a := s.counted[c.actor-1]
 		if t := r.Time(); t >= a.dayEnd {
 			a.days++
@@ -530,6 +547,13 @@ func (f *firstRound) scanners(counted []*actor) (found []Finding) {
 	for _, a := range counted {
 		hits, misses, all := a.hits, sum(a, missedOf), sum(a, requestsOf)
 		notThere, network := float64(sum(a, notThereOf)), a.name != ""
+		byShare := a.paths >= lim.scanPaths && notThere >= lim.scanShare*float64(all)
+		if a.missPaths >= lim.scanPaths && !byShare && hits < lim.scanAttacks {
+			f.obs.add(kScanErrors, notThere, network)
+		}
+		if a.measured {
+			continue
+		}
 		f.obs.add(kScanAttacks, float64(hits), network)
 		if notThere >= lim.scanShare*float64(all) {
 			f.obs.add(kScanPaths, float64(a.paths), network)
@@ -537,8 +561,10 @@ func (f *firstRound) scanners(counted []*actor) (found []Finding) {
 		if a.paths >= lim.scanPaths {
 			f.obs.add(kScanShare, notThere/float64(max(all, 1)), network)
 		}
+		// Many that weren't there, on many paths, whatever the share.
+		byVolume := notThere >= float64(lim.scanErrors) && a.missPaths >= lim.scanPaths
 		picked := !f.loose || f.picks(a) // loose, the limits may not have counted it: measured only
-		if hits < lim.scanAttacks && (a.paths < lim.scanPaths || notThere < lim.scanShare*float64(all)) {
+		if hits < lim.scanAttacks && !byShare && !byVolume {
 			// Not a scanner. Mostly refused, it's one of the addresses of the refused finding.
 			n := sum(a, refusedOf)
 			if float64(n) > lim.refusedShare*float64(all) {
@@ -576,6 +602,10 @@ func (f *firstRound) scanners(counted []*actor) (found []Finding) {
 		}
 		if a.attackPaths > 0 {
 			reason += ", " + format.Plural(a.attackPaths, "attack path")
+		}
+		if hits < lim.scanAttacks && !byShare {
+			reason += fmt.Sprintf(", %s not there on %s, %s of its requests", format.Comma(int(notThere)),
+				format.Plural(a.missPaths, "path"), share(int(notThere), all))
 		}
 		size := misses + 3*hits
 		s := score(Scanner, size, network)
