@@ -567,7 +567,8 @@ The details per kind:
 - **crawlers and bots.** Counted per name, over all their addresses. The known names are in a list; see below.
 
 **Networks.** When 3 or more addresses of one network (a /24, or a /48 for IPv6) each scan or try logins, the
-network is the finding, with their numbers added up. The same goes for scrapers, when each address reads 20 pages or
+network is the finding, with their numbers added up. When each of them asks for attack paths, 2 are enough:
+visitors don't ask for those, and two neighbours with tens of attack paths each are one scanner. The same goes for scrapers, when each address reads 20 pages or
 more that way, and for bursts, when 3 or more addresses are in that minute and none of them is a burst alone.
 Compared with the others, each address of a bursting network needs 5 times the busiest minute of the client in the
 middle.
@@ -716,7 +717,7 @@ QuietShare = 0.1, at most
 
 A range such as `5–6` has its lower end in it for a threshold of at least, and its upper end for one of at most.
 Each threshold counts the findings of its kind, the small scanners a line each; the refused ones count the
-addresses in the refused finding, `Together` the findings about networks, and `SmallScan` and `SmallScans` the
+addresses in the refused finding, `Together` and `TogetherAttacks` the findings about networks, and `SmallScan` and `SmallScans` the
 scanner lines as they're printed. The day counts take the days of a finding's clients (or agent, method or host),
 also their requests that aren't part of the finding.
 

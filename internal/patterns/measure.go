@@ -36,6 +36,7 @@ const (
 	kLoginPosts
 	kLoginShare
 	kTogether
+	kTogetherAttacks
 	kAgentCount
 	kAgentRequests
 	kLongRequests
@@ -152,6 +153,8 @@ var knobs = func() (k [knobCount]knob) {
 		clients, true, false, true, func(l *limits) *float64 { return &l.loginShare }, "findings", ofKind(Logins))
 	whole(kTogether, "Together", "networks (/24, /48) by how many of their addresses may scan or try logins",
 		"networks", false, func(l *limits) *int { return &l.together }, "findings about networks", networkFindings)
+	whole(kTogetherAttacks, "TogetherAttacks", "networks (/24, /48) by how many of their addresses ask for attack paths, of those that may scan",
+		"networks", false, func(l *limits) *int { return &l.togetherAttacks }, "findings about networks", networkFindings)
 	whole(kAgentCount, "AgentCount", "many agents: different agents of one address, with at most AgentRequests requests each",
 		clients, false, func(l *limits) *int { return &l.agentCount }, "findings", ofKind(ManyAgents))
 	ratio(kAgentRequests, "AgentRequests", "many agents: requests per agent, of who has AgentCount agents",
@@ -359,6 +362,10 @@ func (f *firstRound) observeTogether(scanning, trying []uint32) {
 	doing := slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(scanning), trying...))))
 	for _, n := range f.ranges.narrowest(doing) {
 		f.obs.add(kTogether, float64(n), false)
+	}
+	attacking := slices.DeleteFunc(slices.Clone(scanning), func(c uint32) bool { return f.clients[c].attacks == 0 })
+	for _, n := range f.ranges.narrowest(attacking) {
+		f.obs.add(kTogetherAttacks, float64(n), false)
 	}
 }
 

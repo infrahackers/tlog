@@ -379,6 +379,29 @@ func TestScanner(t *testing.T) {
 	}
 }
 
+// Two addresses of one network that each ask for attack paths are one scanner; two that only miss many paths are
+// two, as two visitors with many 404s can be neighbours.
+func TestTogetherAttacks(t *testing.T) {
+	var records []logs.Record
+	for i := range 20 {
+		records = append(records, request(i, "198.51.100.10", "GET", fmt.Sprintf("/.env.%d", i), 404, browser),
+			request(30+i, "198.51.100.11", "GET", fmt.Sprintf("/.git/%d", i), 404, browser))
+	}
+	got := find(Scanner, records...)
+	if len(got) != 1 || got[0].Who != "198.51.100.0/24" || got[0].Addresses != TogetherAttacks ||
+		!strings.HasPrefix(got[0].Reason, "2 addresses: 40 paths, 40 × 4xx, 40 attack paths") {
+		t.Errorf("%+v", got)
+	}
+	var misses []logs.Record
+	for i := range 20 {
+		misses = append(misses, request(i, "198.51.100.10", "GET", fmt.Sprintf("/page-%d", i), 404, browser),
+			request(30+i, "198.51.100.11", "GET", fmt.Sprintf("/item-%d", i), 404, browser))
+	}
+	if got := find(Scanner, misses...); len(got) != 2 || got[0].Addresses != 1 || got[1].Addresses != 1 {
+		t.Errorf("two that miss: %+v", got)
+	}
+}
+
 // Addresses of one network that each do a little are one finding; two of them aren't enough to be one.
 func TestTogether(t *testing.T) {
 	var records []logs.Record

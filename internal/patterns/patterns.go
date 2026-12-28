@@ -113,6 +113,10 @@ const (
 	// finding, with its addresses' numbers added up. A network is a /24 (a /48 for IPv6), or a wider range that's
 	// theirs, up to a /16 (a /32): see ranger.
 	Together = 3
+	// TogetherAttacks is how many it takes when each of them asks for attack paths (see actor.hits): two
+	// addresses of a network with tens of attack paths each are one scanner, not two that happen to be neighbours.
+	// Visitors don't ask for those, so two is enough there; for the rest it stays Together.
+	TogetherAttacks = 2
 	// Many agents: this many different ones from one address, with on average at most this many requests each.
 	AgentCount     = 10
 	AgentRequests  = 5

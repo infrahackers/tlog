@@ -93,7 +93,8 @@ func address(text string) (netip.Addr, int, bool) {
 // group puts the clients that each do some of one thing together by their network, and gives the rest back as
 // they are, one by one. A network is as wide as the addresses doing it reach, and no wider:
 //
-//   - In a /24 (/48) it takes Together addresses, as it always did.
+//   - In a /24 (/48) it takes Together addresses, as it always did; TogetherAttacks when each of them asked for
+//     attack paths.
 //   - A wider range takes WideTogether addresses that started together (see WideGap), in at least two of the
 //     networks a step narrower: with one, that one says it more exactly. And the range has to be theirs:
 //     WideAddresses of the addresses seen in it are doing it, with WideRequests of its requests, and none of the
@@ -161,7 +162,7 @@ func (r *ranger) group(doing []uint32) (out []together) {
 	for l := len(levels) - 1; l >= 0; l-- {
 		for prefix, members := range levels[l] {
 			members = slices.DeleteFunc(members, func(c uint32) bool { return taken[c] })
-			if l == 0 && len(members) < least ||
+			if l == 0 && !r.enough(members, least) ||
 				l > 0 && (len(members) < wide || networks(members, l-1) < 2 || !theirs(prefix, members)) {
 				continue
 			}
@@ -177,6 +178,23 @@ func (r *ranger) group(doing []uint32) (out []together) {
 		}
 	}
 	return out
+}
+
+// enough reports whether the addresses of a /24 (/48) are enough to act together: Together of them, or
+// TogetherAttacks when each of them asked for attack paths. One address is never a network.
+func (r *ranger) enough(members []uint32, least int) bool {
+	if len(members) >= least {
+		return true
+	}
+	if len(members) < max(r.limits().togetherAttacks, 2) {
+		return false
+	}
+	for _, c := range members {
+		if r.clients[c].attacks == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // started gives the largest group of addresses that started together: in the order of their first request, with

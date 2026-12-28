@@ -12,6 +12,7 @@ type limits struct {
 	loginPosts             int
 	loginShare             float64
 	together               int
+	togetherAttacks        int
 	agentCount             int
 	agentRequests          float64
 	longRequests           int
@@ -37,7 +38,7 @@ var defaults = limits{
 	scanAttacks: ScanAttacks, scanPaths: ScanPaths, scanShare: ScanShare,
 	refusedRequests: RefusedRequests, refusedShare: RefusedShare,
 	loginPosts: LoginPosts, loginShare: LoginShare,
-	together: Together, agentCount: AgentCount, agentRequests: AgentRequests,
+	together: Together, togetherAttacks: TogetherAttacks, agentCount: AgentCount, agentRequests: AgentRequests,
 	longRequests: LongRequests, addressHostMin: AddressHostMin, smallScan: SmallScan, smallScans: SmallScans,
 
 	scrapePages: ScrapePages, scrapeAssets: ScrapeAssets, scrapeReferrers: ScrapeReferrers, scrapeTime: ScrapeTime,
@@ -51,21 +52,22 @@ func (l *limits) wideTogether() int { return l.together + 1 }
 
 // secondKey is what the second round and the suspects depend on: with the same, its counts can be used again.
 type secondKey struct {
-	together                int
-	scanShare, refusedShare float64
+	together, togetherAttacks int
+	scanShare, refusedShare   float64
 }
 
 func (l *limits) secondKey() secondKey {
-	return secondKey{together: l.together, scanShare: l.scanShare, refusedShare: l.refusedShare}
+	return secondKey{together: l.together, togetherAttacks: l.togetherAttacks, scanShare: l.scanShare,
+		refusedShare: l.refusedShare}
 }
 
 // scrapeKey is what the different pages of scrapers depend on: who reads steadily, and how they're grouped.
 type scrapeKey struct {
-	together                                    int
+	together, togetherAttacks                   int
 	scrapeAssets, scrapeReferrers, scrapeSpread float64
 }
 
 func (l *limits) scrapeKey() scrapeKey {
-	return scrapeKey{together: l.together, scrapeAssets: l.scrapeAssets, scrapeReferrers: l.scrapeReferrers,
+	return scrapeKey{together: l.together, togetherAttacks: l.togetherAttacks, scrapeAssets: l.scrapeAssets, scrapeReferrers: l.scrapeReferrers,
 		scrapeSpread: l.scrapeSpread}
 }
