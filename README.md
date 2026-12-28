@@ -873,10 +873,17 @@ memory that the tlog process takes, not only the requests it keeps.
 
 **Before reading**, tlog estimates the most that the process will take from the sizes of the files: of a gzipped
 file what it unpacks to, and not the files that `since:` leaves out. It counts how long the lines are in the start
-of the newest file, and takes about 100 bytes of memory for each request, plus 16 MB; for `tlog summary` and
-`tlog top`, which count while reading and keep no requests, 50 bytes (see below). Of a file that's in the
+of the newest file, and takes about 100 bytes of memory for each request, plus 16 MB. Of a file that's in the
 [cache](#the-cache), the cache says how many requests it has. That is an estimate: in the
-logs it was measured on, what the process really took was between a fifth less and a third more. It is the most
+logs it was measured on, what the process really took was between a fifth less and a third more.
+`tlog summary` and `tlog top` count while reading and keep no requests (see below): what they take grows with the
+number of different texts (clients, hosts, paths, agents, referrers), not with the number of requests. So tlog
+counts those in the first 2 MB of the newest file, and takes each kind to grow on as it grew from the first half of
+that to all of it (as a power of the number of requests: few new ones, or one for each request, or between). Each
+takes about 200 bytes, on top of 16 MB and 1.5 MB for each processor. In the logs it was measured on, of a few
+hundred to four million different texts, what the process really took was 0.5 to 1.1 times that for
+`tlog summary`, and 0.45 to 1.6 times for `tlog top`: the estimate is highest for texts with a long tail spread over
+several files, and lowest for `tlog top` by the field that has nearly every text. It is the most
 for a filter with other words than `since:`: how many requests those leave out isn't known before reading, so tlog
 may ask about a log that then takes far less. While reading it goes by what is really in use. When the estimate is
 more than the limit:
@@ -926,7 +933,13 @@ Good to know:
 - **`tlog patterns`** looks at the memory while it looks for patterns too, after reading, and asks the same:
   `c` continue without a limit, `q` quit; without a terminal it stops with exit status 1. Once it was agreed to
   go past the limit, it doesn't ask again. `tlog summary` and `tlog top` count while reading, so reading's
-  question covers them. The browser's Patterns tab and Group by aren't asked about yet.
+  question covers them.
+- **The browser's Patterns tab and Group by** look at it as well, every 16,384 requests, and past the limit ask
+  (`Looking for patterns has tlog at 460 MB of memory by now, …`): `c` continue, without a limit for this log;
+  `s` stop, `q` quit. After `s` the tab shows nothing of what was found so far, as findings or groups of part of
+  the requests aren't what all of them give, but says that it was stopped; coming back to the tab, or another
+  filter, tries again. Once it was agreed to go past the limit for a log, while reading it or after, nothing
+  about that log asks again, until it's read again.
 - The remedies: read less (`-f since:24h`, or `2` in the browser), or raise the limit (`--max-memory 2G`, or `0`).
 
 ### How tlog keeps memory low
@@ -979,8 +992,11 @@ memory, byte for byte, on top of the requests. A file is cheaper than a pipe the
 
 **The limit** (see above) is about the whole process.
 
-- Before reading: 16 MB and 100 bytes for each request (50 for `tlog summary` and `tlog top`), with the number of
-  requests taken from the sizes of the files and the length of the lines at the start of the newest.
+- Before reading: 16 MB and 100 bytes for each request, with the number of requests taken from the sizes of the
+  files and the length of the lines at the start of the newest. For `tlog summary` and `tlog top`, 16 MB, 1.5 MB
+  for each processor and 200 bytes for each different text, with how many there are taken from the start of the
+  newest file: in its first 2 MB, how many there are of each kind and how fast they grew
+  (`logs.Texts.Different`).
 - While reading: what Go's runtime has of the system (`runtime/metrics`: the total, less what it gave back),
   looked at every 100 ms and after every 4 MB of lines.
 - The runtime is told as well (`debug.SetMemoryLimit`), and collects harder near it.
