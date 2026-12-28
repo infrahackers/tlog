@@ -582,7 +582,11 @@ The details per kind:
   A client that names itself as a crawler isn't listed again as a scraper: it has its own line.
 - **burst.** 60 or more requests in one minute, and 10 times the client's average in its other minutes; it needs 5
   other minutes. A client that is only there for a moment is compared with the others: 20 times the busiest minute
-  of the client in the middle, when there are 20 clients with 10 requests or more.
+  of the client in the middle, when there are 20 clients with 10 requests or more. When one agent that is
+  recognised (a crawler, a link preview, a monitor, a script or a tool, by the name its own line has) made 80 % or
+  more of a burst's requests, the why ends with it: `40 addresses in 1 min, with 900 requests, … ·
+  facebookexternalhit`. So also for a network's bursts, those of a day and a provider's. A browser's agent isn't
+  named: anyone can send it, and it says nothing.
 - **many agents.** An agent that's made up anew for each request comes by the tens in seconds to minutes; the
   address of a proxy, a link preview fetcher or a carrier's NAT has as many over days. So the agents are counted
   per hour: in the hour with the most of them (from any minute on, not a clock hour), with the requests of that

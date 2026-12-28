@@ -97,7 +97,7 @@ func (f *firstRound) burstDays(found []Finding) []Finding {
 				for _, m := range list[from:i] {
 					taken[m] = true
 				}
-				more = append(more, burstDay(found, list[from:i], network.String()))
+				more = append(more, f.burstDay(found, list[from:i], network.String()))
 			}
 			from = i
 		}
@@ -115,8 +115,8 @@ func (f *firstRound) burstDays(found []Finding) []Finding {
 }
 
 // burstDay is the one finding for the bursts of a network within a day.
-func burstDay(found []Finding, members []int, network string) Finding {
-	d := Finding{Kind: Burst, Who: network, First: math.MaxInt64}
+func (f *firstRound) burstDay(found []Finding, members []int, network string) Finding {
+	d := Finding{Kind: Burst, Who: network, First: math.MaxInt64, agents: map[uint32]int{}}
 	most := 0
 	country, provider := found[members[0]].Country, found[members[0]].Provider
 	for _, m := range members {
@@ -125,6 +125,7 @@ func burstDay(found []Finding, members []int, network string) Finding {
 		d.Addresses += x.Addresses
 		d.First, d.Last = min(d.First, x.First), max(d.Last, x.Last)
 		most = max(most, x.Requests)
+		addAgents(d.agents, x.agents)
 		if x.Country != country {
 			country = ""
 		}
@@ -138,6 +139,7 @@ func burstDay(found []Finding, members []int, network string) Finding {
 	d.Reason = fmt.Sprintf("%d bursts between %s and %s, %s in their minutes, the biggest %s", len(members),
 		clock(d.First), clock(found[members[len(members)-1]].First), format.Plural(d.Requests, "request"),
 		format.Comma(most))
+	f.nameAgent(&d)
 	from := d.First / minute * minute
 	d.Filter = filter.Join(append([]string{"client:" + network}, span(from, (d.Last/minute+1)*minute-from)...))
 	return d

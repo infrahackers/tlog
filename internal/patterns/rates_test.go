@@ -573,3 +573,70 @@ func TestBurstOfAddresses(t *testing.T) {
 		t.Errorf("thirty in thirty minutes: %+v", got)
 	}
 }
+
+// A burst's why names the agent that made most of its requests, when it's one that's recognised: link previews of
+// a /48 in one minute, a script, a provider's campaign. A browser's agent, or one agent of two, isn't named.
+func TestBurstAgent(t *testing.T) {
+	const preview = "facebookexternalhit/1.1 (+https://crawler.example/about)"
+	usual := func() (out []logs.Record) {
+		for c := range BurstClients {
+			for i := range 12 {
+				out = append(out, at(time.Duration(i)*20*time.Second, fmt.Sprintf("192.0.2.%d", c+1), "www.example.org", "/", 200, browser, ""))
+			}
+		}
+		return out
+	}
+	// Forty-five addresses of a /48 with twenty requests each in one minute; a tenth of them with another agent.
+	records := visitors()
+	for c := range 45 {
+		for i := range 20 {
+			agent := preview
+			if i%10 == 9 {
+				agent = browser
+			}
+			records = append(records, at(time.Hour+time.Duration(c)*time.Second+time.Duration(i)*100*time.Millisecond,
+				fmt.Sprintf("2001:db8:77:%x::1", c+1), "www.example.org", "/post/1", 200, agent, ""))
+		}
+	}
+	got := find(Burst, sorted(records)...)
+	if len(got) != 1 || got[0].Who != "2001:db8:77::/48" || !strings.HasSuffix(got[0].Reason, " · facebookexternalhit") {
+		t.Errorf("link previews: %+v", got)
+	}
+	// Half and half: no name.
+	for i := range records {
+		if records[i].Agent == preview && i%2 == 0 {
+			records[i].Agent = "python-requests/2.32"
+		}
+	}
+	if got := find(Burst, sorted(records)...); len(got) != 1 || strings.Contains(got[0].Reason, " · ") {
+		t.Errorf("two agents: %+v", got)
+	}
+	// One address: a script, and a browser.
+	records = usual()
+	for i := range 300 {
+		records = append(records, at(time.Hour+time.Duration(i)*150*time.Millisecond, "203.0.113.9", "www.example.org", "/api", 200, "python-requests/2.32", ""))
+	}
+	if got := find(Burst, sorted(records)...); len(got) != 1 || !strings.HasSuffix(got[0].Reason, "(3) · python-requests") {
+		t.Errorf("a script: %+v", got)
+	}
+	for i := range records {
+		records[i].Agent = browser
+	}
+	if got := find(Burst, sorted(records)...); len(got) != 1 || strings.Contains(got[0].Reason, " · ") {
+		t.Errorf("a browser: %+v", got)
+	}
+	// A provider's campaign of bursts.
+	records = visitors()
+	for a := range 12 {
+		for i := range 300 {
+			r := at(time.Hour+time.Duration(a)*3*time.Minute+time.Duration(i)*100*time.Millisecond, fmt.Sprintf("2001:db8:%x::1", (a+1)<<8),
+				"www.example.org", "/", 200, "Mozilla/5.0 (compatible; UptimeRobot/2.0; https://crawler.example/about)", "")
+			r.ASN = "AS64496 Example Cloud"
+			records = append(records, r)
+		}
+	}
+	if got := find(Burst, sorted(records)...); len(got) != 1 || !got[0].campaign || !strings.HasSuffix(got[0].Reason, " · UptimeRobot") ||
+		got[0].Why() != got[0].Reason {
+		t.Errorf("a campaign: %+v", got)
+	}
+}

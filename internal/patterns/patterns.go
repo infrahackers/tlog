@@ -192,6 +192,7 @@ type Finding struct {
 	attackPaths int                 // a scanner's different attack paths
 	campaign    bool                // about a provider's campaign: see campaigns
 	clients     map[uint32]struct{} // an other bot's, for the one line of the small bots; nil once it's folded
+	agents      map[uint32]int      // a burst's requests by the group of their agent, for its why; nil once it's found
 	src         *source             // whose requests it's about, for --measure; nil otherwise
 }
 

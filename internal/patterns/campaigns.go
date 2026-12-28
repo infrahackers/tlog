@@ -213,6 +213,12 @@ func (f *firstRound) campaign(found []Finding, members []int, provider string, k
 			country = ""
 		}
 		n := x.Requests // the requests in a burst's minute
+		if x.agents != nil {
+			if c.agents == nil {
+				c.agents = map[uint32]int{}
+			}
+			addAgents(c.agents, x.agents)
+		}
 		if kind == Scanner {
 			n, size = x.attackPaths, size+x.size
 		}
@@ -244,6 +250,7 @@ func (f *firstRound) campaign(found []Finding, members []int, provider string, k
 	} else {
 		c.Score = score(Burst, c.Requests, true)
 		c.Reason = fmt.Sprintf("%s%s requests in 1 min each, %s in all, within %s", acting, each, format.Comma(c.Requests), took)
+		f.nameAgent(&c)
 	}
 	c.Filter = filter.Join(append([]string{"asn:AS" + strconv.FormatUint(geo.ProviderNumber(provider), 10)},
 		span(from, (c.Last/minute+1)*minute-from)...))

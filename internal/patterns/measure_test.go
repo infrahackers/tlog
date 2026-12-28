@@ -18,7 +18,7 @@ import (
 func withoutSource(found []Finding) []Finding {
 	out := slices.Clone(found)
 	for i := range out {
-		out[i].src, out[i].clients = nil, nil
+		out[i].src, out[i].clients, out[i].agents = nil, nil, nil
 	}
 	return out
 }

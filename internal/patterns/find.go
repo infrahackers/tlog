@@ -34,7 +34,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 	}
 	found = foldSome(found, &defaults, unfold)
 	for i := range found {
-		found[i].clients = nil // only for fold
+		found[i].clients, found[i].agents = nil, nil // only for fold and the why
 	}
 	sortFindings(found)
 	return found, true
