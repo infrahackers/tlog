@@ -46,7 +46,7 @@ you run it as root. Take it from a release's tag, not from main, so that what ru
 any release's script installs the latest release unless it's given a version:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/infrahackers/tlog/v0.16.0/install-tlog.sh
+curl -fsSLO https://raw.githubusercontent.com/infrahackers/tlog/v0.19.0/install-tlog.sh
 sudo sh install-tlog.sh                       # the latest release, to /usr/local/bin/tlog
 sudo sh install-tlog.sh v0.7.0                # that release
 sudo sh install-tlog.sh --countries           # the latest release and this month's country database
