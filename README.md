@@ -864,7 +864,7 @@ tlog patterns -f 'kind:small-scans' --limit 0                     # all the smal
 ```sh
 tlog top agent -f 'ua:bot since:24h'                              # which bots, and how much
 tlog patterns -f 'kind:*crawler'                                  # the crawlers, a line each
-tlog top host -f 'ua:~(GPTBot|ClaudeBot)'                         # the sites these crawlers read most (a regex)
+tlog top host -f 'ua:~(examplebot|otherbot)'                      # the sites these crawlers read most (a regex)
 tlog top agent -f 'ua:~^(curl|python|go-http|wget)'               # scripts and tools
 ```
 
