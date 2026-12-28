@@ -788,6 +788,34 @@ tlog -f 'asn:"*example*",64497'               # an organisation by a pattern, or
 tlog patterns -f '-asn:64496'                 # what stands out, but not from this AS
 ```
 
+For the demo log (see [Development](#development)) with a small test database, `tlog top asn` prints:
+
+```
+requests     2xx    3xx    4xx    5xx  hosts  last         asn
+   24789   24366      0    378     45      4  12-28 17:07  AS64496 Example Networks
+    9342    9164      0    165     13      5  12-28 17:07  AS64499 Example IPv6 Networks
+      98       0      0     98      0      1  12-28 14:10  AS64497
+      20       0      0     20      0      1  12-28 13:21  AS64498 Example Hosting
+      12       0      0     12      0      1  12-28 13:47  none
+IP Geolocation by DB-IP
+```
+
+`AS64497` has a number but no organisation in the database; `none` are addresses that aren't in it. In `tlog
+patterns` the provider comes after the why:
+
+```
+34.8  scanner         198.51.100.0/24   2026-12-28 13:21  5 addresses: 4 paths, 20 × 4xx, 4 attack paths, in 12 min · AS64498 Example Hosting
+28.7  login attempts  2001:db8:5::/48   2026-12-28 14:42  9 addresses: 45 POSTs to a login page, 45 failed, in 3 min · AS64499 Example IPv6 Networks
+27.9  scanner         203.0.113.7       2026-12-28 12:12  38 paths, 38 × 4xx, 8 attack paths, in 3 min · AS64497
+```
+
+To see which sites get requests from one provider, such as a CDN whose addresses stand in for its visitors, group
+the hosts with its `asn:` (see [Recipes](#recipes)):
+
+```sh
+tlog top host -f 'asn:AS64496'
+```
+
 - **The word**: a number (`64496` or `AS64496`) is that AS; anything else is a pattern for the organisation's name,
   with wildcards on the whole name and ignoring case, as `host:` is. `none` is an address without one. Commas
   between them for any of them, and `-` in front for all but them. An organisation with a comma in its name takes a
