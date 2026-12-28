@@ -30,9 +30,13 @@ const (
 	// the one before: a campaign of three hours is one finding, not one for each hour. The addresses in between
 	// that are in no such window (a large provider's unrelated scanners) aren't in it.
 	ProviderWindow = time.Hour
-	// ProviderFactor is how many times its usual a provider has to have in that window: the scanners (or bursts)
-	// of that provider in the rest of the requests looked at, per ProviderWindow. A large provider with scanners
-	// all day has ten in an hour now and then, unrelated; a campaign is far more than its usual hour.
+	// ProviderFactor is how many times its usual a provider has to have in that window. Its usual is the median of
+	// its scanners (or bursts) per ProviderWindow, over the requests looked at, and at least 1: a large provider
+	// with scanners all day has ten in an hour now and then, unrelated, and a campaign is far more than its usual
+	// hour. The median, as for an overload, so that a campaign doesn't raise its own usual: a provider whose
+	// evening campaign made its average 3 an hour still has a usual of 1 when most of its hours have none, and its
+	// ten in a morning hour are a campaign too. At least 1, so that a provider that's usually not there needs
+	// ProviderTogether, as it always did.
 	ProviderFactor = 5
 )
 
@@ -59,7 +63,6 @@ func (f *firstRound) campaigns(found []Finding, from, to int64) []Finding {
 		}
 	}
 	window := int64(f.lim.providerWindow)
-	windows := max(float64(to-from)/float64(window), 1) // in the requests looked at
 	taken := make([]bool, len(found))
 	var more []Finding
 	keys := slices.SortedFunc(maps.Keys(by), func(a, b key) int {
@@ -73,18 +76,18 @@ func (f *firstRound) campaigns(found []Finding, from, to int64) []Finding {
 		slices.SortStableFunc(list, func(a, b int) int { return cmp.Compare(found[a].First, found[b].First) })
 		// The windows of ProviderWindow from each of them that are enough for a campaign: those in one are in it.
 		in := make([]bool, len(list))
+		per := newPerWindow(found, list, from, to, window)
 		most, factor := 0, 0.0
 		for i, j := 0, 0; i < len(list); i++ {
 			for j < len(list) && found[list[j]].First < found[list[i]].First+window {
 				j++
 			}
-			// Its usual: the others, over the rest of the time.
-			n := j - i
-			usual := float64(len(list)-n) / max(windows-1, 1)
+			// Its usual: the median of the other windows.
+			n, usual := j-i, max(per.usualFrom(found[list[i]].First), 1)
 			if n >= most {
-				most, factor = n, float64(n)/max(usual, 1)
+				most, factor = n, float64(n)/usual
 			}
-			if n >= f.lim.providerTogether && float64(n) >= f.lim.providerFactor*max(usual, 1) {
+			if n >= f.lim.providerTogether && float64(n) >= f.lim.providerFactor*usual {
 				for m := i; m < j; m++ {
 					in[m] = true
 				}
@@ -130,6 +133,69 @@ func (f *firstRound) campaigns(found []Finding, from, to int64) []Finding {
 		}
 	}
 	return append(out, more...)
+}
+
+// perWindow is how many findings of a provider start in each ProviderWindow of the time that's looked at, from
+// its start, for their median.
+type perWindow struct {
+	from, window int64
+	windows      int
+	count        map[int]int // by window, of those that have any
+	sorted       []int       // the counts of those, lowest first
+}
+
+func newPerWindow(found []Finding, list []int, from, to, window int64) *perWindow {
+	p := &perWindow{from: from, window: window, windows: int((to-from)/window) + 1, count: map[int]int{}}
+	for _, m := range list {
+		p.count[p.of(found[m].First)]++
+	}
+	p.sorted = slices.Sorted(maps.Values(p.count))
+	return p
+}
+
+// of is the window a time is in.
+func (p *perWindow) of(t int64) int { return int(min(max(t-p.from, 0)/p.window, int64(p.windows-1))) }
+
+// usualFrom is the median per window of the other windows: all but the two that a window from t overlaps. With
+// none left it's 0.
+func (p *perWindow) usualFrom(t int64) float64 {
+	w := p.of(t)
+	left := []int{p.count[w]}
+	if w+1 < p.windows {
+		left = append(left, p.count[w+1])
+	}
+	n := p.windows - len(left)
+	if n <= 0 {
+		return 0
+	}
+	zeros := p.windows - len(p.sorted)
+	at := func(i int) int { // in all windows, lowest first
+		if i < zeros {
+			return 0
+		}
+		return p.sorted[i-zeros]
+	}
+	// Where the two that are left out are in that order, and the one in the middle of the rest.
+	var out []int
+	for _, v := range left {
+		i := 0 // the first 0
+		if v > 0 {
+			i, _ = slices.BinarySearch(p.sorted, v)
+			i += zeros
+		}
+		if len(out) > 0 && v == left[0] {
+			i = out[0] + 1 // the same count twice: the next one of it
+		}
+		out = append(out, i)
+	}
+	slices.Sort(out)
+	k := n / 2
+	for _, i := range out {
+		if k >= i {
+			k++
+		}
+	}
+	return float64(at(k))
 }
 
 // campaign is the one finding for the findings of a provider's campaign.

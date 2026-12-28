@@ -141,3 +141,76 @@ func TestCampaignOfHours(t *testing.T) {
 		t.Errorf("its filter: %s", got[0].Filter)
 	}
 }
+
+// The usual of a provider is the median of its other windows, as counting them by hand gives.
+func TestUsualFrom(t *testing.T) {
+	seed := uint64(7)
+	next := func(n int) int {
+		seed = seed*6364136223846793005 + 1442695040888963407
+		return int(seed>>33) % n
+	}
+	for range 200 {
+		windows, window := 1+next(12), int64(time.Hour)
+		var found []Finding
+		var list []int
+		for range next(40) {
+			list = append(list, len(found))
+			found = append(found, Finding{First: int64(next(windows)) * window})
+		}
+		p := newPerWindow(found, list, 0, int64(windows-1)*window, window)
+		for w := range windows {
+			var others []int
+			for o := range windows {
+				if o != w && o != w+1 {
+					others = append(others, p.count[o])
+				}
+			}
+			want := 0.0
+			if len(others) > 0 {
+				slices.Sort(others)
+				want = float64(others[len(others)/2])
+			}
+			if got := p.usualFrom(int64(w) * window); got != want {
+				t.Fatalf("%d windows %v, window %d: %v, not %v", windows, p.count, w, got, want)
+			}
+		}
+	}
+}
+
+// A provider's usual is its median window, so that a campaign doesn't raise it: after an evening campaign, its
+// twelve in a morning hour are one too. Unrelated scanners spread over days, three an hour, are none.
+func TestUsualIsTheMedian(t *testing.T) {
+	const cloud = "AS64496 Example Cloud"
+	addresses := 0
+	scanner := func(after time.Duration) []logs.Record {
+		addresses++
+		return scanOf(after, fmt.Sprintf("3fff:%x::1", addresses), cloud) // 3fff::/20 is for documentation too
+	}
+	records := visitors()
+	for i := range 70 {
+		records = append(records, scanner(6*time.Hour+time.Duration(i)*150*time.Second)...)
+	}
+	for i := range 12 {
+		records = append(records, scanner(20*time.Hour+time.Duration(i)*3*time.Minute)...)
+	}
+	records = append(records, at(26*time.Hour, "2001:db8:ff00::1", "www.example.org", "/", 200, browser, ""))
+	got := find(Scanner, sorted(records)...)
+	slices.SortFunc(got, func(a, b Finding) int { return int(a.First - b.First) })
+	if len(got) != 2 || got[0].Addresses != 70 || got[1].Addresses != 12 || got[1].Who != cloud {
+		for _, f := range got {
+			t.Logf("%s %d %s", f.Who, f.Addresses, f.Reason)
+		}
+		t.Errorf("%d findings", len(got))
+	}
+
+	// Three an hour on average, at random, for 70 hours: in some hours more, never a campaign.
+	records, addresses = visitors(), 0
+	seed := uint64(1)
+	for range 210 {
+		seed = seed*6364136223846793005 + 1442695040888963407
+		records = append(records, scanner(time.Duration(seed>>33%uint64(70*time.Hour/time.Second))*time.Second)...)
+	}
+	if got := find(Scanner, sorted(records)...); slices.ContainsFunc(got, func(f Finding) bool { return f.Who == cloud }) {
+		t.Errorf("three an hour: %+v", got)
+	}
+}

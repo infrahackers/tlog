@@ -631,8 +631,11 @@ a burst, and that aren't in a network's finding already, are one finding when:
 - Once begun, it goes on as long as the next address that is in such an hour starts at most an hour after the one
   before: a campaign of three hours is one line (`within 2 h 55 min`), not one for each hour. Addresses in between
   that are in no such hour, a large provider's unrelated scanners, aren't in it.
-- That's 5 times the provider's usual: as many of its scanners (or bursts) per hour in the rest of what is looked
-  at. A provider with ten unrelated scanners in many of its hours has no campaign.
+- That's 5 times the provider's usual: the median of its scanners (or bursts) per hour in the other hours of what
+  is looked at, and at least 1. A provider with ten unrelated scanners in many of its hours has no campaign. The
+  median, as for an overload, so that a campaign doesn't raise its own usual: after an evening campaign, a
+  provider with none in most of its hours still has a usual of 1, and its ten in a morning hour are a campaign
+  too.
 
 Who is the provider, and the why says how many addresses in how many networks, with what each did:
 `AS64496 Example Cloud  121 addresses in 121 networks: scanners, 3–7 attack paths each, none answered with a 2xx,
