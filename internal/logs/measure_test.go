@@ -3,9 +3,11 @@ package logs
 import (
 	"compress/gzip"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -273,12 +275,72 @@ func TestTooLarge(t *testing.T) {
 	}
 }
 
-// Requests that are counted while reading, and not kept, take less.
+// Requests that are counted while reading, and not kept, take what their different texts take; without a start
+// of the log to tell how many there are, CountedBytes each.
 func TestMemoryCounted(t *testing.T) {
 	kept := Sizes{Files: 1, Bytes: 400 << 20, Line: 400}
 	counted := kept
 	counted.Counted = true
 	if kept.Memory() != BaseBytes+(400<<20)/400*RequestBytes || counted.Memory() != BaseBytes+(400<<20)/400*CountedBytes {
 		t.Errorf("kept %d, counted %d", kept.Memory(), counted.Memory())
+	}
+	// A log of a million requests of which the start had 10 clients, and a new path for each request.
+	counted.Texts = Texts{Lines: 1000, Half: 500, First: [5]int{10, 1, 500, 1, 1}, All: [5]int{10, 1, 1000, 1, 1}}
+	readers := int64(runtime.GOMAXPROCS(0)) * ReaderBytes
+	if want := BaseBytes + readers + (10+1+1<<20+1+1)*TextBytes; counted.Memory() != want {
+		t.Errorf("counted with texts: %d, want %d", counted.Memory(), want)
+	}
+	if kept.Texts = counted.Texts; kept.Memory() != BaseBytes+(400<<20)/400*RequestBytes {
+		t.Errorf("kept with texts: %d", kept.Memory())
+	}
+}
+
+// How many different texts there are grows from the start of a log as it grew in that start: not at all, as
+// many as there are requests, or as a power between.
+func TestTextsDifferent(t *testing.T) {
+	for _, c := range []struct {
+		texts    Texts
+		requests int64
+		want     int64
+	}{
+		{Texts{}, 1000, -1},
+		{Texts{Lines: 1, All: [5]int{1, 1, 1, 1, 1}}, 1000, -1},
+		{Texts{Lines: 100, Half: 50, First: [5]int{4, 4, 4, 4, 4}, All: [5]int{4, 4, 4, 4, 4}}, 1e6, 20},
+		{Texts{Lines: 100, Half: 50, First: [5]int{50, 1, 50, 50, 50}, All: [5]int{100, 1, 100, 100, 100}}, 1e6, 4e6 + 1},
+		// Half again as many in the second half: the power is log 1.5 / log 2, 0.58.
+		{Texts{Lines: 100, Half: 50, First: [5]int{20}, All: [5]int{30}}, 1e6, 6562},
+		// Fewer than in the first half can't be; no fewer than in the start either.
+		{Texts{Lines: 100, Half: 50, First: [5]int{20}, All: [5]int{10}}, 1e6, 10},
+	} {
+		if got := c.texts.Different(c.requests); got != c.want && (got < c.want*99/100 || got > c.want*101/100+1) {
+			t.Errorf("%+v, %d requests: %d, want %d", c.texts, c.requests, got, c.want)
+		}
+	}
+}
+
+// The start of the newest file tells how many different texts each field has, in its first half and in all.
+func TestMeasureTexts(t *testing.T) {
+	dir := t.TempDir()
+	var lines []string
+	for i := range 1000 {
+		l := strings.Replace(line, `"/.env"`, fmt.Sprintf(`"/page/%d?q=%d"`, i%600, i), 1)
+		l = strings.Replace(l, "203.0.113.7", fmt.Sprintf("192.0.2.%d", i%10), 1)
+		lines = append(lines, l)
+	}
+	lines = append(lines[:500], append([]string{"not a request"}, lines[500:]...)...)
+	path := filepath.Join(dir, "access.log")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inputs, _ := Inputs([]string{path})
+	got := MeasureWith(inputs, 0, nil, false).Texts
+	want := Texts{Lines: 1000, Half: 500, First: [5]int{10, 1, 500, 1, 1}, All: [5]int{10, 1, 1000, 1, 1}}
+	if got != want {
+		t.Errorf("%+v, want %+v", got, want)
+	}
+	// Without the query strings there are 600 paths.
+	want.All[2] = 600
+	if got := MeasureWith(inputs, 0, nil, true).Texts; got != want {
+		t.Errorf("without queries: %+v, want %+v", got, want)
 	}
 }
