@@ -71,7 +71,7 @@ var Kinds = [kinds]About{
 	Burst: {"burst", 6, "a client, or the addresses of a network together, with far more requests in one minute" +
 		" than in its other minutes, or than other clients ever have; addresses of a network with a burst each," +
 		" within minutes, are one; so are tens of a network's addresses in one minute, and with an ASN database a" +
-		" provider's addresses with a burst each in the same hour"},
+		" provider's addresses with a burst each in the same hour; and a network's bursts within a day"},
 	Quiet: {"quiet", 6, "a host that's usually busy in an hour and got next to nothing: it may be down, or" +
 		" unreachable"},
 	ScanTool: {"scan tool", 8, "the agent is that of a program made to look for weak spots"},

@@ -120,7 +120,7 @@ func (j *judge) judge(lim *limits, obs *observer) (found []Finding, ok bool) {
 		return nil, false
 	}
 	first, last := j.log.At(int(j.view[0])).Time(), j.log.At(int(j.view[len(j.view)-1])).Time()
-	return f.campaigns(append(found, more...), first, last), true
+	return f.burstDays(f.campaigns(append(found, more...), first, last)), true
 }
 
 // firstRound is what the first round over the requests finds: what each client did, and what each different

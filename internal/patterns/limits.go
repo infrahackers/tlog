@@ -28,6 +28,7 @@ type limits struct {
 	burstFactor, burstOthers      float64
 	burstGap                      time.Duration
 	burstAddresses                int
+	burstDayGap                   time.Duration
 	overRequests                  int
 	overFactor                    float64
 	overBad                       int
@@ -49,7 +50,7 @@ var defaults = limits{
 
 	scrapePages: ScrapePages, scrapeAssets: ScrapeAssets, scrapeReferrers: ScrapeReferrers, scrapeTime: ScrapeTime,
 	scrapeSpread: ScrapeSpread, burstRequests: BurstRequests, burstFactor: BurstFactor, burstOthers: BurstOthers,
-	burstGap: BurstGap, burstAddresses: BurstAddresses,
+	burstGap: BurstGap, burstAddresses: BurstAddresses, burstDayGap: BurstDayGap,
 	overRequests: OverRequests, overFactor: OverFactor, overBad: OverBad, overShare: OverShare,
 	quietUsual: QuietUsual, quietShare: QuietShare,
 	providerTogether: ProviderTogether, providerWindow: ProviderWindow, providerFactor: ProviderFactor,

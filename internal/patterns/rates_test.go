@@ -483,20 +483,68 @@ func TestBurstsOfANetwork(t *testing.T) {
 		from.Format("2006-01-02T15:04"), from.Add(9*time.Minute).Format("2006-01-02T15:04")) {
 		t.Errorf("five within minutes: %+v", got)
 	}
-	// Two are two findings; and three with more than BurstGap between them.
+	// Two aren't a burst of the network, and neither are three with more than BurstGap between them: they're the
+	// network's bursts of that day, in one line (see TestBurstDays).
 	records = usual()
 	for i := range 2 {
 		records = append(records, burst(fmt.Sprintf("203.0.113.%d", i+1), time.Hour+time.Duration(i)*time.Minute, 300)...)
 	}
-	if got := find(Burst, sorted(records)...); len(got) != 2 || got[0].Addresses != 1 || got[1].Addresses != 1 {
+	if got := find(Burst, sorted(records)...); len(got) != 1 || !strings.HasPrefix(got[0].Reason, "2 bursts between ") {
 		t.Errorf("two: %+v", got)
 	}
 	records = usual()
 	for i := range 3 {
 		records = append(records, burst(fmt.Sprintf("203.0.113.%d", i+1), time.Hour+time.Duration(i)*(BurstGap+time.Minute), 300)...)
 	}
-	if got := find(Burst, sorted(records)...); len(got) != 3 {
+	if got := find(Burst, sorted(records)...); len(got) != 1 || !strings.HasPrefix(got[0].Reason, "3 bursts between ") {
 		t.Errorf("three far apart: %+v", got)
+	}
+}
+
+// The bursts of a network in one night are one finding: one of three of its addresses within minutes, and four of
+// single addresses hours apart. Those of the next night are another, and so are those of a wider range.
+func TestBurstDays(t *testing.T) {
+	var records []logs.Record
+	// The usual clients, all through the two days.
+	for c := range BurstClients {
+		for i := range 48 {
+			records = append(records, at(time.Duration(i)*time.Hour+time.Duration(c)*time.Second, fmt.Sprintf("2001:db8:%x::1", c+1),
+				"www.example.org", "/", 200, browser, ""))
+		}
+	}
+	burst := func(client string, from time.Duration, n int) {
+		for i := range n {
+			records = append(records, at(from+time.Duration(i)*50*time.Millisecond, client, "www.example.org", "/", 200, browser, ""))
+		}
+	}
+	night := 11 * time.Hour // 23:00 UTC
+	for i := range 3 {
+		burst(fmt.Sprintf("203.0.113.%d", i+1), night+2*time.Minute+time.Duration(i)*2*time.Minute, 400)
+	}
+	for i, after := range []time.Duration{90 * time.Minute, 3 * time.Hour, 5 * time.Hour, 6*time.Hour + 58*time.Minute} {
+		burst(fmt.Sprintf("203.0.113.%d", 10+i), night+after, 200+100*i)
+	}
+	burst("203.0.113.20", night+24*time.Hour, 300) // the next night: by itself
+	burst("203.0.113.21", night+25*time.Hour, 300) // and one more, with it
+	got := find(Burst, sorted(records)...)
+	slices.SortFunc(got, func(a, b Finding) int { return int(a.First - b.First) })
+	first := noon.Add(night + 2*time.Minute).Local()
+	last := noon.Add(night + 6*time.Hour + 58*time.Minute).Local()
+	if len(got) != 2 || got[0].Who != "203.0.113.0/24" || got[0].Requests != 3*400+200+300+400+500 ||
+		got[0].Reason != fmt.Sprintf("5 bursts between %s and %s, 2,600 requests in their minutes, the biggest 1,200",
+			first.Format("15:04"), last.Format("15:04")) ||
+		got[0].Score != score(Burst, 1200, true) || got[0].Addresses != 7 ||
+		got[0].Filter != fmt.Sprintf("client:203.0.113.0/24 since:%s until:%s", first.Format("2006-01-02T15:04"),
+			last.Add(time.Minute).Format("2006-01-02T15:04")) {
+		t.Errorf("a night: %+v", got)
+	}
+	if len(got) == 2 && (got[1].Requests != 600 || !strings.HasPrefix(got[1].Reason, "2 bursts between ")) {
+		t.Errorf("the next night: %+v", got[1])
+	}
+	// Enter shows their requests, and those of the network's other addresses in that time.
+	log := logs.Of(sorted(records)...)
+	if chosen, err := filter.Parse(got[0].Filter, noon, nil); err != nil || len(chosen.On(log).All()) != 2600 {
+		t.Errorf("%q: %v", got[0].Filter, err)
 	}
 }
 

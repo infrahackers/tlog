@@ -488,7 +488,7 @@ The weight is what the score starts from; see [The score](#the-score).
 | overload | 8 | A host with far more requests, 5xx or slow answers in an hour than is usual for it. |
 | scan tool | 8 | The agent is that of a program made to scan. |
 | scraper | 7 | A client that reads 100 or more different pages at a steady pace, without assets and mostly without a referrer. |
-| burst | 6 | A client or network with 60 or more requests in one minute, far above its usual; a network whose addresses have their bursts within minutes of each other, or with 20 or more addresses in one minute; with an ASN database, a provider whose addresses each have a burst in the same hour. |
+| burst | 6 | A client or network with 60 or more requests in one minute, far above its usual; a network whose addresses have their bursts within minutes of each other, or with 20 or more addresses in one minute; with an ASN database, a provider whose addresses each have a burst in the same hour. A network's bursts within a day are one finding. |
 | quiet | 6 | A host that got a tenth or less of what is usual for it in an hour. |
 | many agents | 5 | One address with 10 or more different agents in one hour, and on average at most 5 requests with each in it. |
 | odd method | 5 | A method that sites rarely use, such as CONNECT, PROPFIND or TRACE. |
@@ -596,6 +596,15 @@ scrapers, when each address reads 20 pages or more that way. Bursts of a network
   shows. A network that's only there for a moment is compared with the others: 20 times the most addresses in a
   minute of the network in the middle, when there are 20 networks with 10 requests or more.
 
+A network's bursts within a day are one finding too, where they aren't one already: those of single addresses, of
+the network, and for a wider range with a burst those of the networks and addresses in it, each at most 12 hours
+after the one before and within a day of the first. A /24 with a burst of three addresses and four bursts of single
+addresses hours apart in one night is one line: `203.0.113.0/24  5 bursts between 23:02 and 05:58, 2,600 requests
+in their minutes, the biggest 1,200`. Twelve hours keep the bursts of one night together, and those of the next
+night, seventeen hours later, apart. It scores by its biggest burst, as a network does, not by them all: a network
+that is busy all day doesn't outrank a real burst. Enter shows the network from the first burst to the end of the
+last, with its other requests of that time too.
+
 **Wider ranges.** A scanner with addresses all over a provider's range has one or two in each /24, and none of
 them does enough to be a finding. So scanners, login attempts and scrapers are looked for a step wider too: in a
 /20 and a /16, and for IPv6 in a /40 and a /32. A wider range is the finding when:
@@ -675,7 +684,8 @@ that seems to answer everything with a 2xx (see scanner). The score ranks the fi
 
 "How much" is: for a scanner its 4xx (but 401, 407, 408, 429 and 499) and no-route requests, plus three for each
 request for an attack path or a probe path that counts; the failed logins; the pages of a scraper; the requests in a
-burst's minute (for a network or a provider: of all its addresses together) or an overloaded hour (or its 5xx or
+burst's minute (for a network or a provider: of all its addresses together; for a network's bursts of a day: those of
+its biggest burst) or an overloaded hour (or its 5xx or
 slow answers); the requests a quiet host is short of; the
 different agents of many agents in their busiest hour; the requests of the others.
 
@@ -707,7 +717,7 @@ These are rules of thumb on what is in the log, and they can be wrong both ways:
   up to the end of the log is only seen while other hosts still get requests.
 
 The lists are in `internal/patterns`: `agents.go` for the agents and `paths.go` for the paths, a line each. The
-thresholds are constants in `patterns.go`, `rates.go` and `campaigns.go`.
+thresholds are constants in `patterns.go`, `rates.go`, `burstdays.go` and `campaigns.go`.
 
 ### Measuring the thresholds
 
@@ -769,7 +779,7 @@ QuietShare = 0.1, at most
 A range such as `5–6` has its lower end in it for a threshold of at least, and its upper end for one of at most.
 Each threshold counts the findings of its kind, the small scanners a line each; the refused ones count the
 addresses in the refused finding, `Together` and `TogetherAttacks` the findings about networks, `ProviderTogether`,
-`ProviderWindow` and `ProviderFactor` the findings about providers' campaigns, and `SmallScan` and `SmallScans` the
+`ProviderWindow` and `ProviderFactor` the findings about providers' campaigns, `BurstDayGap` the burst findings, and `SmallScan` and `SmallScans` the
 scanner lines as they're printed. The day counts take the days of a finding's clients (or agent, method or host),
 also their requests that aren't part of the finding.
 
