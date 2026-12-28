@@ -585,6 +585,9 @@ func TestFollowedIsAsRead(t *testing.T) {
 			})
 		}
 		if n == 0 {
+			// All is written: what's left comes in as Follow gets a moment without a reader. Without the pause, a
+			// slow machine whose readers hold the log most of the time used up all tries in a few seconds.
+			time.Sleep(time.Millisecond)
 			err = log.Follow(func(int, int) { changes++ })
 		}
 		if err != nil {
