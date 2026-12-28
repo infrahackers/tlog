@@ -353,8 +353,8 @@ few of its values in the requests that are shown now. You can type the words, pi
 - Status, Host, Path, Client, Country (with a country database), Provider (with an ASN database), Method, Agent,
   Referrer and Route (when the log has routes) list their most common values in what is shown, with how many requests each has. They are counted
   in the background, at most the 200 most common.
-- Time has `since:` and `until:` with 1h, 24h, today and 7d; Slow has 1s and 5s; Kind has the kinds of Patterns
-  and `small-scans` (it is about the findings, not the requests).
+- Time has `since:` and `until:` with 1h, 24h, today and 7d; Slow has 1s and 5s; Kind has the kinds of Patterns,
+  `small-scans` and `small-bots` (it is about the findings, not the requests).
 - Typing narrows the list. What you typed is also in it as a value of your own, marked "as typed": a pattern
   (`shop.*`, `/wp-*`), a network (`203.0.113.0/24`), a list (`4xx,5xx`), a time (`2h`). A value that can't be used
   says why.
@@ -460,13 +460,16 @@ The filter word `kind:` chooses kinds of findings, in the tab and in `tlog patte
 | `kind:scanner kind:scraper` | Nothing: all words have to match, and a finding has one kind. Use the comma. |
 | `kind:small-scans` | The [small scanners](#the-kinds) a line each, where there are so many that they are one line otherwise. |
 | `-kind:small-scans` | All but the small scanners: the line for them, or each of them, is left out. |
+| `kind:small-bots` | The [small bots](#the-kinds) a line each: other bots with fewer than 100 requests, where there are so many that they are one line otherwise. |
+| `-kind:small-bots` | All but the small bots. |
 
 - A kind that doesn't exist is an error that lists the kinds.
 - On the command line, write `kind:login-attempts`. A shell takes the double quotes of `-f kind:"login attempts"`
   away, so tlog gets two words; it says so, with the way to write it.
 - `small scans` is not a kind but a name for some of the scanners: they are scanners, and `kind:scanner` shows them
   too, as one line when there are many. Only a word that asks for the small scans and not for every scanner (so
-  `kind:small-scans`, not `kind:scanner,small-scans` or `kind:s*`) shows them a line each.
+  `kind:small-scans`, not `kind:scanner,small-scans` or `kind:s*`) shows them a line each. `small bots` is the
+  same for some of the other bots: `kind:small-bots` shows them a line each, `kind:other-bot` in their one line.
 - `kind:` doesn't choose requests. The findings are still looked for in all the requests of the rest of the filter.
   Requests, Summary and Group by don't change with it, and say so in the line with the counts.
 - The tab says how many findings it shows: "5 of 24 findings, kind:scanner".
@@ -543,6 +546,13 @@ The details per kind:
   Enter on one of those shows its requests as for any scanner. `tlog patterns -f kind:small-scans` prints them so.
   `-kind:small-scans` leaves them out. A filter such as `status:4xx` or `path:/.env` finds their requests among the
   others.
+- **small bots.** A busy server gets a long tail of hundreds of other bots, each with a few to a few hundred
+  requests: on one server they were most of the findings, each a line that says next to nothing. An other bot with
+  fewer than 100 requests (a score under 6) is a small one, and when there are 10 or more they are one other bot
+  line: `1,180 bots  small bots, under 100 requests each: 1,180 bots, 23,412 requests from 1,377 addresses`. It
+  scores as the largest of them. As for the small scans, Enter on it adds `kind:small-bots` and stays in Patterns,
+  which lists them a line each; `-kind:small-bots` leaves them out. Link previews, monitors and the known crawlers
+  are kinds of their own and never small bots.
 - **refused.** Rate limits (429) and blocks (403, 444) make a crawler look like a scanner: nearly all its requests
   get a 4xx. A client that isn't a scanner, with 15 or more requests refused that are more than half of its
   requests, is counted in one refused finding: how many addresses, their requests, and the refused ones by status.
@@ -786,11 +796,12 @@ QuietShare = 0.1, at most
 ```
 
 A range such as `5–6` has its lower end in it for a threshold of at least, and its upper end for one of at most.
-Each threshold counts the findings of its kind, the small scanners a line each; the refused ones count the
-addresses in the refused finding, `Together` and `TogetherAttacks` the findings about networks, `ProviderTogether`,
-`ProviderWindow` and `ProviderFactor` the findings about providers' campaigns, `BurstDayGap` the burst findings, and `SmallScan` and `SmallScans` the
-scanner lines as they're printed. The day counts take the days of a finding's clients (or agent, method or host),
-also their requests that aren't part of the finding.
+Each threshold counts the findings of its kind, the small scanners and the small bots a line each; the refused ones
+count the addresses in the refused finding, `Together` and `TogetherAttacks` the findings about networks,
+`ProviderTogether`, `ProviderWindow` and `ProviderFactor` the findings about providers' campaigns, `BurstDayGap` the
+burst findings, `SmallScan` and `SmallScans` the scanner lines as they're printed, and `SmallBot` the other bot lines.
+The day counts take the days of a finding's clients (or agent, method or host), also their requests that aren't part
+of the finding.
 
 ## Countries
 
@@ -945,6 +956,8 @@ tlog patterns -f 'kind:small-scans' --limit 0                     # all the smal
 ```sh
 tlog top agent -f 'ua:bot since:24h'                              # which bots, and how much
 tlog patterns -f 'kind:*crawler'                                  # the crawlers, a line each
+tlog patterns -f 'kind:small-bots' --limit 0                      # the long tail of bots, a line each
+tlog patterns -f 'kind:link-preview,monitor'                      # link previews and uptime checks
 tlog top host -f 'ua:~(GPTBot|ClaudeBot)'                         # the sites these crawlers read most (a regex)
 tlog top agent -f 'ua:~^(curl|python|go-http|wget)'               # scripts and tools
 ```

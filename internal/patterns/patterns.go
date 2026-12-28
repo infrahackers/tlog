@@ -150,6 +150,15 @@ const (
 	// own: they're scanners, and kind:scanner shows them too, in the one line.
 	SmallScansName = "small scans"
 	SmallScansWord = "kind:small-scans"
+	// A small bot is an other bot with fewer than SmallBot requests. When there are SmallScans or more, they're one
+	// finding together, as the small scans are: a busy server gets a long tail of hundreds of bots with a few to a
+	// few hundred requests each, of which each is a line that says next to nothing. Below SmallBot an other bot
+	// scores under 6; with 100 and more it's seen a lot, and stays a line of its own. kind:small-bots shows them a
+	// line each, and -kind:small-bots leaves them out; they're other bots, and kind:other-bot shows them too, in
+	// the one line.
+	SmallBot      = 100
+	SmallBotsName = "small bots"
+	SmallBotsWord = "kind:small-bots"
 	// TogetherBonus is how much more a finding about a network scores than one about a single address.
 	TogetherBonus = 1.2
 	// ServedBonus is how many times a scanner scores when a host answered one of its attack paths with a 2xx (and
@@ -173,14 +182,17 @@ type Finding struct {
 	Last      int64
 	Filter    string // the filter words that show the requests behind it; added to the filter they were found in
 	// Small is a small scanner, or the one line for many of them: what kind:small-scans asks for. The one line's
-	// Filter is that word, as no filter can name thousands of addresses.
-	Small bool
+	// Filter is that word, as no filter can name thousands of addresses. SmallBot is the same for the small bots
+	// (kind:small-bots).
+	Small, SmallBot bool
+	Many            int // for the one line of many small ones: how many it has
 
-	size        int     // what a scanner scores by: its misses plus three for each hit
-	served      int     // a scanner's attack paths that were answered with a 2xx
-	attackPaths int     // a scanner's different attack paths
-	campaign    bool    // about a provider's campaign: see campaigns
-	src         *source // whose requests it's about, for --measure; nil otherwise
+	size        int                 // what a scanner scores by: its misses plus three for each hit
+	served      int                 // a scanner's attack paths that were answered with a 2xx
+	attackPaths int                 // a scanner's different attack paths
+	campaign    bool                // about a provider's campaign: see campaigns
+	clients     map[uint32]struct{} // an other bot's, for the one line of the small bots; nil once it's folded
+	src         *source             // whose requests it's about, for --measure; nil otherwise
 }
 
 // Why is the reason, with the provider after it when there's one: where it comes from helps to judge it.
@@ -196,6 +208,9 @@ func (f *Finding) Why() string {
 func (f *Finding) Names() []string {
 	if f.Small {
 		return []string{f.Kind.String(), SmallScansName}
+	}
+	if f.SmallBot {
+		return []string{f.Kind.String(), SmallBotsName}
 	}
 	return []string{f.Kind.String()}
 }
@@ -377,7 +392,7 @@ func missing(status uint16) bool {
 // Like the summary it counts per different text, and asks what a path or an agent is once for each different one.
 // Different paths per client are only counted, in a second round, for the clients that may be scanners.
 func Find(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
-	found, _ := findAll(log, view, isHome, nil, false)
+	found, _ := findAll(log, view, isHome, nil, unfolding{})
 	return found[:min(len(found), Limit)]
 }
 
@@ -414,11 +429,15 @@ func FindUpTo(log *logs.Log, view []uint32, isHome func(string) bool, chosen *fi
 // asked. It's asked from the goroutine that Find is called in.
 //
 // Many small scanners are one finding, unless the filter asks for the small scans by name and not for all
-// scanners (kind:small-scans, not kind:scanner): then they're a finding each, whose filter shows its requests.
+// scanners (kind:small-scans, not kind:scanner): then they're a finding each, whose filter shows its requests. The
+// same for the small bots (kind:small-bots, not kind:other-bot).
 func FindWatched(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter, limit int,
 	report func(Progress), carryOn func() bool) (found []Finding, counts Counts, ok bool) {
 	p := newProgress(report, carryOn, len(view))
-	unfold := chosen != nil && chosen.Asks(SmallScansName) && !chosen.Asks(Scanner.String())
+	unfold := unfolding{
+		scans: chosen != nil && chosen.Asks(SmallScansName) && !chosen.Asks(Scanner.String()),
+		bots:  chosen != nil && chosen.Asks(SmallBotsName) && !chosen.Asks(OtherBot.String()),
+	}
 	if found, ok = findAll(log, view, isHome, p, unfold); !ok {
 		return nil, Counts{}, false
 	}
@@ -438,7 +457,7 @@ func init() {
 	for _, kind := range Kinds[1:] {
 		filter.Kinds = append(filter.Kinds, kind.Name)
 	}
-	filter.Kinds = append(filter.Kinds, SmallScansName)
+	filter.Kinds = append(filter.Kinds, SmallScansName, SmallBotsName)
 }
 
 // hit reports whether a request for an attack or a probe path counts for a scanner. An attack path always does,

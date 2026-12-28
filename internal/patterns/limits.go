@@ -19,6 +19,7 @@ type limits struct {
 	longRequests           int
 	addressHostMin         int
 	smallScan, smallScans  int
+	smallBot               int
 
 	scrapePages                   int
 	scrapeAssets, scrapeReferrers float64
@@ -46,7 +47,7 @@ var defaults = limits{
 	refusedRequests: RefusedRequests, refusedShare: RefusedShare,
 	loginPosts: LoginPosts, loginShare: LoginShare,
 	together: Together, togetherAttacks: TogetherAttacks, agentCount: AgentCount, agentRequests: AgentRequests,
-	longRequests: LongRequests, addressHostMin: AddressHostMin, smallScan: SmallScan, smallScans: SmallScans,
+	longRequests: LongRequests, addressHostMin: AddressHostMin, smallScan: SmallScan, smallScans: SmallScans, smallBot: SmallBot,
 
 	scrapePages: ScrapePages, scrapeAssets: ScrapeAssets, scrapeReferrers: ScrapeReferrers, scrapeTime: ScrapeTime,
 	scrapeSpread: ScrapeSpread, burstRequests: BurstRequests, burstFactor: BurstFactor, burstOthers: BurstOthers,

@@ -221,6 +221,18 @@ func (m *Model) menuRows(key, typed string) []menuRow {
 			row.count = format.Comma(small)
 		}
 		rows = append(rows, row)
+		// And for some of the other bots.
+		row = menuRow{label: kindWord(patterns.SmallBotsName) + " (a line each)", word: patterns.SmallBotsWord}
+		small = 0
+		for _, f := range m.found {
+			if f.SmallBot {
+				small += max(f.Many, 1)
+			}
+		}
+		if small > 0 && m.foundGen == m.gen {
+			row.count = format.Comma(small)
+		}
+		rows = append(rows, row)
 	case "status":
 		for _, class := range summary.Classes {
 			if n := m.summary.Statuses[class]; n > 0 && class != "other" {

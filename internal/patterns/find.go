@@ -3,6 +3,7 @@ package patterns
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"math"
 	"math/bits"
 	"slices"
@@ -18,9 +19,9 @@ import (
 
 // findAll finds everything, in up to four rounds over the requests: what each client did (firstRound); the
 // different paths and agents of those that may scan or change their agent (secondRound); and in rates, the
-// rates and the pages of scrapers. ok is false when p said not to go on. unfold gives the small scanners a finding
-// each, also when there are many.
-func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress, unfold bool) (found []Finding, ok bool) {
+// rates and the pages of scrapers. ok is false when p said not to go on. unfold gives the small scanners, or the
+// small bots, a finding each, also when there are many.
+func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress, unfold unfolding) (found []Finding, ok bool) {
 	if len(view) == 0 {
 		return nil, true
 	}
@@ -31,8 +32,9 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 	if found, ok = j.judge(&defaults, nil); !ok {
 		return nil, false
 	}
-	if !unfold {
-		found = fold(found, &defaults)
+	found = foldSome(found, &defaults, unfold)
+	for i := range found {
+		found[i].clients = nil // only for fold
 	}
 	sortFindings(found)
 	return found, true
@@ -641,51 +643,87 @@ func (f *firstRound) scanners(counted []*actor) (found []Finding) {
 	return found
 }
 
-// folds counts the small scanners, and reports whether fold makes them one finding.
-func folds(found []Finding, lim *limits) (small int, ok bool) {
+// folds counts the small scanners and the small bots, and reports whether fold makes each of them one finding.
+func folds(found []Finding, lim *limits) (scans, bots int, foldScans, foldBots bool) {
 	for i := range found {
-		if found[i].Small {
-			small++
+		switch {
+		case found[i].Small:
+			scans++
+		case found[i].SmallBot:
+			bots++
 		}
 	}
-	return small, small >= lim.smallScans
+	return scans, bots, scans >= lim.smallScans, bots >= lim.smallScans
 }
+
+// unfolding says which of the small ones are a finding each, also when there are many.
+type unfolding struct{ scans, bots bool }
 
 // fold makes the small scanners one finding, when there are SmallScans of them or more: a server on the internet
 // gets thousands, and each would be a line that hides those that matter. Its filter is the word that shows them a
-// line each, and it scores as the largest of them.
-func fold(found []Finding, lim *limits) []Finding {
-	small, folds := folds(found, lim)
-	if !folds {
+// line each, and it scores as the largest of them. The same for the small bots: other bots with fewer than
+// SmallBot requests, of which a server gets hundreds.
+func fold(found []Finding, lim *limits) []Finding { return foldSome(found, lim, unfolding{}) }
+
+// foldSome is fold, but for what unfold gives a finding each.
+func foldSome(found []Finding, lim *limits, unfold unfolding) []Finding {
+	scans, bots, foldScans, foldBots := folds(found, lim)
+	foldScans, foldBots = foldScans && !unfold.scans, foldBots && !unfold.bots
+	if !foldScans && !foldBots {
 		return found
 	}
-	out := make([]Finding, 0, len(found)-small+1)
-	one := Finding{Kind: Scanner, Filter: SmallScansWord, Small: true}
-	largest, first := 0, true // what the one line scores by
-	for _, s := range found {
-		if !s.Small {
-			out = append(out, s)
-			continue
-		}
-		if first {
-			one.First, one.Last, first = s.First, s.Last, false
+	out := make([]Finding, 0, len(found))
+	scan := Finding{Kind: Scanner, Filter: SmallScansWord, Small: true, Many: scans}
+	bot := Finding{Kind: OtherBot, Filter: SmallBotsWord, SmallBot: true, Many: bots}
+	largest, largestBot := 0, 0 // what the one lines score by
+	addresses := map[uint32]struct{}{}
+	add := func(one *Finding, s *Finding) {
+		if one.Requests == 0 {
+			one.First, one.Last = s.First, s.Last
 		}
 		one.Requests += s.Requests
-		one.Addresses += s.Addresses
 		one.First, one.Last = min(one.First, s.First), max(one.Last, s.Last)
-		largest = max(largest, s.size)
 		if s.src != nil {
 			if one.src == nil {
 				one.src = &source{}
 			}
 			one.src.clients = append(one.src.clients, s.src.clients...)
+			if s.src.group != 0 {
+				one.src.groups = append(one.src.groups, s.src.group)
+			}
 		}
 	}
-	one.Score, one.size = score(Scanner, largest, false), largest
-	one.Who = format.Plural(one.Addresses, "address")
-	one.Reason = fmt.Sprintf("small scans, nothing answered with a 2xx: %s, %s", format.Plural(small, "scanner"),
-		format.Plural(one.Requests, "request"))
-	return append(out, one)
+	for i := range found {
+		s := &found[i]
+		switch {
+		case s.Small && foldScans:
+			add(&scan, s)
+			scan.Addresses += s.Addresses
+			largest = max(largest, s.size)
+		case s.SmallBot && foldBots:
+			add(&bot, s)
+			maps.Copy(addresses, s.clients)
+			largestBot = max(largestBot, s.Requests)
+		default:
+			out = append(out, *s)
+		}
+	}
+	if foldScans {
+		scan.Score, scan.size = score(Scanner, largest, false), largest
+		scan.Who = format.Plural(scan.Addresses, "address")
+		scan.Reason = fmt.Sprintf("small scans, nothing answered with a 2xx: %s, %s", format.Plural(scans, "scanner"),
+			format.Plural(scan.Requests, "request"))
+		out = append(out, scan)
+	}
+	if foldBots {
+		bot.Addresses = len(addresses)
+		bot.Score = score(OtherBot, largestBot, false)
+		bot.Who = format.Plural(bots, "bot")
+		bot.Reason = fmt.Sprintf("small bots, under %s requests each: %s, %s from %s", format.Comma(lim.smallBot),
+			format.Plural(bots, "bot"), format.Plural(bot.Requests, "request"), format.Plural(bot.Addresses, "address"))
+		out = append(out, bot)
+	}
+	return out
 }
 
 // logins are the findings of who tries logins, and fails at most of them.
@@ -784,11 +822,16 @@ func (f *firstRound) findings() (found []Finding) {
 		g := &f.groups[i+2]
 		reason := fmt.Sprintf("%s from %s, to %s", format.Plural(g.requests, "request"), format.Plural(len(g.clients), "address"),
 			format.Plural(len(g.hosts), "host"))
-		found = append(found, Finding{
+		x := Finding{
 			Kind: g.kind, Who: g.name, Reason: reason, Score: score(g.kind, g.requests, false), Requests: g.requests,
 			Addresses: len(g.clients), First: g.first, Last: g.last, Filter: filter.Quote("ua:" + g.word),
 			src: f.sourceOf(func(s *source) { s.group = uint32(i + 2) }),
-		})
+		}
+		if g.kind == OtherBot {
+			f.obs.add(kSmallBot, float64(g.requests), false)
+			x.SmallBot, x.clients = g.requests < f.lim.smallBot, g.clients
+		}
+		found = append(found, x)
 	}
 
 	// Odd requests.

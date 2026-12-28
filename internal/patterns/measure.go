@@ -44,6 +44,7 @@ const (
 	kAddressHostMin
 	kSmallScan
 	kSmallScans
+	kSmallBot
 	kScrapePages
 	kScrapeTime
 	kScrapeAssets
@@ -117,6 +118,11 @@ func networkFindings(found []Finding, _ *limits) (n int) {
 	return n
 }
 
+// botLines counts the lines of other bots as they're shown: the small ones in one when there are enough.
+func botLines(found []Finding, lim *limits) int {
+	return ofKind(OtherBot)(fold(slices.Clone(found), lim), lim)
+}
+
 // scannerLines counts the lines of scanners as they're shown: the small ones in one when there are enough.
 func scannerLines(found []Finding, lim *limits) int {
 	return ofKind(Scanner)(fold(slices.Clone(found), lim), lim)
@@ -177,8 +183,11 @@ var knobs = func() (k [knobCount]knob) {
 		"scanners", true, func(l *limits) *int { return &l.smallScan }, "scanner lines", scannerLines)
 	whole(kSmallScans, "SmallScans", "", "", false, func(l *limits) *int { return &l.smallScans }, "scanner lines", scannerLines)
 	k[kSmallScans].note = func(m *Measurement) string {
-		return "small scanners are one line from this many; there are " + format.Comma(m.SmallScanners) + " now"
+		return "small scanners, and small bots, are one line from this many; there are " + format.Comma(m.SmallScanners) +
+			" small scanners and " + format.Comma(m.SmallBots) + " small bots now"
 	}
+	whole(kSmallBot, "SmallBot", "small bots: requests of each other bot; under it, it's small",
+		"bots", false, func(l *limits) *int { return &l.smallBot }, "other bot lines", botLines)
 	whole(kScrapePages, "ScrapePages", "scraper: different pages, of each who reads at a steady pace",
 		clients, true, func(l *limits) *int { return &l.scrapePages }, "findings", ofKind(Scraper))
 	k[kScrapeTime] = knob{name: "ScrapeTime", what: "scraper: minutes it read for, of who has ScrapePages pages", of: clients,
@@ -415,6 +424,7 @@ func (f *firstRound) observeTogether(scanning, trying []uint32) {
 type source struct {
 	clients             []uint32 // their texts
 	group, method, host uint32
+	groups              []uint32 // more agents' groups, for the one line of the small bots
 	noRoute             bool
 }
 
@@ -460,6 +470,7 @@ type Measurement struct {
 	Requests, Clients, Days int // what was looked at: requests, clients (not the home ones), UTC dates
 	Rules                   []RuleMeasure
 	SmallScanners           int // how many small scanners there are
+	SmallBots               int // and small bots
 	Kinds                   []KindDays
 	Chosen                  string // the kind: words that chose the kinds, "" for all
 }
@@ -529,6 +540,9 @@ func MeasureWatched(log *logs.Log, view []uint32, isHome func(string) bool, chos
 	for i := range base {
 		if base[i].Small {
 			m.SmallScanners++
+		}
+		if base[i].SmallBot {
+			m.SmallBots++
 		}
 	}
 
@@ -603,8 +617,12 @@ func (j *judge) days(found []Finding) (days []int, ok bool) {
 			days[i] = int(dayOf(found[i].Last) - dayOf(found[i].First) + 1)
 		case s.noRoute:
 			noRoute = append(noRoute, uint32(i))
-		case s.group != 0:
-			groups[s.group] = append(groups[s.group], uint32(i))
+		case s.group != 0 || len(s.groups) > 0:
+			for _, g := range append([]uint32{s.group}, s.groups...) {
+				if g != 0 {
+					groups[g] = append(groups[g], uint32(i))
+				}
+			}
 		case s.method != 0:
 			methods[s.method] = append(methods[s.method], uint32(i))
 		case s.host != 0:
@@ -834,10 +852,10 @@ func NearWatched(log *logs.Log, view []uint32, isHome func(string) bool, chosen 
 	// A finding is shown when it's a line of its own: not one of the small scanners in their one line.
 	key := func(f *Finding) string { return fmt.Sprintf("%d %s", f.Kind, f.Who) }
 	shown := func(found []Finding, lim *limits) map[string]bool {
-		_, folded := folds(found, lim)
+		_, _, scans, bots := folds(found, lim)
 		out := map[string]bool{}
 		for i := range found {
-			if !folded || !found[i].Small {
+			if !(scans && found[i].Small || bots && found[i].SmallBot) {
 				out[key(&found[i])] = true
 			}
 		}
