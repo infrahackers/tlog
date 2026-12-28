@@ -52,6 +52,8 @@ const (
 	kBurstRequests
 	kBurstFactor
 	kBurstOthers
+	kBurstGap
+	kBurstAddresses
 	kOverRequests
 	kOverFactor
 	kOverBad
@@ -187,6 +189,12 @@ var knobs = func() (k [knobCount]knob) {
 		clients, true, false, false, func(l *limits) *float64 { return &l.burstFactor }, "findings", ofKind(Burst))
 	ratio(kBurstOthers, "BurstOthers", "burst: busiest minute over that of a usual client, of who has BurstRequests and no usual of its own",
 		clients, false, false, false, func(l *limits) *float64 { return &l.burstOthers }, "findings", ofKind(Burst))
+	k[kBurstGap] = knob{name: "BurstGap", what: "burst: minutes from the busiest minute of an address with a burst to that of the one before it in its network",
+		of: "addresses", atMost: true, get: func(l *limits) float64 { return l.burstGap.Minutes() },
+		set:    func(l *limits, v float64) { l.burstGap = time.Duration(v * float64(time.Minute)) },
+		counts: "findings", count: ofKind(Burst)}
+	whole(kBurstAddresses, "BurstAddresses", "burst: addresses in the minute of a network with the most, of who is far above its usual or has none",
+		"networks", false, func(l *limits) *int { return &l.burstAddresses }, "findings", ofKind(Burst))
 	whole(kOverRequests, "OverRequests", "overload: requests in an hour, of the hours with OverFactor times the usual",
 		"host hours", false, func(l *limits) *int { return &l.overRequests }, "findings", ofKind(Overload))
 	ratio(kOverFactor, "OverFactor", "overload: requests in an hour over the usual, of the hours with OverRequests",

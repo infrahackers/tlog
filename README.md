@@ -488,7 +488,7 @@ The weight is what the score starts from; see [The score](#the-score).
 | overload | 8 | A host with far more requests, 5xx or slow answers in an hour than is usual for it. |
 | scan tool | 8 | The agent is that of a program made to scan. |
 | scraper | 7 | A client that reads 100 or more different pages at a steady pace, without assets and mostly without a referrer. |
-| burst | 6 | A client or network with 60 or more requests in one minute, far above its usual. |
+| burst | 6 | A client or network with 60 or more requests in one minute, far above its usual; a network whose addresses have their bursts within minutes of each other, or with 20 or more addresses in one minute. |
 | quiet | 6 | A host that got a tenth or less of what is usual for it in an hour. |
 | many agents | 5 | One address with 10 or more different agents in one hour, and on average at most 5 requests with each in it. |
 | odd method | 5 | A method that sites rarely use, such as CONNECT, PROPFIND or TRACE. |
@@ -581,10 +581,20 @@ The details per kind:
 
 **Networks.** When 3 or more addresses of one network (a /24, or a /48 for IPv6) each scan or try logins, the
 network is the finding, with their numbers added up. When each of them asks for attack paths, 2 are enough:
-visitors don't ask for those, and two neighbours with tens of attack paths each are one scanner. The same goes for scrapers, when each address reads 20 pages or
-more that way, and for bursts, when 3 or more addresses are in that minute and none of them is a burst alone.
-Compared with the others, each address of a bursting network needs 5 times the busiest minute of the client in the
-middle.
+visitors don't ask for those, and two neighbours with tens of attack paths each are one scanner. The same goes for
+scrapers, when each address reads 20 pages or more that way. Bursts of a network are one finding in three ways:
+
+- 3 or more of its addresses each have a burst, each one at most 10 minutes after the one before: a campaign
+  spread over the addresses of a /24 has them all within minutes, and was a line for each address.
+  `203.0.113.0/24  40 addresses: 288–914 requests in 1 min each, 22,739 in all, within 5 min`. Enter shows those
+  minutes. A gap and not a window, so that a campaign that goes from address to address for longer is still one.
+- 3 or more addresses are in the network's busiest minute and none of them is a burst alone: the network's minute
+  is judged as a client's is. Compared with the others, each of its addresses needs 5 times the busiest minute of
+  the client in the middle.
+- 20 or more of its addresses in one minute, and 10 times the addresses it usually has in a minute: rotating
+  proxies send a request each from tens of addresses of one /24 in the same minute, which no count of requests
+  shows. A network that's only there for a moment is compared with the others: 20 times the most addresses in a
+  minute of the network in the middle, when there are 20 networks with 10 requests or more.
 
 **Wider ranges.** A scanner with addresses all over a provider's range has one or two in each /24, and none of
 them does enough to be a finding. So scanners, login attempts and scrapers are looked for a step wider too: in a
@@ -604,8 +614,10 @@ them does enough to be a finding. So scanners, login attempts and scrapers are l
 
 The widest range for which that holds is the finding, and the narrower networks and single addresses in it aren't
 findings beside it. It says how many networks and addresses it covers: `198.18.0.0/16: 6 networks, 6 addresses`. It
-scores as a network does. It is never wider than a /16 or a /32, and a burst stays a /24's: a burst is one minute,
-and what the rest of a wider range did in that minute isn't kept.
+scores as a network does. It is never wider than a /16 or a /32. Addresses with a burst each can be a wider range
+too, where they had their bursts together (with at most 10 minutes from one to the next, not when they started);
+a network's busiest minute and a minute with many addresses stay a /24's: what the rest of a wider range did in that
+minute isn't kept.
 
 **Pages, assets and data** are told apart by the path:
 

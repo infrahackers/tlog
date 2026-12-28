@@ -69,7 +69,8 @@ var Kinds = [kinds]About{
 		" pictures a browser loads with them and mostly without a referrer; crawlers that name themselves are left" +
 		" to their own kind"},
 	Burst: {"burst", 6, "a client, or the addresses of a network together, with far more requests in one minute" +
-		" than in its other minutes, or than other clients ever have"},
+		" than in its other minutes, or than other clients ever have; addresses of a network with a burst each," +
+		" within minutes, are one; so are tens of a network's addresses in one minute"},
 	Quiet: {"quiet", 6, "a host that's usually busy in an hour and got next to nothing: it may be down, or" +
 		" unreachable"},
 	ScanTool: {"scan tool", 8, "the agent is that of a program made to look for weak spots"},
