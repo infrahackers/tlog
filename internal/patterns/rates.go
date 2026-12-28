@@ -69,18 +69,17 @@ const (
 
 // rate is how fast one client, or one network, asks.
 type rate struct {
-	minute     int64 // the minute it's in
-	inMinute   uint32
-	peak       uint32 // the most in one minute
-	peakAt     int64  // that minute
-	peakFrom   uint32 // from how many addresses, for a network
-	fromNow    uint32 // addresses in the minute it's in
-	minutes    uint32 // minutes with requests
-	requests   uint32
-	first      int64
-	last       int64
-	addresses  uint32
-	sharesPeak bool // one of its addresses has a burst in the same minute
+	minute    int64 // the minute it's in
+	inMinute  uint32
+	peak      uint32 // the most in one minute
+	peakAt    int64  // that minute
+	peakFrom  uint32 // from how many addresses, for a network
+	fromNow   uint32 // addresses in the minute it's in
+	minutes   uint32 // minutes with requests
+	requests  uint32
+	first     int64
+	last      int64
+	addresses uint32
 }
 
 func (r *rate) add(t int64) {
@@ -128,14 +127,45 @@ type reader struct {
 }
 
 // steady reports whether it reads at a steady pace, and may so be a scraper or part of one.
-func (r *reader) steady(least uint32) bool {
-	if r.pages < least || r.gaps < 5 || float64(r.assets) > ScrapeAssets*float64(r.pages) ||
-		float64(r.referred) > ScrapeReferrers*float64(r.pages) {
+func (r *reader) steady(least uint32, lim *limits) bool {
+	if r.pages < least || r.gaps < 5 || float64(r.assets) > lim.scrapeAssets*float64(r.pages) ||
+		float64(r.referred) > lim.scrapeReferrers*float64(r.pages) {
 		return false
 	}
-	mean := r.gapSum / float64(r.gaps)
-	spread := math.Sqrt(max(r.gapSq/float64(r.gaps)-mean*mean, 0))
-	return spread <= ScrapeSpread*mean
+	mean, spread := r.timing()
+	return spread <= lim.scrapeSpread*mean
+}
+
+// timing is the average time between two of its pages, and the spread of it (its standard deviation), in seconds.
+func (r *reader) timing() (mean, spread float64) {
+	mean = r.gapSum / float64(max(r.gaps, 1))
+	return mean, math.Sqrt(max(r.gapSq/float64(max(r.gaps, 1))-mean*mean, 0))
+}
+
+// observe tells obs how a reader with enough pages to be a scraper reads: its share of assets, of referrers, and
+// its spread against its average, each when the other two are within their limits.
+func (r *reader) observe(obs *observer, lim *limits) {
+	if obs == nil || r.pages < uint32(lim.scrapePages) || r.gaps < 5 {
+		return
+	}
+	assets, referred := float64(r.assets)/float64(r.pages), float64(r.referred)/float64(r.pages)
+	mean, spread := r.timing()
+	ratio := 0.0
+	if spread > 0 {
+		ratio = spread / max(mean, 1e-9)
+	}
+	okAssets := float64(r.assets) <= lim.scrapeAssets*float64(r.pages)
+	okReferred := float64(r.referred) <= lim.scrapeReferrers*float64(r.pages)
+	okSpread := spread <= lim.scrapeSpread*mean
+	if okReferred && okSpread {
+		obs.add(kScrapeAssets, assets, false)
+	}
+	if okAssets && okSpread {
+		obs.add(kScrapeReferrers, referred, false)
+	}
+	if okAssets && okReferred {
+		obs.add(kScrapeSpread, ratio, false)
+	}
 }
 
 // hours is what a host got, hour by hour from its first.
@@ -148,17 +178,28 @@ type hours struct {
 
 type inHour struct{ requests, failed, slow uint32 }
 
-// baselines finds the scrapers, the bursts and the hosts that are overloaded or quiet. It goes through the
-// requests once more, in the order of their times, and keeps for each client only where it is: the minute it's
-// in, when its last page was. Nothing is kept for each request.
-func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, paths, methods []uint8,
-	ranges *ranger, country, provider func([]*client) string, p *progress) []Finding {
-	table := log.Strings
-	readers := make([]reader, len(clients))
-	var networks []rate
-	networkOf := map[string]uint32{}
+// rates is what the round over the requests in the order of their times counted: for each client only where it
+// is, the minute it's in and when its last page was, and for each host its hours. Nothing is kept for each
+// request. It doesn't depend on the limits: rates.findings judges it.
+type rates struct {
+	log       *logs.Log
+	view      []uint32
+	f         *firstRound
+	readers   []reader
+	networks  []rate
+	networkOf map[string]uint32
+	hosts     []hours
+	scraped   map[scrapeKey][]*scrapeActor // the scrapers' pages, kept for other limits when the judge is loose
+}
+
+// countRates goes through the requests once more, for the scrapers, the bursts and the hosts that are overloaded
+// or quiet; nil when p said not to go on.
+func countRates(log *logs.Log, view []uint32, f *firstRound, p *progress) *rates {
+	table, index, clients, paths, methods := log.Strings, f.index, f.clients, f.paths, f.methods
+	rt := &rates{log: log, view: view, f: f, readers: make([]reader, len(clients)), networkOf: map[string]uint32{},
+		scraped: map[scrapeKey][]*scrapeActor{}}
+	readers, networkOf := rt.readers, rt.networkOf
 	hostIndex := make([]uint32, table.Len())
-	var hosts []hours
 
 	if !p.start(2) {
 		return nil
@@ -178,15 +219,15 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 			name := summary.Network(table.Text(r.Client))
 			n := networkOf[name]
 			if n == 0 {
-				networks = append(networks, rate{})
-				n = uint32(len(networks))
+				rt.networks = append(rt.networks, rate{})
+				n = uint32(len(rt.networks))
 				networkOf[name] = n
 			}
 			rd.network = n
-			networks[n-1].addresses++
+			rt.networks[n-1].addresses++
 		}
 		rd.add(r.Time())
-		network := &networks[rd.network-1]
+		network := &rt.networks[rd.network-1]
 		network.add(r.Time())
 		if m := r.Time() / minute; rd.seenAt != m || rd.requests == 1 {
 			rd.seenAt = m
@@ -218,11 +259,11 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 		}
 		hi := hostIndex[r.Host]
 		if hi == 0 {
-			hosts = append(hosts, hours{id: r.Host, first: r.Time() / hour})
-			hi = uint32(len(hosts))
+			rt.hosts = append(rt.hosts, hours{id: r.Host, first: r.Time() / hour})
+			hi = uint32(len(rt.hosts))
 			hostIndex[r.Host] = hi
 		}
-		h := &hosts[hi-1]
+		h := &rt.hosts[hi-1]
 		nth := r.Time()/hour - h.first
 		if nth < 0 || nth >= MaxHours {
 			continue // a time before the one before it, or far off: not what a log has
@@ -243,69 +284,66 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 	for i := range readers {
 		readers[i].close()
 	}
-	for i := range networks {
-		networks[i].close()
+	for i := range rt.networks {
+		rt.networks[i].close()
 	}
+	return rt
+}
 
-	var found []Finding
-	found = append(found, scrapers(log, view, index, clients, readers, paths, methods, ranges, country, provider, p)...)
-	found = append(found, bursts(table, clients, readers, networks, networkOf, country, provider)...)
-	first, last := log.At(int(view[0])).Time(), log.At(int(view[len(view)-1])).Time()
-	for i := range hosts {
-		found = append(found, hostFindings(table, &hosts[i], first, last)...)
+// findings are the scrapers, the bursts and the hosts that are overloaded or quiet, by limits; ok is false when p
+// said not to go on.
+func (rt *rates) findings(lim *limits, obs *observer, p *progress) (found []Finding, ok bool) {
+	scraping, ok := rt.scrapers(lim, obs, p)
+	if !ok {
+		return nil, false
 	}
-	return found
+	found = append(found, scraping...)
+	found = append(found, rt.bursts(lim, obs)...)
+	first, last := rt.log.At(int(rt.view[0])).Time(), rt.log.At(int(rt.view[len(rt.view)-1])).Time()
+	for i := range rt.hosts {
+		found = append(found, hostFindings(rt.log.Strings, &rt.hosts[i], first, last, lim, obs)...)
+	}
+	return found, true
+}
+
+// scrapeActor is who may scrape: a client by itself, or three of a network that each read a little this way.
+type scrapeActor struct {
+	together
+	pages int // different ones
 }
 
 // scrapers gives the clients, and the networks of clients, that read many pages as no person does.
-func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, readers []reader, paths, methods []uint8,
-	ranges *ranger, country, provider func([]*client) string, p *progress) []Finding {
-	table := log.Strings
-	// Who may be one: a client by itself, or three of a network that each read a little this way.
-	var reading []uint32
-	for i := range readers {
-		if rd := &readers[i]; !clients[i].crawler && !clients[i].home && rd.steady(ScrapeMember) {
-			reading = append(reading, uint32(i))
+func (rt *rates) scrapers(lim *limits, obs *observer, p *progress) (found []Finding, ok bool) {
+	f, readers, clients := rt.f, rt.readers, rt.f.clients
+	table := rt.log.Strings
+	actors, counted := rt.scraped[lim.scrapeKey()]
+	if !counted {
+		var reading []uint32
+		for i := range readers {
+			if rd := &readers[i]; !clients[i].crawler && !clients[i].home {
+				rd.observe(obs, lim)
+				if rd.steady(ScrapeMember, lim) {
+					reading = append(reading, uint32(i))
+				}
+			}
+		}
+		// Loose, every steady reader's pages are counted, for --measure: fewer than ScrapePages are never a
+		// scraper anyway, as its different pages are at most its pages.
+		for _, t := range f.ranges.group(reading) {
+			if t.name != "" || f.loose || readers[t.members[0]].pages >= uint32(lim.scrapePages) {
+				actors = append(actors, &scrapeActor{together: t})
+			}
+		}
+		if len(actors) > 0 && !rt.pages(actors, p) {
+			return nil, false
+		}
+		if f.loose {
+			rt.scraped[lim.scrapeKey()] = actors
 		}
 	}
-	type actor struct {
-		together
-		pages int // different ones
-	}
-	var actors []*actor
-	for _, t := range ranges.group(reading) {
-		if t.name != "" || readers[t.members[0]].pages >= ScrapePages {
-			actors = append(actors, &actor{together: t})
-		}
-	}
-	if len(actors) == 0 {
-		return nil
-	}
-	for i, a := range actors {
-		for _, m := range a.members {
-			readers[m].actor = uint32(i + 1)
-		}
-	}
-	// Their different pages: a second round, over their requests only.
-	var pages pairs.Set
-	if !p.start(3) {
-		return nil
-	}
-	for i, at := range view {
-		if i&(progressStep-1) == 0 && !p.at(i) {
-			return nil
-		}
-		r := log.At(int(at))
-		ci := index[r.Client] - 1
-		if a := readers[ci].actor; a != 0 && paths[r.Path]&(pathAsset|pathData|pathAttack|pathProbe) == 0 &&
-			methods[log.Method(r)] == 1 && r.Status >= 200 && r.Status < 400 {
-			pages.Add(a, r.Path)
-		}
-	}
-	pages.Each(func(a uint32, n int) { actors[a-1].pages = n })
-	var found []Finding
 	for _, a := range actors {
-		if a.pages < ScrapePages {
+		f.obs.add(kScrapePages, float64(a.pages), a.name != "")
+		if a.pages < lim.scrapePages {
 			continue
 		}
 		var members []*client
@@ -323,7 +361,8 @@ func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, re
 			active = max(active, rd.gapSum)
 			first, last = min(first, rd.first), max(last, rd.last)
 		}
-		if active < ScrapeTime.Seconds() {
+		f.obs.add(kScrapeTime, active/60, a.name != "")
+		if active < lim.scrapeTime.Seconds() {
 			continue
 		}
 		name, together := a.name, a.acting()
@@ -335,14 +374,45 @@ func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, re
 			referrer = fmt.Sprintf("a referrer on %s", share(referred, pages))
 		}
 		found = append(found, Finding{
-			Kind: Scraper, Who: name, Country: country(members), Provider: provider(members),
+			Kind: Scraper, Who: name, Country: f.country(members), Provider: f.provider(members),
 			Reason: fmt.Sprintf("%s%s, %s, %s, %s, for %s", together, format.Plural(a.pages, "page"), format.Plural(assets, "asset"),
 				referrer, pace(perSecond), Took(int64(active*float64(time.Second)))),
 			Score: score(Scraper, a.pages, a.name != ""), Requests: requests, Addresses: len(members), First: first,
-			Last: last, Filter: summary.Term("client", name),
+			Last: last, Filter: summary.Term("client", name), src: f.source(members),
 		})
 	}
-	return found
+	return found, true
+}
+
+// pages counts the different pages of who may scrape: a round over their requests only. false when p said not to
+// go on.
+func (rt *rates) pages(actors []*scrapeActor, p *progress) bool {
+	log, readers, index, paths, methods := rt.log, rt.readers, rt.f.index, rt.f.paths, rt.f.methods
+	for i := range readers {
+		readers[i].actor = 0
+	}
+	for i, a := range actors {
+		for _, m := range a.members {
+			readers[m].actor = uint32(i + 1)
+		}
+	}
+	var pages pairs.Set
+	if !p.start(3) {
+		return false
+	}
+	for i, at := range rt.view {
+		if i&(progressStep-1) == 0 && !p.at(i) {
+			return false
+		}
+		r := log.At(int(at))
+		ci := index[r.Client] - 1
+		if a := readers[ci].actor; a != 0 && paths[r.Path]&(pathAsset|pathData|pathAttack|pathProbe) == 0 &&
+			methods[log.Method(r)] == 1 && r.Status >= 200 && r.Status < 400 {
+			pages.Add(a, r.Path)
+		}
+	}
+	pages.Each(func(a uint32, n int) { actors[a-1].pages = n })
+	return true
 }
 
 // pace writes a rate as people say it: 3 per s, or 1 per 2 s.
@@ -386,8 +456,8 @@ func span(from, length int64) []string {
 }
 
 // bursts gives the clients and networks with a minute far above what's usual.
-func bursts(table *logs.Table, clients []client, readers []reader, networks []rate, networkOf map[string]uint32,
-	country, provider func([]*client) string) []Finding {
+func (rt *rates) bursts(lim *limits, obs *observer) []Finding {
+	table, f, clients, readers, networks := rt.log.Strings, rt.f, rt.f.clients, rt.readers, rt.networks
 	// What the others do at most in a minute: the busiest minute of the client in the middle.
 	var peaks []uint32
 	for i := range readers {
@@ -403,49 +473,65 @@ func bursts(table *logs.Table, clients []client, readers []reader, networks []ra
 	// burst tells whether a rate has one, and writes why. A network without minutes of its own to compare with
 	// is compared with the others by what each of its addresses did, as a network of visitors is busier than one.
 	burst := func(r *rate, network bool) (reason string, ok bool) {
-		if r.peak < BurstRequests {
-			return "", false
-		}
+		enough := int(r.peak) >= lim.burstRequests
 		in := fmt.Sprintf("%s in 1 min", format.Plural(int(r.peak), "request"))
 		if usual, known := r.usual(); known {
-			if float64(r.peak) < BurstFactor*max(usual, 1) {
+			far := float64(r.peak) >= lim.burstFactor*max(usual, 1)
+			if enough {
+				obs.add(kBurstFactor, float64(r.peak)/max(usual, 1), network)
+			}
+			if far {
+				obs.add(kBurstRequests, float64(r.peak), network)
+			}
+			if !enough || !far {
 				return "", false
 			}
 			return fmt.Sprintf("%s, %s its usual (%.0f per min)", in, times(float64(r.peak)/max(usual, 1)), max(usual, 1)), true
 		}
-		each, per, factor := float64(r.peak), "", float64(BurstOthers)
+		each, per, factor := float64(r.peak), "", lim.burstOthers
 		if network {
 			each, per, factor = each/float64(max(r.peakFrom, 1)), "each ", BurstEach
 		}
-		if others == 0 || each < factor*others {
+		far := others != 0 && each >= factor*others
+		if enough && others != 0 && !network {
+			obs.add(kBurstOthers, each/others, false)
+		}
+		if far {
+			obs.add(kBurstRequests, float64(r.peak), network)
+		}
+		if !enough || !far {
 			return "", false
 		}
 		return fmt.Sprintf("%s, %s%s the busiest minute of a usual client here (%.0f)", in, per, times(each/others), others), true
 	}
 	var found []Finding
+	sharesPeak := make([]bool, len(networks)) // one of its addresses has a burst in the same minute
 	for i := range readers {
+		if clients[i].home {
+			continue
+		}
 		rd := &readers[i]
 		reason, ok := burst(&rd.rate, false)
-		if !ok || clients[i].home {
+		if !ok {
 			continue
 		}
 		if network := &networks[rd.network-1]; network.peakAt == rd.peakAt {
-			network.sharesPeak = true
+			sharesPeak[rd.network-1] = true
 		}
 		name := table.Text(clients[i].id)
 		at := rd.peakAt * minute
 		found = append(found, Finding{
-			Kind: Burst, Who: name, Country: country([]*client{&clients[i]}), Provider: provider([]*client{&clients[i]}), Reason: reason,
+			Kind: Burst, Who: name, Country: f.country([]*client{&clients[i]}), Provider: f.provider([]*client{&clients[i]}), Reason: reason,
 			Score: score(Burst, int(rd.peak), false), Requests: int(rd.peak), Addresses: 1, First: at, Last: at + minute - 1,
 			Filter: filter.Join(append([]string{"client:" + name}, span(at, minute)...)),
 		})
 	}
 	// Networks whose addresses do it together, where it isn't one of them by itself.
 	members := map[uint32][]*client{}
-	for name, n := range networkOf {
+	for name, n := range rt.networkOf {
 		network := &networks[n-1]
 		reason, ok := burst(network, true)
-		if !ok || network.sharesPeak || network.peakFrom < Together {
+		if !ok || sharesPeak[n-1] || int(network.peakFrom) < lim.together {
 			continue
 		}
 		if members[n] == nil {
@@ -457,7 +543,7 @@ func bursts(table *logs.Table, clients []client, readers []reader, networks []ra
 		}
 		at := network.peakAt * minute
 		found = append(found, Finding{
-			Kind: Burst, Who: name, Country: country(members[n]), Provider: provider(members[n]),
+			Kind: Burst, Who: name, Country: f.country(members[n]), Provider: f.provider(members[n]),
 			Reason: fmt.Sprintf("%s addresses: %s", format.Comma(int(network.peakFrom)), reason),
 			Score:  score(Burst, int(network.peak), true), Requests: int(network.peak), Addresses: int(network.peakFrom),
 			First: at, Last: at + minute - 1,
@@ -469,8 +555,8 @@ func bursts(table *logs.Table, clients []client, readers []reader, networks []ra
 
 // hostFindings gives the hour in which a host was most overloaded, and the last one in which it was quiet. first
 // and last are the times of the first and the last request that are looked at: the hours they're in aren't whole.
-func hostFindings(table *logs.Table, h *hours, first, last int64) []Finding {
-	if h.total < OverBad {
+func hostFindings(table *logs.Table, h *hours, first, last int64, lim *limits, obs *observer) []Finding {
+	if h.total < uint32(lim.overBad) {
 		return nil // too little for anything to stand out
 	}
 	firstHour, lastHour := first/hour, min(last/hour, h.first+MaxHours-1)
@@ -536,7 +622,13 @@ func hostFindings(table *logs.Table, h *hours, first, last int64) []Finding {
 		// Overloaded: far more requests, or far more of them that failed or were slow.
 		var why []string
 		n := 0
-		if in.requests >= OverRequests && float64(in.requests) >= OverFactor*max(requests, 1) {
+		if in.requests >= uint32(lim.overRequests) {
+			obs.add(kOverFactor, float64(in.requests)/max(requests, 1), false)
+		}
+		if float64(in.requests) >= lim.overFactor*max(requests, 1) {
+			obs.add(kOverRequests, float64(in.requests), false)
+		}
+		if in.requests >= uint32(lim.overRequests) && float64(in.requests) >= lim.overFactor*max(requests, 1) {
 			why = append(why, fmt.Sprintf("%s %s at %s (%s, usually %s)", times(float64(in.requests)/max(requests, 1)), what,
 				clock, format.Plural(int(in.requests), "request"), format.Comma(int(math.Round(requests)))))
 			n = int(in.requests)
@@ -546,7 +638,13 @@ func hostFindings(table *logs.Table, h *hours, first, last int64) []Finding {
 			now, then uint32
 		}{{"5xx", in.failed, was.failed}, {"slow", in.slow, was.slow}} {
 			part, before := float64(bad.now)/float64(max(in.requests, 1)), float64(bad.then)/float64(max(was.requests, 1))
-			if bad.now < OverBad || part < OverShare || part < OverFactor*before {
+			if part >= lim.overShare && part >= lim.overFactor*before {
+				obs.add(kOverBad, float64(bad.now), false)
+			}
+			if bad.now >= uint32(lim.overBad) && part >= lim.overFactor*before {
+				obs.add(kOverShare, part, false)
+			}
+			if bad.now < uint32(lim.overBad) || part < lim.overShare || part < lim.overFactor*before {
 				continue
 			}
 			if len(why) == 0 {
@@ -570,7 +668,15 @@ func hostFindings(table *logs.Table, h *hours, first, last int64) []Finding {
 		}
 		// Quiet: next to nothing where there's usually a lot. Only against the same hour on earlier days (a
 		// night is quiet next to a median hour), and only for a whole hour.
-		if what == "its usual" && whole(at) && requests >= QuietUsual && float64(in.requests) <= QuietShare*requests {
+		if what == "its usual" && whole(at) {
+			if requests >= float64(lim.quietUsual) {
+				obs.add(kQuietShare, float64(in.requests)/requests, false)
+			}
+			if float64(in.requests) <= lim.quietShare*requests {
+				obs.add(kQuietUsual, requests, false)
+			}
+		}
+		if what == "its usual" && whole(at) && requests >= float64(lim.quietUsual) && float64(in.requests) <= lim.quietShare*requests {
 			quietFor++
 			reason := fmt.Sprintf("%s at %s, usually %s", format.Plural(int(in.requests), "request"), clock,
 				format.Comma(int(math.Round(requests))))

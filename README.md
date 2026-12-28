@@ -652,6 +652,69 @@ These are rules of thumb on what is in the log, and they can be wrong both ways:
 The lists are in `internal/patterns`: `agents.go` for the agents and `paths.go` for the paths, a line each. The
 thresholds are constants in `patterns.go` and `rates.go`.
 
+### Measuring the thresholds
+
+Whether a threshold fits is best seen on a real log, which shouldn't leave the server it's on. Two options of
+`tlog patterns` help with that:
+
+- **`--measure`** prints, in place of the findings, counts and ranges only: no address, network, host, path,
+  agent, country or provider, not even the most of one. So what it prints can be shared, to talk about the
+  thresholds. For each threshold it gives how the value that the rule measures spreads around it (per address,
+  and per network for addresses that act together, or per host hour), with the threshold's range marked, and how
+  many findings the rule gives as it is, a step looser and a step stricter. A step is 1 for small whole numbers,
+  and half or twice as much for the others; a share goes halfway to 1 where twice would be more. At the end it
+  counts the findings as `tlog patterns` prints them by kind, by how many UTC dates their requests are on, and how
+  many a bonus for the days would move into and out of the top 20 and the top 100: 10 % more for each date after
+  the first, at most 1.5 times the score (P5). The bonus is only measured; the scores don't have it.
+- **`--near`** prints what is just under a threshold: the findings that a threshold one step looser would give,
+  in the usual format, each with the threshold it's near at the start of its why (`near ScanAttacks 2, now 3:`).
+  Look at them where the log is, and judge whether they're attacks or harmless: `-f client:…` shows a near one's
+  requests. **It has addresses, hosts and paths in it: it's for looking at on the server, not for sharing.**
+
+Both look at the requests in the filter, as `tlog patterns` does: `-f`, `since:`, the cache and the memory limit
+work the same, and `kind:` chooses the kinds that `--measure` counts the days of and that `--near` prints.
+`--measure` takes a few times as long as `tlog patterns`, as each rule is judged again for each step.
+
+```sh
+sudo tlog patterns --measure -f since:7d > measure.txt   # counts only: safe to share
+sudo tlog patterns --near -f since:7d | less -S         # addresses: look at it here
+```
+
+Part of what `--measure` prints for the demo log:
+
+```
+ScanAttacks = 3, at least
+  scanner: requests for attack paths (and probe paths that count), of each who may scan
+  value  addresses  networks
+  0              2         1
+  1              0         0
+  2              0         0
+  3              0         0  ← the threshold
+  4              0         0
+  5–6            0         0
+  7–30           1         2
+  >30            0         0
+  scanners: 3 at 2, 3 at 3 (now), 3 at 4
+
+QuietShare = 0.1, at most
+  quiet: requests in an hour over the usual, of the hours with QuietUsual or more usually
+  value       host hours
+  ≤0.01                0
+  0.01–0.025           0
+  0.025–0.05           0
+  0.05–0.1             1  ← the threshold
+  0.1–0.2              2
+  0.2–0.4              4
+  >0.4               202
+  findings: 2 at 0.2, 1 at 0.1 (now), 0 at 0.05
+```
+
+A range such as `5–6` has its lower end in it for a threshold of at least, and its upper end for one of at most.
+Each threshold counts the findings of its kind, the small scanners a line each; the refused ones count the
+addresses in the refused finding, `Together` the findings about networks, and `SmallScan` and `SmallScans` the
+scanner lines as they're printed. The day counts take the days of a finding's clients (or agent, method or host),
+also their requests that aren't part of the finding.
+
 ## Countries
 
 With a country database tlog knows the country of each client. You get:
@@ -777,6 +840,8 @@ Debian's default), with or without `.gz`.
 | `--asn FILE` | `TLOG_ASN` | An ASN database. See [Providers](#providers). |
 | `--min-score N` | | For `tlog patterns`: only the findings with a score of N or more. |
 | `--limit N` | | For `tlog patterns`: at most N findings, the highest scores; 0 for all of them. 500 without it. |
+| `--measure` | | For `tlog patterns`: in place of the findings, how the thresholds fit the log, in counts only, to share. See [Measuring the thresholds](#measuring-the-thresholds). |
+| `--near` | | For `tlog patterns`: what is just under a threshold, a finding a line, to look at where the log is; not to share. See [Measuring the thresholds](#measuring-the-thresholds). |
 | `--max-memory SIZE` | `TLOG_MAX_MEMORY` | How much memory tlog, the whole process, may take before it asks: `512M`, `2G`, `1.5G`, or bytes; `0` for no limit. See [Memory](#memory). |
 | `--no-query-string` | `TLOG_NO_QUERY_STRING=1` | Leave the query string (from the first `?`) out of the paths while reading, to save memory on a site where nearly every request has a query of its own. Never on by itself, and only for that: it **hides what scanners send in queries**, so [Patterns](#patterns) sees less (an attack that's only in the query, such as `/?file=../../etc/passwd`, isn't found), and `path:`, the groups and the browser see the paths without their queries. tlog says so on standard error, and in the browser at the start. See [The cache](#the-cache) for how it's cached. |
 | `--no-cache` | `TLOG_CACHE=off` | Leave the cache alone: every file is read from the log, and nothing is kept. See [The cache](#the-cache). |

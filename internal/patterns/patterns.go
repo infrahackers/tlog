@@ -154,6 +154,9 @@ type Finding struct {
 	// Small is a small scanner, or the one line for many of them: what kind:small-scans asks for. The one line's
 	// Filter is that word, as no filter can name thousands of addresses.
 	Small bool
+
+	size int     // what a scanner scores by: its misses plus three for each hit
+	src  *source // whose requests it's about, for --measure; nil otherwise
 }
 
 // Why is the reason, with the provider after it when there's one: where it comes from helps to judge it.
@@ -414,7 +417,7 @@ func init() {
 // hit reports whether a request for an attack or a probe path counts for a scanner. An attack path always does,
 // whatever the answer. A probe path does when it missed (see missing), but not on a host that has that software,
 // and not when the client names itself as a crawler: a crawler follows old links to plugins that are gone.
-func hit(r *logs.Request, class uint8, c *client, hosts *hostAnswers) bool {
+func hit(r *logs.Request, class uint8, c *client, hosts *hostAnswers, lim *limits) bool {
 	if class&pathAttack != 0 {
 		return true
 	}
@@ -422,7 +425,7 @@ func hit(r *logs.Request, class uint8, c *client, hosts *hostAnswers) bool {
 		return false
 	}
 	// A client that's mostly refused is refused its probe paths as well: that's no answer about them.
-	if refusal(r.Status) >= 0 && float64(c.refused) > RefusedShare*float64(c.requests) {
+	if refusal(r.Status) >= 0 && float64(c.refused) > lim.refusedShare*float64(c.requests) {
 		return false
 	}
 	return r.NoRoute() || !hosts.has(r.Host, r.Path)
