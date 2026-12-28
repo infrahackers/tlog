@@ -34,6 +34,9 @@ type limits struct {
 	overShare                     float64
 	quietUsual                    int
 	quietShare                    float64
+	providerTogether              int
+	providerWindow                time.Duration
+	providerFactor                float64
 }
 
 // defaults are the thresholds that Find uses: the constants.
@@ -49,6 +52,7 @@ var defaults = limits{
 	burstGap: BurstGap, burstAddresses: BurstAddresses,
 	overRequests: OverRequests, overFactor: OverFactor, overBad: OverBad, overShare: OverShare,
 	quietUsual: QuietUsual, quietShare: QuietShare,
+	providerTogether: ProviderTogether, providerWindow: ProviderWindow, providerFactor: ProviderFactor,
 }
 
 // wideTogether is WideTogether for these limits: one more than a /24 takes.

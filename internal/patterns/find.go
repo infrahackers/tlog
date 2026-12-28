@@ -119,7 +119,8 @@ func (j *judge) judge(lim *limits, obs *observer) (found []Finding, ok bool) {
 	if !ok || j.p.halted() {
 		return nil, false
 	}
-	return append(found, more...), true
+	first, last := j.log.At(int(j.view[0])).Time(), j.log.At(int(j.view[len(j.view)-1])).Time()
+	return f.campaigns(append(found, more...), first, last), true
 }
 
 // firstRound is what the first round over the requests finds: what each client did, and what each different
@@ -618,7 +619,8 @@ func (f *firstRound) scanners(counted []*actor) (found []Finding) {
 			Kind: Scanner, Who: name, Country: f.country(a.members), Provider: f.provider(a.members), Reason: reason + ", " + when(first, last, a.days),
 			Score: s, Requests: all, Addresses: len(a.members),
 			First: first, Last: last, Filter: word,
-			Small: a.served == 0 && size < lim.smallScan, size: size, src: f.source(a.members),
+			Small: a.served == 0 && size < lim.smallScan, size: size, served: a.served, attackPaths: a.attackPaths,
+			src: f.source(a.members),
 		})
 	}
 	if refusals.addresses > 0 {

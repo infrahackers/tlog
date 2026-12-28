@@ -59,7 +59,7 @@ type About struct {
 var Kinds = [kinds]About{
 	Scanner: {"scanner", 10, "asks for attack paths (/.env, /.git/, ../ and the like), for software the site doesn't" +
 		" have (wp-login.php and such that got a 4xx), or for many different paths that nearly all aren't there, or" +
-		" that are thousands of 404s"},
+		" that are thousands of 404s; with an ASN database also a provider whose addresses each scan in the same hour"},
 	Logins: {"login attempts", 9, "many POSTs to a login page that failed: a 401, 403 or 429, or a 200 that the" +
 		" client didn't follow up with any other request"},
 	Overload: {"overload", 8, "a host with far more requests in an hour than it usually has in that hour, or far more" +
@@ -70,7 +70,8 @@ var Kinds = [kinds]About{
 		" to their own kind"},
 	Burst: {"burst", 6, "a client, or the addresses of a network together, with far more requests in one minute" +
 		" than in its other minutes, or than other clients ever have; addresses of a network with a burst each," +
-		" within minutes, are one; so are tens of a network's addresses in one minute"},
+		" within minutes, are one; so are tens of a network's addresses in one minute, and with an ASN database a" +
+		" provider's addresses with a burst each in the same hour"},
 	Quiet: {"quiet", 6, "a host that's usually busy in an hour and got next to nothing: it may be down, or" +
 		" unreachable"},
 	ScanTool: {"scan tool", 8, "the agent is that of a program made to look for weak spots"},
@@ -169,8 +170,11 @@ type Finding struct {
 	// Filter is that word, as no filter can name thousands of addresses.
 	Small bool
 
-	size int     // what a scanner scores by: its misses plus three for each hit
-	src  *source // whose requests it's about, for --measure; nil otherwise
+	size        int     // what a scanner scores by: its misses plus three for each hit
+	served      int     // a scanner's attack paths that were answered with a 2xx
+	attackPaths int     // a scanner's different attack paths
+	campaign    bool    // about a provider's campaign: see campaigns
+	src         *source // whose requests it's about, for --measure; nil otherwise
 }
 
 // Why is the reason, with the provider after it when there's one: where it comes from helps to judge it.

@@ -483,12 +483,12 @@ The weight is what the score starts from; see [The score](#the-score).
 
 | Kind | Weight | When it is a finding |
 | --- | --- | --- |
-| scanner | 10 | A client with 3 or more requests for attack paths, or with 15 or more different paths of which 90 % weren't there: a 404, a 410 or no route. Or with 1,000 or more requests that weren't there, on 15 or more paths, whatever the share. |
+| scanner | 10 | A client with 3 or more requests for attack paths, or with 15 or more different paths of which 90 % weren't there: a 404, a 410 or no route. Or with 1,000 or more requests that weren't there, on 15 or more paths, whatever the share. With an ASN database, a provider whose addresses all over its ranges scan in the same hour. |
 | login attempts | 9 | 10 or more POSTs to a login page, of which 70 % failed. |
 | overload | 8 | A host with far more requests, 5xx or slow answers in an hour than is usual for it. |
 | scan tool | 8 | The agent is that of a program made to scan. |
 | scraper | 7 | A client that reads 100 or more different pages at a steady pace, without assets and mostly without a referrer. |
-| burst | 6 | A client or network with 60 or more requests in one minute, far above its usual; a network whose addresses have their bursts within minutes of each other, or with 20 or more addresses in one minute. |
+| burst | 6 | A client or network with 60 or more requests in one minute, far above its usual; a network whose addresses have their bursts within minutes of each other, or with 20 or more addresses in one minute; with an ASN database, a provider whose addresses each have a burst in the same hour. |
 | quiet | 6 | A host that got a tenth or less of what is usual for it in an hour. |
 | many agents | 5 | One address with 10 or more different agents in one hour, and on average at most 5 requests with each in it. |
 | odd method | 5 | A method that sites rarely use, such as CONNECT, PROPFIND or TRACE. |
@@ -619,6 +619,25 @@ too, where they had their bursts together (with at most 10 minutes from one to t
 a network's busiest minute and a minute with many addresses stay a /24's: what the rest of a wider range did in that
 minute isn't kept.
 
+**Providers' campaigns.** With an [ASN database](#providers), a campaign spread over a provider's ranges is found
+too: its addresses are in so many networks, one or two in each, that no network or wider range of them is theirs
+(the provider's visitors are in them as well), and each address is a small scanner or a burst of its own. So the
+findings about single addresses of one provider that are each a scanner (without a 2xx for an attack path) or each
+a burst, and that aren't in a network's finding already, are one finding when:
+
+- 10 or more of them start within an hour of the first: a large provider has a few unrelated scanners in any
+  hour, and 10 is where small scanners are one line too. A window and not a gap, as a provider with scanners all
+  day would otherwise chain them into one.
+- That's 5 times the provider's usual: as many of its scanners (or bursts) per hour in the rest of what is looked
+  at. A provider with ten unrelated scanners in many of its hours has no campaign.
+
+Who is the provider, and the why says how many addresses in how many networks, with what each did:
+`AS64496 Example Cloud  121 addresses in 121 networks: scanners, 3–7 attack paths each, none answered with a 2xx,
+824 requests, within 59 min`. It scores as a network does, by what all of them did. Enter filters on the provider
+and the time: `asn:AS64496 since:… until:…`, which has the provider's other requests of that time too. A provider's
+scanners and its bursts are campaigns apart. Without an ASN database there are none. Its small scanners aren't in
+`kind:small-scans` any more: they're in its line.
+
 **Pages, assets and data** are told apart by the path:
 
 - An asset has the extension of a style sheet, a script, a picture, a font or a video, or is in a folder such as
@@ -681,7 +700,7 @@ These are rules of thumb on what is in the log, and they can be wrong both ways:
   up to the end of the log is only seen while other hosts still get requests.
 
 The lists are in `internal/patterns`: `agents.go` for the agents and `paths.go` for the paths, a line each. The
-thresholds are constants in `patterns.go` and `rates.go`.
+thresholds are constants in `patterns.go`, `rates.go` and `campaigns.go`.
 
 ### Measuring the thresholds
 
@@ -742,7 +761,8 @@ QuietShare = 0.1, at most
 
 A range such as `5–6` has its lower end in it for a threshold of at least, and its upper end for one of at most.
 Each threshold counts the findings of its kind, the small scanners a line each; the refused ones count the
-addresses in the refused finding, `Together` and `TogetherAttacks` the findings about networks, and `SmallScan` and `SmallScans` the
+addresses in the refused finding, `Together` and `TogetherAttacks` the findings about networks, `ProviderTogether`,
+`ProviderWindow` and `ProviderFactor` the findings about providers' campaigns, and `SmallScan` and `SmallScans` the
 scanner lines as they're printed. The day counts take the days of a finding's clients (or agent, method or host),
 also their requests that aren't part of the finding.
 
@@ -805,6 +825,8 @@ number and the organisation that runs it, as `AS64496 Example Networks`. You get
 
 - the provider in the details of a request;
 - the provider after the why of a finding in Patterns, of a client or of a network whose addresses share it;
+- a provider's campaign in Patterns: its addresses all over its ranges that each scan or burst in the same hour, as
+  one finding (Providers' campaigns, in [The kinds](#the-kinds));
 - **Group by** provider and `tlog top asn`;
 - the filter word `asn:`.
 
