@@ -270,7 +270,7 @@ func TestSmallScans(t *testing.T) {
 	got := find(Scanner, records...)
 	if len(got) != 1 || got[0].Who != "12 addresses" || got[0].Addresses != 12 || got[0].Requests != 36 ||
 		got[0].Reason != "small scans, nothing answered with a 2xx: 12 scanners, 36 requests" ||
-		got[0].Score != score(Scanner, 3+3*3, false) || got[0].Filter != "" || got[0].First != noon.UnixNano() ||
+		got[0].Score != score(Scanner, 3+3*3, false) || got[0].Filter != SmallScansWord || !got[0].Small || got[0].First != noon.UnixNano() ||
 		got[0].Last != noon.Add(112*time.Second).UnixNano() {
 		t.Fatalf("many small ones: %+v", got)
 	}
@@ -284,6 +284,66 @@ func TestSmallScans(t *testing.T) {
 	if whos := whos(got); len(got) != 3 || whos[0] != "12 addresses: small scans, nothing answered with a 2xx: 12 scanners, 36 requests" ||
 		!strings.HasPrefix(whos[1], "192.0.2.40: ") || !strings.HasPrefix(whos[2], "192.0.2.41: ") {
 		t.Errorf("beside a big one and an answered one: %q", whos)
+	}
+	for _, f := range got {
+		if f.Small != (f.Who == "12 addresses") {
+			t.Errorf("which are small: %+v", f)
+		}
+	}
+}
+
+// kind:small-scans shows the small scanners a line each, so that each has its own filter; kind:scanner keeps them
+// one line, and -kind:small-scans leaves them out.
+func TestSmallScansWord(t *testing.T) {
+	var records []logs.Record
+	for i := range SmallScans + 2 {
+		for j, path := range []string{"/.env", "/.git/config", "/.aws/credentials"} {
+			records = append(records, request(i*10+j, fmt.Sprintf("3fff:%x::1", i+1), "GET", path, 404, browser))
+		}
+	}
+	records = append(records, request(200, "192.0.2.40", "GET", "/.env", 200, browser), request(201, "192.0.2.40", "GET", "/.git/config", 404, browser),
+		request(202, "192.0.2.40", "GET", "/.aws/credentials", 404, browser))
+	log := logs.Of(records...)
+	scanners := func(text string) (out []Finding) {
+		chosen, err := filter.Parse(text, noon, nil)
+		if err != nil {
+			t.Fatalf("%q: %v", text, err)
+		}
+		found, _ := FindKinds(log, all(log), nobody, chosen)
+		for _, f := range found {
+			if f.Kind == Scanner {
+				out = append(out, f)
+			}
+		}
+		return out
+	}
+	got := scanners("kind:small-scans")
+	if len(got) != SmallScans+2 {
+		t.Fatalf("kind:small-scans: %d findings, %+v", len(got), whos(got))
+	}
+	for _, f := range got {
+		if !f.Small || f.Addresses != 1 || f.Filter != "client:"+f.Who || f.Requests != 3 {
+			t.Errorf("kind:small-scans: %+v", f)
+		}
+	}
+	for text, want := range map[string]int{
+		"kind:\"small scans\"": SmallScans + 2, "kind:SMALL-SCANS": SmallScans + 2, "kind:small-scans,scanner": 2, "kind:scanner": 2,
+		"": 2, "-kind:small-scans": 1, "-kind:small-scans kind:scanner": 1, "kind:scan*": 2, "kind:small-scans -kind:scanner": 0,
+	} {
+		if got := scanners(text); len(got) != want {
+			t.Errorf("%q: %d scanner findings, not %d: %q", text, len(got), want, whos(got))
+		}
+	}
+	// Scores and the rest are as they are without the word.
+	plain := scanners("")
+	for _, f := range plain {
+		if f.Who == "192.0.2.40" && f.Small {
+			t.Errorf("an answered one is no small scan: %+v", f)
+		}
+	}
+	if !filter.OnlyKinds(SmallScansWord) || filter.OnlyKinds("client:192.0.2.1") || filter.OnlyKinds("") ||
+		!filter.OnlyKinds("kind:a -kind:b") || filter.OnlyKinds("kind:a status:4xx") {
+		t.Error("OnlyKinds")
 	}
 }
 

@@ -40,6 +40,8 @@ One word isn't about the requests but about the findings of Patterns (the tab, a
     kind:*crawler  kind:scanner,scraper  -kind:script        ignoring case, with - for a space if you like;
                                                              wildcards; commas: any of them; several words:
                                                              all of them, as for the other words
+    kind:small-scans  -kind:small-scans                      the small scanners a line each, where they're one
+                                                             line when there are many; or all but them
 
 It leaves the requests as they are: the list, the summary and the groups don't change with it.
 
@@ -128,15 +130,32 @@ func (f *Filter) HasKinds() bool { return len(f.kinds) > 0 }
 
 // Kind reports whether the filter's kind: words leave findings of this kind in. As with the other words, each
 // has to match: one of the kinds of a word (with commas: any of them), and none of a word turned around with a -.
-func (f *Filter) Kind(name string) bool {
-	name = kindName(name)
+// A finding can answer to more than one name (a small scanner is a scanner and one of the small scans): a word
+// matches it when it matches one of its names.
+func (f *Filter) Kind(names ...string) bool {
 	for _, w := range f.kinds {
-		is := slices.ContainsFunc(w.match, func(re *regexp.Regexp) bool { return re.MatchString(name) })
-		if is == w.negate {
+		if w.matches(names) == w.negate {
 			return false
 		}
 	}
 	return true
+}
+
+// matches reports whether one of the kinds of a word is one of these names.
+func (w *kindWord) matches(names []string) bool {
+	for _, name := range names {
+		name = kindName(name)
+		if slices.ContainsFunc(w.match, func(re *regexp.Regexp) bool { return re.MatchString(name) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// Asks reports whether a kind: word that isn't turned around asks for this name: whether it's named, by itself
+// or by a wildcard, not only left in.
+func (f *Filter) Asks(name string) bool {
+	return slices.ContainsFunc(f.kinds, func(w kindWord) bool { return !w.negate && w.matches([]string{name}) })
 }
 
 // KindsTogether reports whether the filter has more than one kind: word that isn't turned around. A finding has
@@ -339,6 +358,22 @@ func requestWord(word string) bool {
 	key, _, colon := strings.Cut(word, ":")
 	key = strings.ToLower(key)
 	return !colon || key != "kind" && key != "since" && key != "until"
+}
+
+// OnlyKinds reports whether words, such as a finding's filter, are all kind: words: they choose findings and
+// leave the requests as they are.
+func OnlyKinds(words string) bool {
+	split, err := Split(words)
+	if err != nil || len(split) == 0 {
+		return false
+	}
+	for _, word := range split {
+		key, _, colon := strings.Cut(strings.TrimPrefix(word, "-"), ":")
+		if !colon || !strings.EqualFold(key, "kind") {
+			return false
+		}
+	}
+	return true
 }
 
 // ReadingWords are the words that Reading asks about, as they were written: what a log that was read with them

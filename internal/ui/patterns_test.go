@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -218,5 +221,51 @@ func TestPatternsOfAKind(t *testing.T) {
 	press(m, "esc", "esc", "x")
 	if m.filterText != "" || len(m.found) != 24 || !strings.Contains(screen(m), "Patterns · 24 findings in the requests") {
 		t.Errorf("%q, %d findings\n%s", m.filterText, len(m.found), screen(m))
+	}
+}
+
+// writeSmallScans writes a log of twelve small scanners, each in a network of its own (3fff::/20 is for
+// documentation), each three requests for attack paths that got a 404.
+func writeSmallScans(dir string, _, _ int, today time.Time, _ uint64) error {
+	at := today.Add(-time.Hour)
+	var lines []string
+	for i := range patterns.SmallScans + 2 {
+		for j, path := range []string{"/.env", "/.git/config", "/.aws/credentials"} {
+			lines = append(lines, sample.Line(at.Add(time.Duration(i*10+j)*time.Second), fmt.Sprintf("3fff:%x::1", i+1),
+				"shop.example.org", "shop-1", "GET", path, 404, "Mozilla/5.0", "", nil))
+		}
+	}
+	return os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+}
+
+// Enter on the one line of the small scans shows them a line each, in the tab; Enter on one of those shows its
+// requests.
+func TestSmallScansEnter(t *testing.T) {
+	t.Parallel()
+	m, _ := browserOn(t, "", writeSmallScans)
+	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 120, Height: 30} })
+	press(m, "p")
+	if len(m.found) != 1 || !m.found[0].Small || m.found[0].Filter != patterns.SmallScansWord {
+		t.Fatalf("%+v", m.found)
+	}
+	press(m, "enter")
+	if m.tab != tabPatterns || m.filterText != patterns.SmallScansWord || len(m.found) != patterns.SmallScans+2 {
+		t.Fatalf("tab %d, %q, %d findings", m.tab, m.filterText, len(m.found))
+	}
+	if s := screen(m); !strings.Contains(s, "12 of 12 findings, kind:small-scans") || !strings.Contains(s, "3fff:1::1 ") {
+		t.Errorf("the small scans:\n%s", s)
+	}
+	f := m.found[m.foundList.cursor]
+	press(m, "enter")
+	if m.tab != tabRequests || m.filterText != "kind:small-scans "+f.Filter || len(m.view) != 3 {
+		t.Errorf("tab %d, %q, %d requests", m.tab, m.filterText, len(m.view))
+	}
+	// The menu of kinds has them, with how many scanners they are.
+	m, _ = browserOn(t, "", writeSmallScans)
+	press(m, "p")
+	if rows := m.menuRows("kind", ""); !slices.ContainsFunc(rows, func(r menuRow) bool {
+		return r.word == patterns.SmallScansWord && r.count == "12"
+	}) {
+		t.Errorf("the kinds' menu: %+v", rows)
 	}
 }

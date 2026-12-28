@@ -100,6 +100,15 @@ func (m *Model) helpLines() (lines []string, kinds int) {
 			add(m.look.kind(kind).Render(fit(name, helpKeyWidth, false)) + " " + line)
 		}
 	}
+	for i, line := range wrap("not a kind: the small scanners, which are one scanner line when there are many. kind:small-scans "+
+		"shows them a line each, so that enter works on each; enter on the one line does that. -kind:small-scans leaves them out.",
+		max(width-helpKeyWidth-1, 20)) {
+		name := ""
+		if i == 0 {
+			name = patterns.SmallScansName
+		}
+		add(m.look.kind(patterns.Scanner).Render(fit(name, helpKeyWidth, false)) + " " + line)
+	}
 	lines = append(lines, "")
 	for _, line := range wrap("Rules of thumb, not proof: a finding is worth a look, and can be wrong. The score is the kind's "+
 		"weight (10 for a scanner, down to 2) times one more than the number of digits of how much there is of it; a "+

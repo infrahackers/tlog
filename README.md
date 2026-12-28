@@ -343,7 +343,7 @@ few of its values in the requests that are shown now. You can type the words, pi
   has routes) list their most common values in what is shown, with how many requests each has. They are counted
   in the background, at most the 200 most common.
 - Time has `since:` and `until:` with 1h, 24h, today and 7d; Slow has 1s and 5s; Kind has the kinds of Patterns
-  (it is about the findings, not the requests).
+  and `small-scans` (it is about the findings, not the requests).
 - Typing narrows the list. What you typed is also in it as a value of your own, marked "as typed": a pattern
   (`shop.*`, `/wp-*`), a network (`203.0.113.0/24`), a list (`4xx,5xx`), a time (`2h`). A value that can't be used
   says why.
@@ -418,7 +418,8 @@ one is printed whole and only its own line is pushed along.
 - **In the tab**, Enter on a finding adds the filter words that show its requests and goes to Requests. For a
   scanner that is `client:203.0.113.7`, for login attempts `client:203.0.113.80 method:POST`, for a bot
   `ua:ExampleBot`. For a burst or a host it also adds the minute or the hour as `since:` and `until:`. `p` again
-  shows the findings in what is left. `?` opens the help at the kinds.
+  shows the findings in what is left. On the one line for many small scanners it adds `kind:small-scans` and
+  stays in the tab (see [The kinds](#the-kinds)). `?` opens the help at the kinds.
 - **`tlog patterns`** prints the findings, a line each, the most unusual first. It prints nothing when nothing stands
   out, and ends with 0 either way, so it fits in cron. `--min-score 20` leaves out what scores less.
 - **Give it a few days**: `-f since:3d`. What is usual for a host is taken from the days in the filter.
@@ -444,8 +445,13 @@ The filter word `kind:` chooses kinds of findings, in the tab and in `tlog patte
 | `kind:scanner,scraper` | Either of them. |
 | `-kind:script` | All but that kind. |
 | `kind:scanner kind:scraper` | Nothing: all words have to match, and a finding has one kind. Use the comma. |
+| `kind:small-scans` | The [small scanners](#the-kinds) a line each, where there are so many that they are one line otherwise. |
+| `-kind:small-scans` | All but the small scanners: the line for them, or each of them, is left out. |
 
 - A kind that doesn't exist is an error that lists the kinds.
+- `small scans` is not a kind but a name for some of the scanners: they are scanners, and `kind:scanner` shows them
+  too, as one line when there are many. Only a word that asks for the small scans and not for every scanner (so
+  `kind:small-scans`, not `kind:scanner,small-scans` or `kind:s*`) shows them a line each.
 - `kind:` doesn't choose requests. The findings are still looked for in all the requests of the rest of the filter.
   Requests, Summary and Group by don't change with it, and say so in the line with the counts.
 - The tab says how many findings it shows: "5 of 24 findings, kind:scanner".
@@ -509,8 +515,11 @@ The details per kind:
   that hides those that matter. A scanner that scores by less than 100 (its misses plus three for each attack
   path: a score of 30 at most) and got no 2xx for an attack path is a small one. When there are 10 or more, they
   are one scanner line: `2,380 addresses  small scans, nothing answered with a 2xx: 2,104 scanners, 31,977
-  requests`. It scores as the largest of them, and Enter does nothing on it: no filter can name thousands of
-  addresses. A filter such as `status:4xx` or `path:/.env` finds their requests among the others.
+  requests`. It scores as the largest of them. No filter can name thousands of addresses, so Enter on it adds
+  `kind:small-scans` and stays in Patterns: that lists the small scanners a line each, with the same scores, and
+  Enter on one of those shows its requests as for any scanner. `tlog patterns -f kind:small-scans` prints them so.
+  `-kind:small-scans` leaves them out. A filter such as `status:4xx` or `path:/.env` finds their requests among the
+  others.
 - **refused.** Rate limits (429) and blocks (403, 444) make a crawler look like a scanner: nearly all its requests
   get a 4xx. A client that isn't a scanner, with 15 or more requests refused that are more than half of its
   requests, is counted in one refused finding: how many addresses, their requests, and the refused ones by status.

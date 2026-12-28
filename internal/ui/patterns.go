@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/infrahackers/tlog/internal/filter"
 	"github.com/infrahackers/tlog/internal/format"
 	"github.com/infrahackers/tlog/internal/patterns"
 )
@@ -16,7 +17,13 @@ import (
 func (m *Model) patternsKey(k string) tea.Cmd {
 	if !m.foundList.key(k, len(m.found), m.foundHeight()) && k == "enter" && m.foundList.cursor < len(m.found) &&
 		m.foundGen == m.gen {
-		return m.addWords(m.found[m.foundList.cursor].Filter)
+		words := m.found[m.foundList.cursor].Filter
+		if filter.OnlyKinds(words) {
+			// Other findings, not requests: such as the small scans, a line each. They're shown here.
+			m.foundList = list{}
+			return m.setFilter(filter.Add(m.filterText, split(words)...))
+		}
+		return m.addWords(words)
 	}
 	return nil
 }

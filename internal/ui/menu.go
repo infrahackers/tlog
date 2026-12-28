@@ -204,6 +204,18 @@ func (m *Model) menuRows(key, typed string) []menuRow {
 			}
 			rows = append(rows, row)
 		}
+		// Not a kind, but a name for some of the scanners: those that are one line together when they're many.
+		row := menuRow{label: kindWord(patterns.SmallScansName) + " (a line each)", word: patterns.SmallScansWord}
+		small := 0
+		for _, f := range m.found {
+			if f.Small {
+				small += max(f.Addresses, 1)
+			}
+		}
+		if small > 0 && m.foundGen == m.gen {
+			row.count = format.Comma(small)
+		}
+		rows = append(rows, row)
 	case "status":
 		for _, class := range summary.Classes {
 			if n := m.summary.Statuses[class]; n > 0 && class != "other" {

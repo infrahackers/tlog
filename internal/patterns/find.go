@@ -18,8 +18,9 @@ import (
 
 // findAll finds everything, in up to four rounds over the requests: what each client did (firstRound); the
 // different paths and agents of those that may scan or change their agent (secondRound); and in baselines, the
-// rates and the pages of scrapers. ok is false when p said not to go on.
-func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress) (found []Finding, ok bool) {
+// rates and the pages of scrapers. ok is false when p said not to go on. unfold gives the small scanners a finding
+// each, also when there are many.
+func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress, unfold bool) (found []Finding, ok bool) {
 	if len(view) == 0 {
 		return nil, true
 	}
@@ -33,7 +34,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 	if !s.run(f, view, p) {
 		return nil, false
 	}
-	found = append(found, f.scanners(s.counted)...)
+	found = append(found, f.scanners(s.counted, unfold)...)
 	found = append(found, f.logins(logins)...)
 	found = append(found, f.manyAgents(s.changing)...)
 	found = append(found, f.findings()...)
@@ -416,9 +417,9 @@ func (s *secondRound) add(f *firstRound, r *logs.Request) {
 	}
 }
 
-// scanners are the findings of who scans: each scanner, or one line for many small ones; and of who is mostly
-// refused without being a scanner.
-func (f *firstRound) scanners(counted []*actor) (found []Finding) {
+// scanners are the findings of who scans: each scanner, or one line for many small ones unless unfold says to give
+// them a line each; and of who is mostly refused without being a scanner.
+func (f *firstRound) scanners(counted []*actor, unfold bool) (found []Finding) {
 	var small []Finding // the small scanners
 	smallest := 0       // the most of those: what the one line for them scores
 	var refusals struct {
@@ -465,17 +466,19 @@ func (f *firstRound) scanners(counted []*actor) (found []Finding) {
 			First: first, Last: last, Filter: word,
 		}
 		if a.served == 0 && misses+3*hits < SmallScan {
+			finding.Small = true
 			small = append(small, finding)
 			smallest = max(smallest, misses+3*hits)
 		} else {
 			found = append(found, finding)
 		}
 	}
-	if len(small) < SmallScans {
+	if len(small) < SmallScans || unfold {
 		found = append(found, small...)
 	} else {
-		// One line for all of them.
-		one := Finding{Kind: Scanner, Score: score(Scanner, smallest, false), First: small[0].First, Last: small[0].Last}
+		// One line for all of them. Its filter is the word that shows them a line each.
+		one := Finding{Kind: Scanner, Score: score(Scanner, smallest, false), First: small[0].First, Last: small[0].Last,
+			Filter: SmallScansWord, Small: true}
 		for _, s := range small {
 			one.Requests += s.Requests
 			one.Addresses += s.Addresses
