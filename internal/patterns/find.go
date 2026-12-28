@@ -17,38 +17,103 @@ import (
 )
 
 // findAll finds everything, in up to four rounds over the requests: what each client did (firstRound); the
-// different paths and agents of those that may scan or change their agent (secondRound); and in baselines, the
+// different paths and agents of those that may scan or change their agent (secondRound); and in rates, the
 // rates and the pages of scrapers. ok is false when p said not to go on. unfold gives the small scanners a finding
 // each, also when there are many.
 func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress, unfold bool) (found []Finding, ok bool) {
 	if len(view) == 0 {
 		return nil, true
 	}
-	f := newFirstRound(log, isHome)
-	if !f.run(view, p) {
+	j, ok := newJudge(log, view, isHome, p, false)
+	if !ok {
 		return nil, false
 	}
-	scanning, trying := f.suspects()
-	actors, logins := f.acting(scanning), f.acting(trying)
-	s := f.secondRound(actors)
-	if !s.run(f, view, p) {
+	if found, ok = j.judge(&defaults, nil); !ok {
 		return nil, false
 	}
-	found = append(found, f.scanners(s.counted, unfold)...)
-	found = append(found, f.logins(logins)...)
-	found = append(found, f.manyAgents(s.changing)...)
-	found = append(found, f.findings()...)
+	if !unfold {
+		found = fold(found, &defaults)
+	}
+	sortFindings(found)
+	return found, true
+}
 
-	// What takes knowing what's usual: scrapers, bursts, and hosts that are overloaded or quiet.
-	found = append(found, baselines(log, view, f.index, f.clients, f.paths, f.methods, f.ranges, f.country, f.provider, p)...)
-	if p.halted() {
-		return nil, false
-	}
+// sortFindings ranks findings: the highest score first.
+func sortFindings(found []Finding) {
 	slices.SortFunc(found, func(a, b Finding) int {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(b.Requests, a.Requests), cmp.Compare(a.Kind, b.Kind),
 			cmp.Compare(a.Who, b.Who))
 	})
-	return found, true
+}
+
+// judge finds with limits, on what the first round counted. That round doesn't depend on the limits, and is done
+// once; what does is done again for other limits, and kept when it can be used again for more of them.
+type judge struct {
+	log  *logs.Log
+	view []uint32
+	p    *progress
+	f    *firstRound
+	// loose counts everyone who may be a scanner or change agents in the second round, and every steady reader's
+	// pages, not only those that the limits pick: for --measure, which looks at what's under a threshold too, and
+	// finds with other limits on the same counts. What the limits don't pick is measured, never a finding.
+	loose   bool
+	seconds map[secondKey]*seconds
+	rates   *rates
+}
+
+// seconds is what the second round counted for a secondKey.
+type seconds struct {
+	s                *secondRound
+	logins           []*actor
+	scanning, trying []uint32
+}
+
+// newJudge does the first round; ok is false when p said not to go on.
+func newJudge(log *logs.Log, view []uint32, isHome func(string) bool, p *progress, loose bool) (*judge, bool) {
+	j := &judge{log: log, view: view, p: p, f: newFirstRound(log, isHome), loose: loose, seconds: map[secondKey]*seconds{}}
+	j.f.loose = loose
+	return j, j.f.run(view, p)
+}
+
+// judge gives the findings for limits, small scanners a finding each and in no order; obs, when it isn't nil, is
+// told the values that the rules measure. ok is false when p said not to go on.
+func (j *judge) judge(lim *limits, obs *observer) (found []Finding, ok bool) {
+	f := j.f
+	f.lim, f.obs, f.ranges.lim = lim, obs, lim
+	key := lim.secondKey()
+	sec := j.seconds[key]
+	if sec == nil {
+		for i := range f.clients {
+			f.clients[i].actor, f.clients[i].changing = 0, false
+		}
+		sec = &seconds{}
+		sec.scanning, sec.trying = f.suspects()
+		sec.logins = f.acting(sec.trying)
+		sec.s = f.secondRound(f.acting(sec.scanning))
+		if !sec.s.run(f, j.view, j.p) {
+			return nil, false
+		}
+		if j.loose {
+			j.seconds[key] = sec
+		}
+	}
+	f.observeTogether(sec.scanning, sec.trying)
+	found = append(found, f.scanners(sec.s.counted)...)
+	found = append(found, f.logins(sec.logins)...)
+	found = append(found, f.manyAgents(sec.s.changing)...)
+	found = append(found, f.findings()...)
+
+	// What takes knowing what's usual: scrapers, bursts, and hosts that are overloaded or quiet.
+	if j.rates == nil {
+		if j.rates = countRates(j.log, j.view, f, j.p); j.rates == nil {
+			return nil, false
+		}
+	}
+	more, ok := j.rates.findings(lim, obs, j.p)
+	if !ok || j.p.halted() {
+		return nil, false
+	}
+	return append(found, more...), true
 }
 
 // firstRound is what the first round over the requests finds: what each client did, and what each different
@@ -73,6 +138,10 @@ type firstRound struct {
 	noRoute      few
 	noRouteHosts map[uint32]int
 	hosts        *hostAnswers
+
+	lim   *limits   // the thresholds: defaults, but for --measure
+	obs   *observer // told what the rules measure, for --measure; nil otherwise
+	loose bool      // see judge
 }
 
 func newFirstRound(log *logs.Log, isHome func(string) bool) *firstRound {
@@ -85,8 +154,9 @@ func newFirstRound(log *logs.Log, isHome func(string) bool) *firstRound {
 		hostKinds: make([]uint8, size), groups: []agents{{}, {}}, byName: map[string]uint32{},
 		odd: map[uint32]*few{}, asHost: map[uint32]*few{}, noRouteHosts: map[uint32]int{},
 		hosts: &hostAnswers{table: table, by: map[uint32]*answers{}, programs: map[uint32]uint32{}},
+		lim:   &defaults,
 	}
-	f.ranges = &ranger{table: table}
+	f.ranges = &ranger{table: table, lim: f.lim}
 	return f
 }
 
@@ -264,8 +334,8 @@ func (f *firstRound) suspects() (scanning, trying []uint32) {
 		if c.home {
 			continue
 		}
-		if c.attacks > 0 || c.missed >= 3 && float64(c.missed) >= ScanShare*float64(c.requests) ||
-			c.refused >= 3 && float64(c.refused) > RefusedShare*float64(c.requests) {
+		if c.attacks > 0 || c.missed >= 3 && float64(c.missed) >= f.lim.scanShare*float64(c.requests) ||
+			c.refused >= 3 && float64(c.refused) > f.lim.refusedShare*float64(c.requests) {
 			scanning = append(scanning, uint32(i))
 		}
 		if c.posts > 0 && c.failed > 0 {
@@ -355,11 +425,12 @@ type secondRound struct {
 	actorPaths, hitPaths, agentPairs pairs.Set // who and what, each once
 }
 
-// secondRound picks who it counts.
+// secondRound picks who it counts: who the limits pick, or when it's loose all who may scan and who changed
+// agent a few times.
 func (f *firstRound) secondRound(actors []*actor) *secondRound {
 	s := &secondRound{}
 	for _, a := range actors {
-		if sum(a, attacksOf) >= ScanAttacks || sum(a, missedOf) >= ScanPaths || sum(a, refusedOf) >= RefusedRequests {
+		if f.loose || f.picks(a) {
 			s.counted = append(s.counted, a)
 			for _, c := range a.members {
 				c.actor = uint32(len(s.counted))
@@ -367,15 +438,31 @@ func (f *firstRound) secondRound(actors []*actor) *secondRound {
 		}
 	}
 	for i := range f.clients {
-		// Its agents are counted when it can have enough of them: it has at most as many as it changed agent,
-		// and at least as many as it has bits. A few fewer bits will do, as two agents can share one.
-		if c := &f.clients[i]; !c.home && c.agentChange >= AgentCount && c.requests <= AgentRequests*c.agentChange &&
-			bits.OnesCount64(c.agentBits) >= AgentCount*6/10 {
+		if c := &f.clients[i]; !c.home && (f.picksAgents(c) || f.loose && c.agentChange >= looseChanges &&
+			bits.OnesCount64(c.agentBits) >= 2) {
 			s.changing = append(s.changing, &actor{members: []*client{c}})
 			c.changing = true
 		}
 	}
 	return s
+}
+
+// looseChanges is how often a client has to change agent for --measure to count its agents.
+const looseChanges = 3
+
+// picks reports whether an actor has enough requests to be a scanner, or one of the refused: then its paths are
+// counted.
+func (f *firstRound) picks(a *actor) bool {
+	return sum(a, attacksOf) >= f.lim.scanAttacks || sum(a, missedOf) >= f.lim.scanPaths ||
+		sum(a, refusedOf) >= f.lim.refusedRequests
+}
+
+// picksAgents reports whether a client's agents are counted: when it can have enough of them. It has at most as
+// many as it changed agent, and at least as many as it has bits. A few fewer bits will do, as two agents can
+// share one.
+func (f *firstRound) picksAgents(c *client) bool {
+	return c.agentChange >= uint32(f.lim.agentCount) && float64(c.requests) <= f.lim.agentRequests*float64(c.agentChange) &&
+		bits.OnesCount64(c.agentBits) >= f.lim.agentCount*6/10
 }
 
 // run goes through the requests, when there's anyone to count; false when p said not to go on.
@@ -413,7 +500,7 @@ func (s *secondRound) add(f *firstRound, r *logs.Request) {
 			y, m, d := time.Unix(0, t).Date()
 			a.dayEnd = time.Date(y, m, d+1, 0, 0, 0, 0, time.Local).UnixNano()
 		}
-		if class := f.paths[r.Path]; class&(pathAttack|pathProbe) != 0 && hit(r, class, c, f.hosts) {
+		if class := f.paths[r.Path]; class&(pathAttack|pathProbe) != 0 && hit(r, class, c, f.hosts, f.lim) {
 			a.hits++
 			s.hitPaths.Add(c.actor, r.Path)
 			if class&pathAttack != 0 && r.Status >= 200 && r.Status < 300 && !r.NoRoute() &&
@@ -430,21 +517,37 @@ func (s *secondRound) add(f *firstRound, r *logs.Request) {
 	}
 }
 
-// scanners are the findings of who scans: each scanner, or one line for many small ones unless unfold says to give
-// them a line each; and of who is mostly refused without being a scanner.
-func (f *firstRound) scanners(counted []*actor, unfold bool) (found []Finding) {
-	var small []Finding // the small scanners
-	smallest := 0       // the most of those: what the one line for them scores
+// scanners are the findings of who scans, each scanner by itself (see fold for the small ones); and of who is
+// mostly refused without being a scanner.
+func (f *firstRound) scanners(counted []*actor) (found []Finding) {
+	lim := f.lim
 	var refusals struct {
 		addresses, requests int
 		refused             [3]int
 		first, last         int64
+		members             []*client
 	}
 	for _, a := range counted {
 		hits, misses, all := a.hits, sum(a, missedOf), sum(a, requestsOf)
-		if hits < ScanAttacks && (a.paths < ScanPaths || float64(sum(a, notThereOf)) < ScanShare*float64(all)) {
+		notThere, network := float64(sum(a, notThereOf)), a.name != ""
+		f.obs.add(kScanAttacks, float64(hits), network)
+		if notThere >= lim.scanShare*float64(all) {
+			f.obs.add(kScanPaths, float64(a.paths), network)
+		}
+		if a.paths >= lim.scanPaths {
+			f.obs.add(kScanShare, notThere/float64(max(all, 1)), network)
+		}
+		picked := !f.loose || f.picks(a) // loose, the limits may not have counted it: measured only
+		if hits < lim.scanAttacks && (a.paths < lim.scanPaths || notThere < lim.scanShare*float64(all)) {
 			// Not a scanner. Mostly refused, it's one of the addresses of the refused finding.
-			if n := sum(a, refusedOf); n >= RefusedRequests && float64(n) > RefusedShare*float64(all) {
+			n := sum(a, refusedOf)
+			if float64(n) > lim.refusedShare*float64(all) {
+				f.obs.add(kRefusedRequests, float64(n), network)
+			}
+			if n >= lim.refusedRequests {
+				f.obs.add(kRefusedShare, float64(n)/float64(max(all, 1)), network)
+			}
+			if picked && n >= lim.refusedRequests && float64(n) > lim.refusedShare*float64(all) {
 				first, last := spanOf(a)
 				if refusals.addresses == 0 || first < refusals.first {
 					refusals.first = first
@@ -455,7 +558,13 @@ func (f *firstRound) scanners(counted []*actor, unfold bool) (found []Finding) {
 				for i, n := range a.refused {
 					refusals.refused[i] += n
 				}
+				if f.obs != nil {
+					refusals.members = append(refusals.members, a.members...)
+				}
 			}
+			continue
+		}
+		if !picked {
 			continue
 		}
 		first, last := spanOf(a)
@@ -468,39 +577,20 @@ func (f *firstRound) scanners(counted []*actor, unfold bool) (found []Finding) {
 		if a.attackPaths > 0 {
 			reason += ", " + format.Plural(a.attackPaths, "attack path")
 		}
-		s := score(Scanner, misses+3*hits, a.name != "")
+		size := misses + 3*hits
+		s := score(Scanner, size, network)
 		if a.served > 0 {
 			reason += fmt.Sprintf(", %s answered with a 2xx", format.Comma(a.served))
 			s = math.Round(s*ServedBonus*10) / 10
+		} else {
+			f.obs.add(kSmallScan, float64(size), network)
 		}
-		finding := Finding{
+		found = append(found, Finding{
 			Kind: Scanner, Who: name, Country: f.country(a.members), Provider: f.provider(a.members), Reason: reason + ", " + when(first, last, a.days),
 			Score: s, Requests: all, Addresses: len(a.members),
 			First: first, Last: last, Filter: word,
-		}
-		if a.served == 0 && misses+3*hits < SmallScan {
-			finding.Small = true
-			small = append(small, finding)
-			smallest = max(smallest, misses+3*hits)
-		} else {
-			found = append(found, finding)
-		}
-	}
-	if len(small) < SmallScans || unfold {
-		found = append(found, small...)
-	} else {
-		// One line for all of them. Its filter is the word that shows them a line each.
-		one := Finding{Kind: Scanner, Score: score(Scanner, smallest, false), First: small[0].First, Last: small[0].Last,
-			Filter: SmallScansWord, Small: true}
-		for _, s := range small {
-			one.Requests += s.Requests
-			one.Addresses += s.Addresses
-			one.First, one.Last = min(one.First, s.First), max(one.Last, s.Last)
-		}
-		one.Who = format.Plural(one.Addresses, "address")
-		one.Reason = fmt.Sprintf("small scans, nothing answered with a 2xx: %s, %s", format.Plural(len(small), "scanner"),
-			format.Plural(one.Requests, "request"))
-		found = append(found, one)
+			Small: a.served == 0 && size < lim.smallScan, size: size, src: f.source(a.members),
+		})
 	}
 	if refusals.addresses > 0 {
 		n, counts := 0, ""
@@ -514,17 +604,70 @@ func (f *firstRound) scanners(counted []*actor, unfold bool) (found []Finding) {
 			Kind: Refused, Who: format.Plural(refusals.addresses, "address"),
 			Reason: fmt.Sprintf("%s, %s of them refused (%s)", format.Plural(refusals.requests, "request"), format.Comma(n), counts[2:]),
 			Score:  score(Refused, n, false), Requests: refusals.requests, Addresses: refusals.addresses,
-			First: refusals.first, Last: refusals.last, Filter: "status:403,429,444",
+			First: refusals.first, Last: refusals.last, Filter: "status:403,429,444", src: f.source(refusals.members),
 		})
 	}
 	return found
+}
+
+// folds counts the small scanners, and reports whether fold makes them one finding.
+func folds(found []Finding, lim *limits) (small int, ok bool) {
+	for i := range found {
+		if found[i].Small {
+			small++
+		}
+	}
+	return small, small >= lim.smallScans
+}
+
+// fold makes the small scanners one finding, when there are SmallScans of them or more: a server on the internet
+// gets thousands, and each would be a line that hides those that matter. Its filter is the word that shows them a
+// line each, and it scores as the largest of them.
+func fold(found []Finding, lim *limits) []Finding {
+	small, folds := folds(found, lim)
+	if !folds {
+		return found
+	}
+	out := make([]Finding, 0, len(found)-small+1)
+	one := Finding{Kind: Scanner, Filter: SmallScansWord, Small: true}
+	largest, first := 0, true // what the one line scores by
+	for _, s := range found {
+		if !s.Small {
+			out = append(out, s)
+			continue
+		}
+		if first {
+			one.First, one.Last, first = s.First, s.Last, false
+		}
+		one.Requests += s.Requests
+		one.Addresses += s.Addresses
+		one.First, one.Last = min(one.First, s.First), max(one.Last, s.Last)
+		largest = max(largest, s.size)
+		if s.src != nil {
+			if one.src == nil {
+				one.src = &source{}
+			}
+			one.src.clients = append(one.src.clients, s.src.clients...)
+		}
+	}
+	one.Score, one.size = score(Scanner, largest, false), largest
+	one.Who = format.Plural(one.Addresses, "address")
+	one.Reason = fmt.Sprintf("small scans, nothing answered with a 2xx: %s, %s", format.Plural(small, "scanner"),
+		format.Plural(one.Requests, "request"))
+	return append(out, one)
 }
 
 // logins are the findings of who tries logins, and fails at most of them.
 func (f *firstRound) logins(logins []*actor) (found []Finding) {
 	for _, a := range logins {
 		posts, failed := sum(a, func(c *client) uint32 { return c.posts }), sum(a, func(c *client) uint32 { return c.failed })
-		if posts < LoginPosts || float64(failed) < LoginShare*float64(posts) {
+		if float64(failed) >= f.lim.loginShare*float64(posts) {
+			f.obs.add(kLoginPosts, float64(posts), a.name != "")
+		}
+		if posts >= f.lim.loginPosts {
+			f.obs.add(kLoginShare, float64(failed)/float64(posts), a.name != "")
+		}
+		if posts < f.lim.loginPosts || float64(failed) < f.lim.loginShare*float64(posts) {
 			continue
 		}
 		first, last := spanOf(a)
@@ -534,7 +677,7 @@ func (f *firstRound) logins(logins []*actor) (found []Finding) {
 			Reason: fmt.Sprintf("%s%s to a login page, %s failed, in %s", a.acting(), format.Plural(posts, "POST"), format.Comma(failed),
 				Took(last-first)),
 			Score: score(Logins, failed, a.name != ""), Requests: posts, Addresses: len(a.members),
-			First: first, Last: last, Filter: filter.Add(word, "method:POST"),
+			First: first, Last: last, Filter: filter.Add(word, "method:POST"), src: f.source(a.members),
 		})
 	}
 	return found
@@ -544,7 +687,14 @@ func (f *firstRound) logins(logins []*actor) (found []Finding) {
 func (f *firstRound) manyAgents(changing []*actor) (found []Finding) {
 	for _, a := range changing {
 		c := a.members[0]
-		if a.agents < AgentCount || int(c.requests) > AgentRequests*a.agents {
+		perAgent := float64(c.requests) / float64(max(a.agents, 1))
+		if perAgent <= f.lim.agentRequests {
+			f.obs.add(kAgentCount, float64(a.agents), false)
+		}
+		if a.agents >= f.lim.agentCount {
+			f.obs.add(kAgentRequests, perAgent, false)
+		}
+		if a.agents < f.lim.agentCount || float64(c.requests) > f.lim.agentRequests*float64(a.agents) || !f.picksAgents(c) {
 			continue
 		}
 		name, word := f.who(a)
@@ -553,7 +703,7 @@ func (f *firstRound) manyAgents(changing []*actor) (found []Finding) {
 			Reason: fmt.Sprintf("%s different agents in %s, in %s", format.Comma(a.agents), format.Plural(int(c.requests), "request"),
 				Took(c.last-c.first)),
 			Score: score(ManyAgents, a.agents, false), Requests: int(c.requests), Addresses: 1, First: c.first,
-			Last: c.last, Filter: word,
+			Last: c.last, Filter: word, src: f.source(a.members),
 		})
 	}
 	return found
@@ -565,7 +715,10 @@ func (f *firstRound) findings() (found []Finding) {
 	table := f.table
 	for i := range f.clients {
 		c := &f.clients[i]
-		if c.long < LongRequests || c.home {
+		if c.long > 0 && !c.home {
+			f.obs.add(kLongRequests, float64(c.long), false)
+		}
+		if c.long < uint32(f.lim.longRequests) || c.home {
 			continue
 		}
 		name, word := f.who(&actor{members: []*client{c}})
@@ -574,7 +727,7 @@ func (f *firstRound) findings() (found []Finding) {
 			Reason: fmt.Sprintf("%s URLs of more than %s characters, in %s", format.Comma(int(c.long)), format.Comma(LongPath),
 				format.Plural(int(c.requests), "request")),
 			Score: score(LongURLs, int(c.long), false), Requests: int(c.long), Addresses: 1, First: c.first, Last: c.last,
-			Filter: word,
+			Filter: word, src: f.source([]*client{c}),
 		})
 	}
 
@@ -586,6 +739,7 @@ func (f *firstRound) findings() (found []Finding) {
 		found = append(found, Finding{
 			Kind: g.kind, Who: g.name, Reason: reason, Score: score(g.kind, g.requests, false), Requests: g.requests,
 			Addresses: len(g.clients), First: g.first, Last: g.last, Filter: filter.Quote("ua:" + g.word),
+			src: f.sourceOf(func(s *source) { s.group = uint32(i + 2) }),
 		})
 	}
 
@@ -597,6 +751,7 @@ func (f *firstRound) findings() (found []Finding) {
 			Reason: fmt.Sprintf("%s from %s", format.Plural(odd.requests, "request"), format.Plural(len(odd.clients), "address")),
 			Score:  score(OddMethod, odd.requests, false), Requests: odd.requests, Addresses: len(odd.clients), First: odd.first,
 			Last: odd.last, Filter: filter.Quote("method:" + summary.Literal(method)),
+			src: f.sourceOf(func(s *source) { s.method = id }),
 		})
 	}
 	if f.noRoute.requests > 0 {
@@ -615,10 +770,12 @@ func (f *firstRound) findings() (found []Finding) {
 			Kind: UnknownHost, Who: format.OrDash(table.Text(most)), Reason: reason,
 			Score: score(UnknownHost, f.noRoute.requests, false), Requests: f.noRoute.requests,
 			Addresses: len(f.noRoute.clients), First: f.noRoute.first, Last: f.noRoute.last, Filter: "route:none",
+			src: f.sourceOf(func(s *source) { s.noRoute = true }),
 		})
 	}
 	for id, as := range f.asHost {
-		if as.requests < AddressHostMin {
+		f.obs.add(kAddressHostMin, float64(as.requests), false)
+		if as.requests < f.lim.addressHostMin {
 			continue
 		}
 		host := table.Text(id)
@@ -627,6 +784,7 @@ func (f *firstRound) findings() (found []Finding) {
 			Reason: fmt.Sprintf("%s from %s", format.Plural(as.requests, "request"), format.Plural(len(as.clients), "address")),
 			Score:  score(AddressHost, as.requests, false), Requests: as.requests, Addresses: len(as.clients), First: as.first,
 			Last: as.last, Filter: summary.Term("host", host),
+			src: f.sourceOf(func(s *source) { s.host = id }),
 		})
 	}
 	return found

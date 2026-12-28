@@ -62,6 +62,13 @@ Options:
                         Lite" in MMDB format, or another with autonomous_system_number. Read only, as --geoip.
     --min-score N       for patterns: only the findings with a score of N or more
     --limit N           for patterns: at most N findings, the highest scores; 0 for all of them (default 500)
+    --measure           for patterns: in place of the findings, how the thresholds fit this log: for each, how
+                        the value it measures spreads around it, and how many findings it gives as it is and a
+                        step looser and stricter; and the days the findings are seen on. Counts only, without
+                        addresses, networks, hosts, paths or agents: made to be shared.
+    --near              for patterns: what's just under a threshold, a finding a line, with the threshold it's
+                        near: to look at here, whether it's an attack or harmless. It has addresses, hosts and
+                        paths in it: don't share it.
     --no-cache          don't use the cache: read every file from the log, and keep nothing (TLOG_CACHE=off)
     --no-query-string   leave the query string (from ?) out of the paths while reading, to save memory where
                         nearly every request has a query of its own (TLOG_NO_QUERY_STRING=1). Never on by
@@ -115,6 +122,8 @@ type options struct {
 	noCache bool
 	// noQuery leaves the query strings out of the paths while reading.
 	noQuery bool
+	// measure prints, for patterns, how the thresholds fit the log, in counts only; near what's just under them.
+	measure, near bool
 }
 
 func parseArgs(args []string) (options, error) {
@@ -191,6 +200,14 @@ func parseArgs(args []string) (options, error) {
 		case name == "--max-memory":
 			if o.maxMemory, err = value(); err == nil && o.maxMemory == "" {
 				err = fmt.Errorf("--max-memory needs a size, such as 512M or 2G, or 0 for no limit")
+			}
+		case arg == "--measure" || arg == "--near":
+			if o.command != "patterns" {
+				err = fmt.Errorf("%s is for tlog patterns", arg)
+			}
+			o.measure, o.near = o.measure || arg == "--measure", o.near || arg == "--near"
+			if o.measure && o.near {
+				err = fmt.Errorf("--measure and --near are one at a time")
 			}
 		case arg == "--no-cache":
 			o.noCache = true
@@ -439,7 +456,25 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if limit.Bytes > 0 {
 			carryOn = watch.carryOn
 		}
-		found, _, ok := patterns.FindWatched(log, matching, isHome, chosen, 0, report, carryOn)
+		if o.measure {
+			m, ok := patterns.MeasureWatched(log, matching, isHome, chosen, report, carryOn)
+			bar.clear()
+			if !ok {
+				if watch.failed != "" {
+					fmt.Fprintln(stderr, "tlog:", watch.failed)
+				}
+				return 1
+			}
+			err = m.Write(stdout)
+			break
+		}
+		var found []patterns.Finding
+		var ok bool
+		if o.near {
+			found, ok = patterns.NearWatched(log, matching, isHome, chosen, report, carryOn)
+		} else {
+			found, _, ok = patterns.FindWatched(log, matching, isHome, chosen, 0, report, carryOn)
+		}
 		bar.clear()
 		if !ok {
 			if watch.failed != "" {

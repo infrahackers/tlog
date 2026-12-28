@@ -906,3 +906,39 @@ func TestPatternsGC(t *testing.T) {
 		t.Errorf("with GOGC: %v", gcSet)
 	}
 }
+
+// --measure prints counts only, --near findings just under a threshold; both for tlog patterns, one at a time.
+func TestPatternsMeasureAndNear(t *testing.T) {
+	dir := demoFolder(t)
+	code, out, errOut := runMain("", "patterns", "--measure", "-f", "since:2026-12-20T12:17", dir)
+	if code != 0 || errOut != "" || !strings.HasPrefix(out, "tlog patterns --measure: counts and ranges only") ||
+		!strings.Contains(out, "\nTogether = 3, at least\n") || !strings.Contains(out, "\nP5, a bonus of 10 % ") {
+		t.Errorf("--measure: %d %q\n%s", code, errOut, out)
+	}
+	for _, secret := range []string{"203.0.113.", "198.51.100.", "2001:db8:", "example.", "/.env", "Mozilla"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("--measure prints %q", secret)
+		}
+	}
+	code, out, errOut = runMain("", "patterns", "--near", dir)
+	if code != 0 || errOut != "" {
+		t.Errorf("--near: %d %q\n%s", code, errOut, out)
+	}
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		if line != "" && !strings.Contains(line, "  near ") {
+			t.Errorf("--near: %q", line)
+		}
+	}
+	for want, args := range map[string][]string{
+		"--measure is for tlog patterns":         {"list", "--measure", dir},
+		"--near is for tlog patterns":            {"summary", "--near", dir},
+		"--measure and --near are one at a time": {"patterns", "--measure", "--near", dir},
+	} {
+		if code, _, errOut := runMain("", args...); code != 2 || !strings.Contains(errOut, want) {
+			t.Errorf("%v: %d %q", args, code, errOut)
+		}
+	}
+	if _, out, _ := runMain("", "help"); !strings.Contains(out, "--measure") || !strings.Contains(out, "--near") {
+		t.Error(out)
+	}
+}

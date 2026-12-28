@@ -54,6 +54,28 @@ type ranger struct {
 	table   *logs.Table
 	clients []client
 	seen    map[netip.Prefix]*about // the wider ranges that were asked about
+	lim     *limits                 // Together and WideTogether; the defaults when nil
+}
+
+// limits are its limits.
+func (r *ranger) limits() *limits {
+	if r.lim == nil {
+		return &defaults
+	}
+	return r.lim
+}
+
+// narrowest counts, for each of the narrowest networks (a /24, a /48), how many of the clients doing something
+// are in it.
+func (r *ranger) narrowest(doing []uint32) map[netip.Prefix]int {
+	in := map[netip.Prefix]int{}
+	for _, c := range doing {
+		if a, family, ok := address(r.table.Text(r.clients[c].id)); ok {
+			prefix, _ := a.Prefix(widths[family][0])
+			in[prefix]++
+		}
+	}
+	return in
 }
 
 func address(text string) (netip.Addr, int, bool) {
@@ -79,6 +101,7 @@ func address(text string) (netip.Addr, int, bool) {
 //   - The widest range that does is the one, and the narrower ones in it aren't findings beside it. Those of its
 //     addresses that didn't start with the others can be in a narrower one.
 func (r *ranger) group(doing []uint32) (out []together) {
+	least, wide := r.limits().together, r.limits().wideTogether()
 	type place struct {
 		address netip.Addr
 		family  int
@@ -111,10 +134,10 @@ func (r *ranger) group(doing []uint32) (out []together) {
 	var ask []netip.Prefix
 	for l := 1; l < len(levels); l++ {
 		for prefix, members := range levels[l] {
-			if len(members) >= WideTogether {
+			if len(members) >= wide {
 				members = r.started(members)
 			}
-			if len(members) < WideTogether || networks(members, l-1) < 2 {
+			if len(members) < wide || networks(members, l-1) < 2 {
 				delete(levels[l], prefix)
 				continue
 			}
@@ -138,8 +161,8 @@ func (r *ranger) group(doing []uint32) (out []together) {
 	for l := len(levels) - 1; l >= 0; l-- {
 		for prefix, members := range levels[l] {
 			members = slices.DeleteFunc(members, func(c uint32) bool { return taken[c] })
-			if l == 0 && len(members) < Together ||
-				l > 0 && (len(members) < WideTogether || networks(members, l-1) < 2 || !theirs(prefix, members)) {
+			if l == 0 && len(members) < least ||
+				l > 0 && (len(members) < wide || networks(members, l-1) < 2 || !theirs(prefix, members)) {
 				continue
 			}
 			for _, c := range members {
