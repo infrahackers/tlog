@@ -24,6 +24,7 @@ const Help = `The filter: words that all have to match a request.
                                                              host and method ignore case
     route:shop-1  route:none                                 the router, or none for requests that matched no route
     client:203.0.113.7  client:203.0.113.0/24  client:home   an address, a network, or the home addresses
+                                                             (--home, and the private ones such as 10.0.0.0/8)
     country:NL  country:NL,DE  country:none                  the client's country, or none for an address without
                                                              one; needs a country database (tlog help)
     asn:64496  asn:AS64496,AS64497  asn:"*example*"  asn:none
@@ -448,6 +449,42 @@ func ParseNetworks(text string) ([]netip.Prefix, error) {
 			return nil, errorf("not an address or network: %s", part)
 		}
 		networks = append(networks, network)
+	}
+	return networks, nil
+}
+
+// Private are the networks that aren't on the internet: the private ones of IPv4 (10/8, 172.16/12, 192.168/16),
+// loopback (127/8, ::1) and IPv6's unique local addresses (fc00::/7). A client from one of them is a server of
+// your own, or a proxy in front of it: they're part of the home addresses unless -private says otherwise. Not
+// the shared address space for carrier-grade NAT (100.64.0.0/10): a provider's customers can come from it, and
+// a VPN that uses it is yours only when you say so (--home 100.64.0.0/10).
+var Private = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"), netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("::1/128"), netip.MustParsePrefix("fc00::/7"),
+}
+
+// PrivateOff is the word in the home addresses that leaves out the Private networks.
+const PrivateOff = "-private"
+
+// HomeNetworks reads the home addresses as ParseNetworks does (TLOG_HOME, --home), and adds the Private networks,
+// unless one of the words is -private.
+func HomeNetworks(text string) ([]netip.Prefix, error) {
+	var parts []string
+	private := true
+	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == '	' }) {
+		if strings.EqualFold(part, PrivateOff) {
+			private = false
+			continue
+		}
+		parts = append(parts, part)
+	}
+	networks, err := ParseNetworks(strings.Join(parts, ","))
+	if err != nil {
+		return nil, err
+	}
+	if private {
+		networks = append(networks, Private...)
 	}
 	return networks, nil
 }

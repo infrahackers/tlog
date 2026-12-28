@@ -51,7 +51,9 @@ and its rotated days) and /var/log/nginx/combined.json (an nginx log in JSON, an
 
 Options:
     -f, --filter TEXT   the filter to start with, such as 'status:4xx since:2h' (tlog help filter)
-    --home LIST         your own addresses and networks, comma-separated, for client:home (TLOG_HOME)
+    --home LIST         your own addresses and networks, comma-separated, for client:home (TLOG_HOME); the private
+                        ones (10/8, 172.16/12, 192.168/16, 127/8, ::1, fc00::/7) are home too, unless the list
+                        has -private
     --name NAME         the name in the top bar (TLOG_NAME, or the host name)
     --geoip FILE        a country database, for the countries of the clients (TLOG_GEOIP, or else
                         /var/lib/tlog/country.mmdb when it's there): DB-IP's free "IP to Country Lite" in MMDB
@@ -251,7 +253,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "tlog", version)
 		return 0
 	}
-	home, err := filter.ParseNetworks(o.home)
+	home, err := filter.HomeNetworks(o.home)
 	if err != nil {
 		fmt.Fprintln(stderr, "tlog: home addresses:", err)
 		return 2

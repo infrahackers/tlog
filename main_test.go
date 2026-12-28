@@ -179,7 +179,7 @@ func TestErrors(t *testing.T) {
 		"unknown option":      {"--bogus"},
 		"needs a value":       {"list", "-f"},
 		"home addresses":      {"list", "--home", "nonsense"},
-		"no home addresses":   {"list", "--home", "", "-f", "client:home"},
+		"no home addresses":   {"list", "--home", "-private", "-f", "client:home"},
 		"no access.log files": {"list", os.TempDir()},
 	}
 	for want, args := range cases {
@@ -941,5 +941,29 @@ func TestPatternsMeasureAndNear(t *testing.T) {
 	}
 	if _, out, _ := runMain("", "help"); !strings.Contains(out, "--measure") || !strings.Contains(out, "--near") {
 		t.Error(out)
+	}
+}
+
+// Private addresses are home addresses: client:home has them, and Patterns makes nothing of them; -private in
+// --home leaves them out.
+func TestPrivateIsHome(t *testing.T) {
+	dir := t.TempDir()
+	until := time.Date(2026, 12, 23, 12, 17, 0, 0, time.UTC)
+	var lines []string
+	for i := range 40 {
+		lines = append(lines, sample.Line(until.Add(time.Duration(i-100)*time.Second), "10.0.0.17", "shop.example.org", "shop-1", "GET",
+			"/.env", 404, sample.Agents[0], "", nil))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runMain("", "patterns", dir); code != 0 || out != "" {
+		t.Errorf("a private address: %d %q %q", code, out, errOut)
+	}
+	if code, out, _ := runMain("", "list", "-f", "client:home", dir); code != 0 || strings.Count(out, "\n") != 40 {
+		t.Errorf("client:home: %d %q", code, out)
+	}
+	if code, out, _ := runMain("", "patterns", "--home", "-private", dir); code != 0 || !strings.Contains(out, "10.0.0.17") {
+		t.Errorf("with -private: %d %q", code, out)
 	}
 }

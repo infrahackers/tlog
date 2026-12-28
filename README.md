@@ -310,7 +310,7 @@ A filter is a row of words. A request is shown when **all** words match it.
 | `path:` | The path, with wildcards. Case matters. | `path:/wp-*` `path:/.env` |
 | `method:` | The method, ignoring case. | `method:POST` |
 | `route:` | The router's name, with wildcards; `none` for requests that matched no route. | `route:shop-1` `route:none` |
-| `client:` | An address, a network, or `home` for your own addresses (`--home`). An IPv4 address written as IPv6 is the IPv4 address, in the filter, in `--home` and in the log: `client:::ffff:203.0.113.7` is `client:203.0.113.7`, `::ffff:203.0.113.0/120` is `203.0.113.0/24`. A server that listens on IPv6 for IPv4 too logs such clients as `::ffff:203.0.113.7`: tlog shows, counts and groups them as `203.0.113.7`, one client with those that were logged as IPv4; only the raw line (`r`) has what was logged. | `client:203.0.113.7` `client:203.0.113.0/24` `client:home` |
+| `client:` | An address, a network, or `home` for your own addresses (`--home`) and the private ones. An IPv4 address written as IPv6 is the IPv4 address, in the filter, in `--home` and in the log: `client:::ffff:203.0.113.7` is `client:203.0.113.7`, `::ffff:203.0.113.0/120` is `203.0.113.0/24`. A server that listens on IPv6 for IPv4 too logs such clients as `::ffff:203.0.113.7`: tlog shows, counts and groups them as `203.0.113.7`, one client with those that were logged as IPv4; only the raw line (`r`) has what was logged. | `client:203.0.113.7` `client:203.0.113.0/24` `client:home` |
 | `country:` | The client's country, one or several; `none` for an address without one. Needs a [country database](#countries). | `country:NL` `country:NL,DE` `country:none` |
 | `asn:` | The client's provider: its AS number, with or without `AS`, or its organisation with wildcards, ignoring case; `none` for an address without one. Needs an [ASN database](#providers). | `asn:64496` `asn:AS64496,AS64497` `asn:"*example*"` `asn:none` |
 | `ua:` | Text in the user agent, ignoring case; `~` for a regular expression. | `ua:bot` `ua:~^python` |
@@ -435,7 +435,8 @@ one is printed whole and only its own line is pushed along.
 - **`tlog patterns`** prints the findings, a line each, the most unusual first. It prints nothing when nothing stands
   out, and ends with 0 either way, so it fits in cron. `--min-score 20` leaves out what scores less.
 - **Give it a few days**: `-f since:3d`. What is usual for a host is taken from the days in the filter.
-- Your home addresses (`--home`) are left out.
+- Your home addresses (`--home`) are left out, and so are the private ones (`10.0.0.0/8` and the like, see
+  [Options](#options)): an internal server that asks a lot is no burst.
 - The tab shows at most 500 findings, the highest scores, and `tlog patterns` prints as many. When there are
   more, both say so: the tab in its title ("500 of 1,234 findings, the highest scores"), the command on standard
   error, so that its output stays a finding a line. `--limit 50` prints at most 50, and `--limit 0` all of them.
@@ -948,7 +949,7 @@ Debian's default), with or without `.gz`.
 | Option | Environment | What it is |
 | --- | --- | --- |
 | `-f`, `--filter TEXT` | | The filter. See [The filter](#the-filter). |
-| `--home LIST` | `TLOG_HOME` | Your own addresses and networks, with commas between them. They are `client:home`, greyed out in the browser, and left out of Patterns. |
+| `--home LIST` | `TLOG_HOME` | Your own addresses and networks, with commas between them. They are `client:home`, greyed out in the browser, and left out of Patterns. The private networks are home addresses too: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, loopback (`127.0.0.0/8`, `::1`) and `fc00::/7`, as a client from one of them is a server of your own or a proxy in front of it. `-private` in the list leaves them out: `--home 198.51.100.200,-private`, or `--home -private` for none at all. Not `100.64.0.0/10`, the shared space of carrier-grade NAT: a provider's customers can come from it; name it when it's a VPN of yours. |
 | `--name NAME` | `TLOG_NAME` | The name in the browser's top bar. Without it: the host name. |
 | `--geoip FILE` | `TLOG_GEOIP` | A country database. See [Countries](#countries). |
 | `--asn FILE` | `TLOG_ASN` | An ASN database. See [Providers](#providers). |
