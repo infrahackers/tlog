@@ -32,8 +32,8 @@ with escape=json).
     tlog [OPTIONS] [FILE...]              the browser
     tlog list [OPTIONS] [FILE...]         print the requests, oldest first
     tlog summary [OPTIONS] [FILE...]      print the summary
-    tlog top FIELD [OPTIONS] [FILE...]    print the requests grouped by client, network, country, host, path,
-                                          route, agent or status; network/16 for wider networks than /24
+    tlog top FIELD [OPTIONS] [FILE...]    print the requests grouped by client, network, country, asn, host,
+                                          path, route, agent or status; network/16 for wider networks than /24
                                           (/20, /16, /12 or /8; IPv6 goes along, or network/16,40)
     tlog patterns [OPTIONS] [FILE...]     print what stands out: scanners, scrapers, crawlers, login attempts,
                                           bursts and hosts that are overloaded or quiet, a line each
@@ -57,6 +57,9 @@ Options:
                         /var/lib/tlog/country.mmdb when it's there): DB-IP's free "IP to Country Lite" in MMDB
                         format, or another MMDB file with country.iso_code. tlog reads it and never downloads it;
                         without one, everything but the countries works.
+    --asn FILE          an ASN database, for the providers of the clients: their AS number and organisation
+                        (TLOG_ASN, or else /var/lib/tlog/asn.mmdb when it's there): DB-IP's free "IP to ASN
+                        Lite" in MMDB format, or another with autonomous_system_number. Read only, as --geoip.
     --min-score N       for patterns: only the findings with a score of N or more
     --limit N           for patterns: at most N findings, the highest scores; 0 for all of them (default 500)
     --no-cache          don't use the cache: read every file from the log, and keep nothing (TLOG_CACHE=off)
@@ -85,7 +88,7 @@ for root and ~/.cache/tlog ($XDG_CACHE_HOME/tlog; on macOS ~/Library/Caches/tlog
 removing the folder clears it. Standard input is never cached.
 
 tlog patterns prints the score, the kind, who, the country (with a country database), when it was last seen and
-why, the most unusual first; nothing when nothing stands out. It ends with 0 either way, so it fits in cron. What's
+why (with an ASN database, and the provider after it), the most unusual first; nothing when nothing stands out. It ends with 0 either way, so it fits in cron. What's
 usual for a host is taken from the days in the filter, so give it a few. The filter word kind: chooses kinds of
 findings (tlog help filter):
 
@@ -100,6 +103,7 @@ type options struct {
 	home    string
 	name    string
 	geoip   string
+	asn     string
 	files   []string
 	// minScore is the least score of the findings that patterns prints.
 	minScore float64
@@ -114,7 +118,7 @@ type options struct {
 }
 
 func parseArgs(args []string) (options, error) {
-	o := options{limit: patterns.Limit, home: os.Getenv("TLOG_HOME"), name: os.Getenv("TLOG_NAME"), geoip: os.Getenv("TLOG_GEOIP"),
+	o := options{limit: patterns.Limit, home: os.Getenv("TLOG_HOME"), name: os.Getenv("TLOG_NAME"), geoip: os.Getenv("TLOG_GEOIP"), asn: os.Getenv("TLOG_ASN"),
 		maxMemory: os.Getenv("TLOG_MAX_MEMORY")}
 	switch strings.ToLower(os.Getenv("TLOG_NO_QUERY_STRING")) {
 	case "", "0", "no", "off", "false":
@@ -165,6 +169,10 @@ func parseArgs(args []string) (options, error) {
 		case name == "--geoip":
 			if o.geoip, err = value(); err == nil && o.geoip == "" {
 				err = fmt.Errorf("--geoip needs a file")
+			}
+		case name == "--asn":
+			if o.asn, err = value(); err == nil && o.asn == "" {
+				err = fmt.Errorf("--asn needs a file")
 			}
 		case name == "--min-score":
 			var v string
@@ -251,6 +259,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "tlog: top country", filter.NoCountries)
 		return 2
 	}
+	// The same for the providers: an empty TLOG_ASN is as none.
+	providers, asnNote, err := geo.FindASN(o.asn)
+	if err != nil {
+		fmt.Fprintln(stderr, "tlog:", err)
+		return 2
+	}
+	if providers == nil && chosen.Providers {
+		fmt.Fprintln(stderr, "tlog: asn:", filter.NoProviders)
+		return 2
+	}
+	if providers == nil && o.field == "asn" {
+		fmt.Fprintln(stderr, "tlog: top asn", filter.NoProviders)
+		return 2
+	}
+	notes := slices.DeleteFunc([]string{geoNote, asnNote}, func(s string) bool { return s == "" })
 	// The inputs are found again for r, so that new files (after a rotation) are read too.
 	files := o.files
 	resolve := func() ([]logs.Input, error) { return logs.Inputs(files) }
@@ -297,13 +320,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if name == "" {
 			name, _ = os.Hostname()
 		}
-		notice := geoNote
+		notice := strings.Join(notes, "; ")
 		if o.noQuery {
-			notice = strings.Join(slices.DeleteFunc([]string{geoNote, noQueryNote}, func(s string) bool { return s == "" }), "; ")
+			notice = strings.Join(append(notes, noQueryNote), "; ")
 		}
 		model := ui.New(ui.Config{
 			Inputs: resolve,
-			Stdin:  stdin, Folder: folder, Home: home, Name: name, Filter: text, Countries: countries, Notice: notice,
+			Stdin:  stdin, Folder: folder, Home: home, Name: name, Filter: text, Countries: countries, Providers: providers,
+			Notice: notice,
 			Memory: limit, Cache: cache, NoQueryString: o.noQuery,
 		})
 		if _, err := tea.NewProgram(model).Run(); err != nil {
@@ -319,24 +343,32 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	// What's outside the filter isn't kept while reading: its times, and its words about the requests.
 	options := logs.Options{Since: chosen.Since, Until: chosen.Until, Cache: cache, NoQueryString: o.noQuery}
-	credit := ""
+	// Whose data the countries and the providers are, under what shows them.
+	countryCredit, providerCredit, credit := "", "", ui.Clean(geo.Credits(countries, providers))
 	if countries != nil {
-		options.Country, credit = countries.Of, ui.Clean(countries.Credit())
+		options.Country, countryCredit = countries.Of, ui.Clean(countries.Credit())
 	}
-	options.Keep, options.Kept = chosen.Reading(options.Country), chosen.ReadingWords()
+	if providers != nil {
+		options.ASN, providerCredit = providers.Of, ui.Clean(providers.Credit())
+	}
+	options.Keep, options.Kept = chosen.Reading(options.Country, options.ASN), chosen.ReadingWords()
 	// summary and top only need totals: they count while reading, and the log keeps no requests.
 	var counter *summary.Counter
 	switch o.command {
 	case "summary":
 		counter = summary.CountSummary()
 	case "top":
-		counter = summary.CountGroups(o.field, options.Country)
+		lookup := options.Country
+		if o.field == "asn" {
+			lookup = options.ASN
+		}
+		counter = summary.CountGroups(o.field, lookup)
 	}
 	if counter != nil {
 		options.Count = counter.Count
 	}
-	if geoNote != "" {
-		fmt.Fprintln(stderr, "tlog:", geoNote)
+	for _, note := range notes {
+		fmt.Fprintln(stderr, "tlog:", note)
 	}
 	if o.noQuery {
 		fmt.Fprintln(stderr, "tlog:", noQueryNote)
@@ -389,10 +421,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "list":
 		err = printList(stdout, log, matching)
 	case "summary":
-		err = printSummary(stdout, counter.Summary(log, isHome, 10), log.Routes, countries, credit)
+		err = printSummary(stdout, counter.Summary(log, isHome, 10), log.Routes, countries, countryCredit)
 	case "top":
 		rows, count := counter.Groups(100)
-		err = printGroups(stdout, rows, count, o.field, countries, credit)
+		groupCredit := countryCredit
+		if o.field == "asn" {
+			groupCredit = providerCredit
+		}
+		err = printGroups(stdout, rows, count, o.field, countries, groupCredit)
 	case "patterns":
 		var report func(patterns.Progress) // on a terminal: how far it is, in the place of how far reading was
 		if bar != nil {
@@ -415,7 +451,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "tlog: several kind: words all have to match, and a finding has one kind: kind:a,b shows those of either")
 		}
 		var left int
-		left, err = printPatterns(stdout, found, o.minScore, o.limit, credit)
+		left, err = printPatterns(stdout, found, o.minScore, o.limit, countries != nil, credit)
 		if left > 0 {
 			// Not among the findings: they're a line each, for whatever reads them.
 			fmt.Fprintf(stderr, "tlog: the %d findings with the highest scores, of %d: --limit 0 prints them all\n", o.limit, o.limit+left)

@@ -272,6 +272,38 @@ func TestCountries(t *testing.T) {
 	}
 }
 
+// Grouped by provider, each group's term matches its requests: by the number, whatever the name has in it.
+func TestProviders(t *testing.T) {
+	requests := []logs.Record{
+		request(1, "192.0.2.1", 200, "/", "r"), request(2, "192.0.2.1", 404, "/", "r"), request(3, "192.0.2.2", 200, "/", "r"),
+		request(4, "198.51.100.1", 200, "/", "r"), request(5, "10.0.0.1", 200, "/", "r"), request(6, "203.0.113.1", 500, "/", "r"),
+	}
+	for i, provider := range []string{"AS64496 Example Networks", "AS64496 Example Networks", "AS64496 Example Networks",
+		"AS64497", "", "AS64498 Example, Hosting* [x]"} {
+		requests[i].ASN = provider
+	}
+	log := logs.Of(requests...)
+	rows, count := GroupBy(log, all(log), "asn", GroupLimit)
+	if count != 4 || rows[0].Value != "AS64496 Example Networks" || rows[0].Requests != 3 || rows[0].Statuses != [4]int{2, 0, 1, 0} {
+		t.Errorf("%+v", rows)
+	}
+	for _, g := range rows {
+		f, err := filter.Parse(Term("asn", g.Value), time.Now(), nil)
+		if err != nil || len(f.On(log).All()) != g.Requests || !f.Providers {
+			t.Errorf("%q: %v", Term("asn", g.Value), err)
+		}
+	}
+	for value, want := range map[string]string{"": "asn:none", "AS64497": "asn:AS64497", "AS64498 Example, Hosting* [x]": "asn:AS64498",
+		"garbage": ""} {
+		if got := Term("asn", value); got != want {
+			t.Errorf("%q: %q, not %q", value, got, want)
+		}
+	}
+	if FieldName("asn") != "provider (AS)" {
+		t.Error(FieldName("asn"))
+	}
+}
+
 // A network can be wider than a /24: the widths are in the field, and each group's term matches its requests.
 func TestWiderNetworks(t *testing.T) {
 	for _, c := range []struct {

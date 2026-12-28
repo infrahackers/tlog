@@ -109,6 +109,9 @@ const (
 	// Country isn't one of the line's texts: it's the code of the client's country, when the log was read with a
 	// country database. A request doesn't hold it; the log has it for each different client (see Log.ID).
 	Country Field = fields
+	// ASN isn't one either: it's the client's provider, as "AS64496 Example Networks", when the log was read with
+	// an ASN database. The log has it for each different client, as the country.
+	ASN Field = fields + 1
 )
 
 const (
@@ -165,6 +168,7 @@ type Record struct {
 	Duration time.Duration // as a request keeps it: see Took
 	Kind     Kind
 	Country  string // the code of the client's country; "" for none, and without a country database
+	ASN      string // the client's provider, as "AS64496 Example Networks"; "" for none, and without an ASN database
 }
 
 // NoRoute reports whether Traefik found no route for the request.
@@ -202,16 +206,13 @@ type Log struct {
 
 	list
 	short *shorts
-	// countryOf gives the country of a client, when there's a country database. It's asked once for each
-	// different client: country has, by a client's number, the number of its country's code and one more, and 0
-	// for a client that wasn't asked about yet.
-	countryOf func(client string) string
-	country   []uint32
-	tails     []tail
-	follower  *parser
-	version   int
-	fresh     []uint64 // where what the last Follow added starts, for each input it read
-	mu        sync.RWMutex
+	// The country and the provider of each client, when there's a database for them: see lookup.
+	country, asn lookup
+	tails        []tail
+	follower     *parser
+	version      int
+	fresh        []uint64 // where what the last Follow added starts, for each input it read
+	mu           sync.RWMutex
 }
 
 // tail is how far a file that can grow has been read.
@@ -235,23 +236,58 @@ func (l *Log) Record(r *Request) Record {
 	return Record{
 		Time: r.Time(), Client: l.Text(r.Client), Method: l.Text(l.Method(r)), Host: l.Text(r.Host), Path: l.Text(r.Path),
 		Router: l.Text(l.Router(r)), Agent: l.Text(r.Agent), Referrer: l.Text(r.Referrer), Status: int(r.Status),
-		Duration: r.Duration(), Kind: r.Kind(), Country: l.Text(l.Country(r)),
+		Duration: r.Duration(), Kind: r.Kind(), Country: l.Text(l.Country(r)), ASN: l.Text(l.ASN(r)),
 	}
 }
 
+// lookup is what a database tells of each client, such as its country. of is asked once for each different
+// client, when there's a database (nil without): ids has, by a client's number, the number of the text of its
+// answer and one more, and 0 for a client that wasn't asked about yet. That's four bytes for each of the log's
+// texts, and the answers are texts of the log's table, each kept once.
+type lookup struct {
+	of  func(client string) string
+	ids []uint32
+}
+
+// at is the number of the answer for a client, by the client's number; 0 for none, or not asked yet.
+func (k *lookup) at(client uint32) uint32 {
+	if int(client) >= len(k.ids) || k.ids[client] == 0 {
+		return 0
+	}
+	return k.ids[client] - 1
+}
+
+// find is at, and asks the database when it wasn't asked yet.
+func (k *lookup) find(l *Log, client uint32) uint32 {
+	if k.of == nil {
+		return 0
+	}
+	if int(client) >= len(k.ids) {
+		k.ids = append(k.ids, make([]uint32, l.Strings.Len()-len(k.ids))...)
+	}
+	if k.ids[client] == 0 {
+		k.ids[client] = l.Strings.ID(k.of(l.Text(client))) + 1
+	}
+	return k.ids[client] - 1
+}
+
 // Countries reports whether the log was read with a country database.
-func (l *Log) Countries() bool { return l.countryOf != nil }
+func (l *Log) Countries() bool { return l.country.of != nil }
 
 // Country is the number of the code of the country of a request's client; 0 for none.
 func (l *Log) Country(r *Request) uint32 { return l.CountryOf(r.Client) }
 
 // CountryOf is the number of the code of the country of a client, by the client's number; 0 for none.
-func (l *Log) CountryOf(client uint32) uint32 {
-	if int(client) >= len(l.country) || l.country[client] == 0 {
-		return 0
-	}
-	return l.country[client] - 1
-}
+func (l *Log) CountryOf(client uint32) uint32 { return l.country.at(client) }
+
+// Providers reports whether the log was read with an ASN database.
+func (l *Log) Providers() bool { return l.asn.of != nil }
+
+// ASN is the number of the text of the provider of a request's client ("AS64496 Example Networks"); 0 for none.
+func (l *Log) ASN(r *Request) uint32 { return l.ASNOf(r.Client) }
+
+// ASNOf is the number of the text of the provider of a client, by the client's number; 0 for none.
+func (l *Log) ASNOf(client uint32) uint32 { return l.asn.at(client) }
 
 // Method is the number in the Table of the request's method.
 func (l *Log) Method(r *Request) uint32 {
@@ -287,35 +323,32 @@ func (l *Log) ID(r *Request, f Field) uint32 {
 		return r.Agent
 	case Referrer:
 		return r.Referrer
+	case ASN:
+		return l.ASN(r)
 	}
 	return l.Country(r)
 }
 
-// locate finds the countries of the clients of the requests from a place on, for those that are new.
+// locate finds the countries and the providers of the clients of the requests from a place on, for those that are
+// new.
 func (l *Log) locate(from int) {
-	if l.countryOf == nil {
+	if l.country.of == nil && l.asn.of == nil {
 		return
 	}
 	for i := from; i < l.n; i++ {
-		l.Place(l.At(i).Client)
+		client := l.At(i).Client
+		l.country.find(l, client)
+		l.asn.find(l, client)
 	}
 }
 
 // Place is the number of the code of a client's country, by the client's number, as CountryOf; it finds it when
 // it wasn't found yet. For what counts the requests as they're read, of which the log has none to find them of.
 // Not while the log is followed.
-func (l *Log) Place(client uint32) uint32 {
-	if l.countryOf == nil {
-		return 0
-	}
-	if int(client) >= len(l.country) {
-		l.country = append(l.country, make([]uint32, l.Strings.Len()-len(l.country))...)
-	}
-	if l.country[client] == 0 {
-		l.country[client] = l.Strings.ID(l.countryOf(l.Text(client))) + 1
-	}
-	return l.country[client] - 1
-}
+func (l *Log) Place(client uint32) uint32 { return l.country.find(l, client) }
+
+// PlaceASN is Place for the provider of a client, as ASNOf.
+func (l *Log) PlaceASN(client uint32) uint32 { return l.asn.find(l, client) }
 
 // From is the place of the first request at or after a time; Len when there's none.
 func (l *Log) From(t int64) int {
@@ -333,11 +366,15 @@ func (l *Log) Reading() (done func()) {
 // of their times.
 func Of(records ...Record) *Log {
 	l := &Log{Strings: newTable(), Inputs: []Input{{Path: "-"}}, short: newShorts()}
-	countries := map[string]string{}
+	countries, providers := map[string]string{}, map[string]string{}
 	for i, record := range records {
 		if record.Country != "" {
 			countries[record.Client] = record.Country
-			l.countryOf = func(client string) string { return countries[client] }
+			l.country.of = func(client string) string { return countries[client] }
+		}
+		if record.ASN != "" {
+			providers[record.Client] = record.ASN
+			l.asn.of = func(client string) string { return providers[client] }
 		}
 		r := request(record.Time, place(0, int64(i)), record.Kind)
 		r.took, r.Status = pack(record.Duration), status(int64(record.Status))

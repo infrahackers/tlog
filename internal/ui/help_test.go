@@ -17,7 +17,7 @@ import (
 func TestHelp(t *testing.T) {
 	t.Parallel()
 	m, _ := browserOn(t, "", writeDemo)
-	resize(m, 120, 60)
+	resize(m, 120, 66)
 	if s := screen(m); !strings.HasSuffix(strings.TrimRight(s, " "), "? Help") {
 		t.Fatalf("no ? Help at the end of the keys:\n%s", s)
 	}

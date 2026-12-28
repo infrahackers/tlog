@@ -1,16 +1,19 @@
 #!/bin/sh
 # Download a tlog release, check it against the release's SHA256SUMS and install it; optionally also DB-IP's
-# free country database ("IP to Country Lite", CC BY 4.0, "IP Geolocation by DB-IP"), which tlog reads from
-# /var/lib/tlog/country.mmdb.
+# free country and ASN databases ("IP to Country Lite" and "IP to ASN Lite", CC BY 4.0, "IP Geolocation by
+# DB-IP"), which tlog reads from /var/lib/tlog/country.mmdb and /var/lib/tlog/asn.mmdb.
 #
 #   sudo sh install-tlog.sh                      the latest release, to /usr/local/bin/tlog
 #   sudo sh install-tlog.sh v0.4.0               that release
 #   sudo sh install-tlog.sh --countries          the latest release and this month's country database
 #   sudo sh install-tlog.sh --countries-only     only a newer country database, for a monthly cron job
+#   sudo sh install-tlog.sh --asn                the latest release and this month's ASN database
+#   sudo sh install-tlog.sh --asn-only           only a newer ASN database; with --countries-only, both
 #   DEST=$HOME/.local/bin/tlog sh install-tlog.sh
 #
-# DEST is where tlog goes, GEOIP_DEST where the country database goes. Needs curl, gzip, and sha256sum
-# (Linux) or shasum (macOS). With the GitHub CLI (gh, logged in) it also checks the release's build provenance.
+# DEST is where tlog goes, GEOIP_DEST where the country database goes, ASN_DEST where the ASN database goes.
+# Needs curl, gzip, and sha256sum (Linux) or shasum (macOS). With the GitHub CLI (gh, logged in) it also checks
+# the release's build provenance.
 set -eu
 
 repo=https://github.com/infrahackers/tlog
@@ -18,19 +21,25 @@ repo=https://github.com/infrahackers/tlog
 attested_from=0.17.0
 dest=${DEST:-/usr/local/bin/tlog}
 geoip_dest=${GEOIP_DEST:-/var/lib/tlog/country.mmdb}
+asn_dest=${ASN_DEST:-/var/lib/tlog/asn.mmdb}
 version=""
 install_tlog=yes
+only=no
 countries=no
+asn=no
 
 for arg in "$@"; do
   case $arg in
     --countries) countries=yes ;;
-    --countries-only) countries=yes install_tlog=no ;;
-    -h | --help) sed -n '2,14p' "$0"; exit 0 ;;
+    --countries-only) countries=yes only=yes ;;
+    --asn) asn=yes ;;
+    --asn-only) asn=yes only=yes ;;
+    -h | --help) sed -n '2,16p' "$0"; exit 0 ;;
     -*) echo "tlog install: unknown option $arg" >&2; exit 2 ;;
     *) version=$arg ;;
   esac
 done
+[ "$only" = yes ] && install_tlog=no
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
@@ -135,7 +144,11 @@ install_release() {
 
 # DB-IP publishes a month's database in its first days: this month's, else the month before's. Checked
 # by gzip and by tlog itself before it replaces the one in use.
-install_countries() {
+#
+# install_database NAME FILE DEST OPTION: NAME is what it is called here (country, ASN), FILE the name of DB-IP's
+# files (dbip-FILE-lite-2026-12.mmdb.gz), DEST where it goes, OPTION the option of tlog that reads it.
+install_database() {
+  name=$1 file=$2 db_dest=$3 option=$4
   year=$(date -u +%Y)
   month=$(date -u +%m)
   this=$year-$month
@@ -146,54 +159,60 @@ install_countries() {
     before=$year-$(printf '%02d' $((month - 1)))
   fi
 
-  if [ -f "$geoip_dest" ] && [ -f "$geoip_dest.month" ] && [ "$(cat "$geoip_dest.month")" = "$this" ]; then
-    echo "The country database of $this is installed already"
+  if [ -f "$db_dest" ] && [ -f "$db_dest.month" ] && [ "$(cat "$db_dest.month")" = "$this" ]; then
+    echo "The $name database of $this is installed already"
     return
   fi
 
   got=""
   for m in "$this" "$before"; do
-    if fetch -fsSL --max-filesize 67108864 -o "$tmp/country.mmdb.gz" \
-      "https://download.db-ip.com/free/dbip-country-lite-$m.mmdb.gz" 2> /dev/null; then
+    if fetch -fsSL --max-filesize 67108864 -o "$tmp/$file.mmdb.gz" \
+      "https://download.db-ip.com/free/dbip-$file-lite-$m.mmdb.gz" 2> /dev/null; then
       got=$m
       break
     fi
   done
   if [ -z "$got" ]; then
-    echo "tlog install: no country database of $this or $before at DB-IP" >&2
+    echo "tlog install: no $name database of $this or $before at DB-IP" >&2
     exit 1
   fi
-  if [ -f "$geoip_dest.month" ] && [ "$(cat "$geoip_dest.month")" = "$got" ]; then
-    echo "The country database of $got is installed already"
+  if [ -f "$db_dest.month" ] && [ "$(cat "$db_dest.month")" = "$got" ]; then
+    echo "The $name database of $got is installed already"
     return
   fi
 
   # Unpacked no further than one byte past 256 MiB, so that a bad download can't fill the disk; then checked whole.
-  gzip -dc "$tmp/country.mmdb.gz" 2> /dev/null | head -c 268435457 > "$tmp/country.mmdb"
-  if [ "$(wc -c < "$tmp/country.mmdb")" -gt 268435456 ]; then
-    echo "tlog install: the country database is larger than 256 MiB" >&2
+  gzip -dc "$tmp/$file.mmdb.gz" 2> /dev/null | head -c 268435457 > "$tmp/$file.mmdb"
+  if [ "$(wc -c < "$tmp/$file.mmdb")" -gt 268435456 ]; then
+    echo "tlog install: the $name database is larger than 256 MiB" >&2
     exit 1
   fi
-  gzip -t "$tmp/country.mmdb.gz"
+  gzip -t "$tmp/$file.mmdb.gz"
   tlog=$dest
   [ -x "$tlog" ] || tlog=$(command -v tlog || true)
   if [ -n "$tlog" ]; then
-    "$tlog" summary --geoip "$tmp/country.mmdb" - < /dev/null > /dev/null
+    # A tlog from before the option can't check the file: then it isn't installed.
+    if ! "$tlog" --help 2>&1 | grep -q -- "$option FILE"; then
+      echo "tlog install: $tlog can't read a $name database ($option): install a newer tlog first" >&2
+      exit 1
+    fi
+    "$tlog" summary "$option" "$tmp/$file.mmdb" - < /dev/null > /dev/null
   fi
 
   # In place in one step: a tlog that is running keeps the old file, the next one reads the new one.
   # A folder that is there already keeps its mode: only one made here is opened for everyone to read.
-  dir=$(dirname "$geoip_dest")
+  dir=$(dirname "$db_dest")
   if [ ! -d "$dir" ]; then
     mkdir -p "$dir"
     chmod 0755 "$dir"
   fi
-  install -m 0644 "$tmp/country.mmdb" "$geoip_dest.new"
-  mv -f "$geoip_dest.new" "$geoip_dest"
-  echo "$got" > "$geoip_dest.month"
-  echo "Installed: the country database of $got in $geoip_dest (IP Geolocation by DB-IP, CC BY 4.0)"
+  install -m 0644 "$tmp/$file.mmdb" "$db_dest.new"
+  mv -f "$db_dest.new" "$db_dest"
+  echo "$got" > "$db_dest.month"
+  echo "Installed: the $name database of $got in $db_dest (IP Geolocation by DB-IP, CC BY 4.0)"
 }
 
 [ "$install_tlog" = yes ] && install_release
-[ "$countries" = yes ] && install_countries
+[ "$countries" = yes ] && install_database country country "$geoip_dest" --geoip
+[ "$asn" = yes ] && install_database ASN asn "$asn_dest" --asn
 exit 0

@@ -51,7 +51,7 @@ func Find(named string) (countries *Countries, note string, err error) {
 		if err != nil {
 			return nil, "", fmt.Errorf("the country database: %w", err)
 		}
-		return countries, countries.old(time.Now()), nil
+		return countries, old(countries.db, "country", time.Now()), nil
 	}
 	if _, err := os.Lstat(DefaultPath); err != nil {
 		return nil, "", nil
@@ -60,16 +60,16 @@ func Find(named string) (countries *Countries, note string, err error) {
 	if err != nil {
 		return nil, fmt.Sprintf("no countries: %v", err), nil
 	}
-	return countries, countries.old(time.Now()), nil
+	return countries, old(countries.db, "country", time.Now()), nil
 }
 
-// old says that the database is old, when it is.
-func (c *Countries) old(now time.Time) string {
-	if c.db.Built.IsZero() || now.Sub(c.db.Built) < Old {
+// old says that a database is old, when it is: what is the country or the ASN database.
+func old(db *mmdb.DB, what string, now time.Time) string {
+	if db.Built.IsZero() || now.Sub(db.Built) < Old {
 		return ""
 	}
-	return fmt.Sprintf("the country database is %d days old (of %s): addresses may have moved since",
-		int(now.Sub(c.db.Built).Hours()/24), c.db.Built.Format("2006-01-02"))
+	return fmt.Sprintf("the %s database is %d days old (of %s): addresses may have moved since", what,
+		int(now.Sub(db.Built).Hours()/24), db.Built.Format("2006-01-02"))
 }
 
 // Code tells whether a text is a country's code as the database has them: two capital letters.
@@ -118,19 +118,40 @@ func (c *Countries) Name(code string) string {
 
 // Credit is whose data the countries are, to show wherever they're shown. DB-IP asks for these words; another
 // database is named as it names itself.
-func (c *Countries) Credit() string {
-	if strings.HasPrefix(strings.ToUpper(c.db.Type), "DBIP") {
-		return "IP Geolocation by DB-IP"
+func (c *Countries) Credit() string { return credit(c.db, c.Path, "countries") }
+
+// DBIP is the credit that DB-IP asks for.
+const DBIP = "IP Geolocation by DB-IP"
+
+// credit is whose data a database's are, which are what.
+func credit(db *mmdb.DB, path, what string) string {
+	if strings.HasPrefix(strings.ToUpper(db.Type), "DBIP") {
+		return DBIP
 	}
-	name := c.db.Description["en"]
+	name := db.Description["en"]
 	if name == "" {
-		name = c.db.Type
+		name = db.Type
 	}
 	if name == "" {
-		return "countries from " + c.Path
+		return what + " from " + path
 	}
 	if len(name) > 60 {
 		name = name[:60]
 	}
-	return "countries: " + strings.ToValidUTF8(name, "?")
+	return what + ": " + strings.ToValidUTF8(name, "?")
+}
+
+// Credits is the credit of the databases that are there, each once: both of DB-IP's need it said once. Either may
+// be nil.
+func Credits(countries *Countries, providers *Providers) string {
+	var credits []string
+	if countries != nil {
+		credits = append(credits, countries.Credit())
+	}
+	if providers != nil {
+		if c := providers.Credit(); len(credits) == 0 || c != credits[0] {
+			credits = append(credits, c)
+		}
+	}
+	return strings.Join(credits, " · ")
 }

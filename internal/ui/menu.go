@@ -70,6 +70,9 @@ func (m *Model) menuFields() []menuField {
 	if m.cfg.Countries != nil {
 		fields = append(fields, menuField{"Country", "country", "country"})
 	}
+	if m.cfg.Providers != nil {
+		fields = append(fields, menuField{"Provider", "asn", "asn"})
+	}
 	fields = append(fields, menuField{"Method", "method", "method"}, menuField{"Agent", "ua", "agent"},
 		menuField{"Referrer", "ref", "referrer"})
 	if m.routes() {
@@ -161,6 +164,8 @@ func wordFor(key, value string) string {
 			return "country:none"
 		}
 		return "country:" + value
+	case "asn":
+		return summary.Term("asn", value)
 	case "ua", "ref":
 		if value == "" || strings.HasPrefix(value, "~") {
 			return ""
@@ -204,6 +209,18 @@ func (m *Model) menuRows(key, typed string) []menuRow {
 			}
 			rows = append(rows, row)
 		}
+		// Not a kind, but a name for some of the scanners: those that are one line together when they're many.
+		row := menuRow{label: kindWord(patterns.SmallScansName) + " (a line each)", word: patterns.SmallScansWord}
+		small := 0
+		for _, f := range m.found {
+			if f.Small {
+				small += max(f.Addresses, 1)
+			}
+		}
+		if small > 0 && m.foundGen == m.gen {
+			row.count = format.Comma(small)
+		}
+		rows = append(rows, row)
 	case "status":
 		for _, class := range summary.Classes {
 			if n := m.summary.Statuses[class]; n > 0 && class != "other" {
@@ -225,6 +242,8 @@ func (m *Model) menuRows(key, typed string) []menuRow {
 			label = strings.TrimSpace(g.Value + "  " + m.cfg.Countries.Name(g.Value))
 		case key == "route" && g.Value == "":
 			label = "none (no route matched)"
+		case key == "asn" && g.Value == "":
+			label = "none"
 		}
 		rows = append(rows, menuRow{label: label, count: format.Comma(g.Requests), word: word})
 	}
@@ -413,7 +432,7 @@ func (m *Model) examples(f menuField) string {
 			break
 		}
 		part := row.label
-		if f.key == "status" || f.key == "method" || f.key == "country" {
+		if f.key == "status" || f.key == "method" || f.key == "country" || f.key == "asn" {
 			part = strings.TrimSpace(part + " " + row.count)
 		}
 		parts = append(parts, ansi.Truncate(Clean(part), 34, "…"))
@@ -664,9 +683,10 @@ func (m *Model) complete(by int) tea.Cmd {
 	var options []string
 	var cmd tea.Cmd
 	if !colon {
-		for _, name := range []string{"status", "host", "path", "client", "country", "method", "ua", "ref", "route", "since",
+		for _, name := range []string{"status", "host", "path", "client", "country", "asn", "method", "ua", "ref", "route", "since",
 			"until", "slow", "kind"} {
-			if strings.HasPrefix(name, key) && (name != "country" || m.cfg.Countries != nil) && (name != "route" || m.routes()) {
+			if strings.HasPrefix(name, key) && (name != "country" || m.cfg.Countries != nil) && (name != "asn" || m.cfg.Providers != nil) &&
+				(name != "route" || m.routes()) {
 				options = append(options, sign+name+":")
 			}
 		}

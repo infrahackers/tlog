@@ -12,6 +12,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/infrahackers/tlog/internal/format"
+	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
 	"github.com/infrahackers/tlog/internal/summary"
 )
@@ -209,8 +210,16 @@ func (m *Model) detailsView() []string {
 		}
 	} else {
 		rows := detailRows(&d.record, d.data, d.data == nil && !d.reading)
+		// After the client: its country and its provider.
+		if m.cfg.Providers != nil {
+			provider := d.record.ASN
+			if provider == "" {
+				provider = geo.None
+			}
+			rows = slices.Insert(rows, 2, [2]string{"provider", provider})
+		}
 		if m.cfg.Countries != nil {
-			rows = slices.Insert(rows, 2, [2]string{"country", m.country(d.record.Country)}) // after the client
+			rows = slices.Insert(rows, 2, [2]string{"country", m.country(d.record.Country)})
 		}
 		for _, row := range rows {
 			label := fit(row[0], 12, false)

@@ -107,6 +107,8 @@ func printGroups(out io.Writer, rows []summary.Group, count int, by string, coun
 			value = "- (nginx)"
 		} else if by == "country" {
 			value = countryName(countries, g.Value)
+		} else if by == "asn" && g.Value == "" {
+			value = geo.None
 		}
 		statuses := make([]string, 4)
 		for i, n := range g.Statuses {
@@ -118,7 +120,7 @@ func printGroups(out io.Writer, rows []summary.Group, count int, by string, coun
 	if count > len(rows) {
 		fmt.Fprintf(w, "(the %d of %d with the most requests)\n", len(rows), count)
 	}
-	if by == "country" {
+	if by == "country" || by == "asn" {
 		fmt.Fprintln(w, credit)
 	}
 	return w.Flush()
@@ -133,9 +135,10 @@ func countryName(countries *geo.Countries, code string) string {
 }
 
 // printPatterns prints the findings with at least a score, a line each: the score, the kind, who, the country
-// (when there's a country database: credit is whose data that is), when it was last seen, and why. At most limit
+// (when there's a country database), when it was last seen, and why, with the provider when there's an ASN
+// database. credit is whose data those are, "" without either. At most limit
 // of them, the highest scores, and all with a limit of 0: left is how many that leaves out. The columns line up.
-func printPatterns(out io.Writer, found []patterns.Finding, least float64, limit int, credit string) (left int, err error) {
+func printPatterns(out io.Writer, found []patterns.Finding, least float64, limit int, countries bool, credit string) (left int, err error) {
 	w := bufio.NewWriter(out)
 	found = slices.DeleteFunc(slices.Clone(found), func(f patterns.Finding) bool { return f.Score < least })
 	if limit > 0 && len(found) > limit {
@@ -152,11 +155,11 @@ func printPatterns(out io.Writer, found []patterns.Finding, least float64, limit
 	}
 	for _, f := range found {
 		country := ""
-		if credit != "" {
+		if countries {
 			country = fmt.Sprintf("  %-2s", ui.Clean(f.Country))
 		}
 		fmt.Fprintf(w, "%*.1f  %-*s  %-*s%s  %s  %s\n", score, f.Score, kind, f.Kind, who, ui.Clean(f.Who), country,
-			time.Unix(0, f.Last).Format("2006-01-02 15:04"), ui.Clean(f.Reason))
+			time.Unix(0, f.Last).Format("2006-01-02 15:04"), ui.Clean(f.Why()))
 	}
 	if credit != "" && len(found) > 0 {
 		fmt.Fprintln(w, credit)

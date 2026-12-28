@@ -124,6 +124,11 @@ const (
 	// SmallScan a scanner scores 30 at most, 36 as a network.
 	SmallScan  = 100
 	SmallScans = 10
+	// SmallScansName is what kind: calls the small scanners, and the one line for them: kind:small-scans shows
+	// them a line each, so that each can be looked at, and -kind:small-scans leaves them out. It's no kind of its
+	// own: they're scanners, and kind:scanner shows them too, in the one line.
+	SmallScansName = "small scans"
+	SmallScansWord = "kind:small-scans"
 	// TogetherBonus is how much more a finding about a network scores than one about a single address.
 	TogetherBonus = 1.2
 	// ServedBonus is how many times a scanner scores when a host answered one of its attack paths with a 2xx (and
@@ -138,6 +143,7 @@ type Finding struct {
 	Kind      Kind
 	Who       string  // a client, a network, a crawler's name, a method or a host
 	Country   string  // of a client, or of a network whose addresses share it; "" otherwise and without a database
+	Provider  string  // the same for its provider, as "AS64496 Example Networks"; "" without an ASN database
 	Reason    string  // in numbers
 	Score     float64 // see score
 	Requests  int     // how many requests it's about
@@ -145,6 +151,26 @@ type Finding struct {
 	First     int64   // the first and last of those requests, Unix nanoseconds
 	Last      int64
 	Filter    string // the filter words that show the requests behind it; added to the filter they were found in
+	// Small is a small scanner, or the one line for many of them: what kind:small-scans asks for. The one line's
+	// Filter is that word, as no filter can name thousands of addresses.
+	Small bool
+}
+
+// Why is the reason, with the provider after it when there's one: where it comes from helps to judge it.
+func (f *Finding) Why() string {
+	if f.Provider == "" {
+		return f.Reason
+	}
+	return f.Reason + " · " + f.Provider
+}
+
+// Names are the names that kind: words can choose a finding by: its kind's, and for a small scanner that of the
+// small scans too.
+func (f *Finding) Names() []string {
+	if f.Small {
+		return []string{f.Kind.String(), SmallScansName}
+	}
+	return []string{f.Kind.String()}
 }
 
 // score ranks a finding: the weight of its kind, times one more than the number of digits (the base-10 logarithm)
@@ -321,7 +347,7 @@ func missing(status uint16) bool {
 // Like the summary it counts per different text, and asks what a path or an agent is once for each different one.
 // Different paths per client are only counted, in a second round, for the clients that may be scanners.
 func Find(log *logs.Log, view []uint32, isHome func(string) bool) []Finding {
-	found, _ := findAll(log, view, isHome, nil)
+	found, _ := findAll(log, view, isHome, nil, false)
 	return found[:min(len(found), Limit)]
 }
 
@@ -356,16 +382,20 @@ func FindUpTo(log *logs.Log, view []uint32, isHome func(string) bool, chosen *fi
 // FindWatched is FindUpTo that asks carryOn, every so many requests and between its rounds, whether to go on, as
 // for a memory limit. When it says no, Find stops there: no findings, and ok is false. A nil carryOn is never
 // asked. It's asked from the goroutine that Find is called in.
+//
+// Many small scanners are one finding, unless the filter asks for the small scans by name and not for all
+// scanners (kind:small-scans, not kind:scanner): then they're a finding each, whose filter shows its requests.
 func FindWatched(log *logs.Log, view []uint32, isHome func(string) bool, chosen *filter.Filter, limit int,
 	report func(Progress), carryOn func() bool) (found []Finding, counts Counts, ok bool) {
 	p := newProgress(report, carryOn, len(view))
-	if found, ok = findAll(log, view, isHome, p); !ok {
+	unfold := chosen != nil && chosen.Asks(SmallScansName) && !chosen.Asks(Scanner.String())
+	if found, ok = findAll(log, view, isHome, p, unfold); !ok {
 		return nil, Counts{}, false
 	}
 	p.end()
 	counts.All = len(found)
 	if chosen != nil && chosen.HasKinds() {
-		found = slices.DeleteFunc(found, func(f Finding) bool { return !chosen.Kind(f.Kind.String()) })
+		found = slices.DeleteFunc(found, func(f Finding) bool { return !chosen.Kind(f.Names()...) })
 	}
 	counts.Chosen = len(found)
 	if limit > 0 {
@@ -378,6 +408,7 @@ func init() {
 	for _, kind := range Kinds[1:] {
 		filter.Kinds = append(filter.Kinds, kind.Name)
 	}
+	filter.Kinds = append(filter.Kinds, SmallScansName)
 }
 
 // hit reports whether a request for an attack or a probe path counts for a scanner. An attack path always does,

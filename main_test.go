@@ -19,10 +19,11 @@ import (
 	"github.com/infrahackers/tlog/internal/sample"
 )
 
-// The tests don't depend on a country database that the machine they run on may have, or on a cache.
+// The tests don't depend on a country or ASN database that the machine they run on may have, or on a cache.
 func TestMain(m *testing.M) {
-	geo.DefaultPath = ""
+	geo.DefaultPath, geo.ASNPath = "", ""
 	os.Unsetenv("TLOG_GEOIP")
+	os.Unsetenv("TLOG_ASN")
 	os.Unsetenv("TLOG_MAX_MEMORY")
 	// Never the user's own cache: the tests that are about it have one of their own.
 	os.Setenv("TLOG_CACHE", "off")
@@ -424,6 +425,89 @@ func TestCountries(t *testing.T) {
 		"no such file":     {"list", "--geoip", "/nonexistent/country.mmdb"},
 		"needs a file":     {"list", "--geoip="},
 		"is not a country": {"list", "--geoip", other, "-f", "country:Netherlands"},
+	} {
+		if code, _, errOut := runMain("", args...); code != 2 || !strings.Contains(errOut, want) {
+			t.Errorf("%v: %d %q", args, code, errOut)
+		}
+	}
+}
+
+// asnDatabase writes an ASN database for the made-up clients, with the documentation's numbers: most in
+// AS64496, the scanners in AS64497.
+func asnDatabase(t *testing.T, meta map[string]any) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "asn.mmdb")
+	err := os.WriteFile(path, mmdbtest.File{Metadata: meta, Records: map[string]any{
+		"192.0.2.0/24": mmdbtest.ASN(64496, "Example Networks"), "203.0.113.0/24": mmdbtest.ASN(64497, ""),
+		"2001:db8::/32": mmdbtest.ASN(64498, "Example IPv6 Networks"),
+	}}.Bytes(), 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestProviders(t *testing.T) {
+	folder(t)
+	dbip := asnDatabase(t, map[string]any{"database_type": "DBIP-ASN-Lite (compat=GeoLite2-ASN)"})
+	_, plain, _ := runMain("", "list")
+	code, all, errOut := runMain("", "list", "--asn", dbip)
+	if code != 0 || all != plain || strings.Contains(errOut, "ASN") {
+		t.Errorf("list with a database: %d %q", code, errOut)
+	}
+	code, out, _ := runMain("", "list", "--asn="+dbip, "-f", "asn:as64497")
+	if code != 0 || out == "" {
+		t.Fatalf("%d %q", code, out)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if !strings.Contains(line, " 203.0.113.") {
+			t.Fatalf("not in AS64497: %s", line)
+		}
+	}
+	_, named, _ := runMain("", "list", "--asn", dbip, "-f", `asn:"example networks"`)
+	_, rest, _ := runMain("", "list", "--asn", dbip, "-f", `-asn:"Example Networks"`)
+	if strings.Count(named, "\n") == 0 || strings.Count(named, "\n")+strings.Count(rest, "\n") != strings.Count(all, "\n") {
+		t.Errorf("by name: %d, the rest: %d, all: %d", strings.Count(named, "\n"), strings.Count(rest, "\n"), strings.Count(all, "\n"))
+	}
+
+	// The environment; the credit under top asn, and once with both of DB-IP's databases.
+	t.Setenv("TLOG_ASN", dbip)
+	code, out, _ = runMain("", "top", "asn")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || len(lines) != 6 || !strings.HasSuffix(lines[0], "  asn") || !strings.HasSuffix(lines[1], "  AS64496 Example Networks") ||
+		!strings.Contains(out, "  AS64497\n") || !strings.Contains(out, "  none\n") || !strings.HasSuffix(out, "\nIP Geolocation by DB-IP\n") {
+		t.Errorf("top asn: %d\n%s", code, out)
+	}
+	if _, out, _ = runMain("", "summary"); strings.Contains(out, "DB-IP") {
+		t.Errorf("a credit in the summary, which has no providers:\n%s", out)
+	}
+	countries := database(t, map[string]any{"database_type": "DBIP-Country-Lite"})
+	code, out, _ = runMain("", "patterns", "--geoip", countries, "-f", "kind:scanner")
+	if code != 0 || strings.Count(out, "DB-IP") != 1 || !strings.Contains(out, "  DE  ") || !strings.Contains(out, " · AS64497\n") {
+		t.Errorf("patterns: %d\n%s", code, out)
+	}
+	t.Setenv("TLOG_ASN", "")
+	if code, _, errOut := runMain("", "top", "asn"); code != 2 || !strings.Contains(errOut, "needs an ASN database") {
+		t.Errorf("an empty TLOG_ASN: %d %q", code, errOut)
+	}
+	if code, _, errOut := runMain("", "list", "-f", "-asn:64496"); code != 2 || !strings.Contains(errOut, "--asn FILE or TLOG_ASN") {
+		t.Errorf("asn: without a database: %d %q", code, errOut)
+	}
+	// The default place, as for the countries; one that can't be read there doesn't stop tlog.
+	geo.ASNPath = dbip
+	defer func() { geo.ASNPath = "" }()
+	if code, out, _ := runMain("", "top", "asn"); code != 0 || !strings.Contains(out, "AS64496 Example Networks") {
+		t.Errorf("the default place: %d\n%s", code, out)
+	}
+	_, without, _ := runMain("", "summary")
+	os.WriteFile(dbip, []byte("no database"), 0o644)
+	if code, out, errOut := runMain("", "summary"); code != 0 || !strings.Contains(errOut, "no providers") || out != without {
+		t.Errorf("a bad database at the default place: %d %q", code, errOut)
+	}
+	for want, args := range map[string][]string{
+		"not an MMDB file": {"summary", "--asn", dbip},
+		"needs a file":     {"list", "--asn="},
+		"no such file":     {"list", "--asn", "/nonexistent/asn.mmdb"},
 	} {
 		if code, _, errOut := runMain("", args...); code != 2 || !strings.Contains(errOut, want) {
 			t.Errorf("%v: %d %q", args, code, errOut)

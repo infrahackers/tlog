@@ -27,7 +27,7 @@ func countIn(c *Counter, log *logs.Log, view []uint32, rng *rand.Rand) {
 }
 
 // What's counted while reading is what Make and GroupBy give of the requests that were kept: for all requests,
-// for parts of them, with and without countries.
+// for parts of them, with and without countries and providers.
 func TestCountedAsMade(t *testing.T) {
 	log, records := made(t)
 	// The same log with countries: a client's country by its last digit.
@@ -40,9 +40,19 @@ func TestCountedAsMade(t *testing.T) {
 		}
 		return ""
 	}
+	// And a provider by its last digit too.
+	asn := func(client string) string {
+		switch {
+		case strings.HasSuffix(client, "1"), strings.HasSuffix(client, "3"):
+			return "AS64496 Example Networks"
+		case strings.HasSuffix(client, "4"):
+			return "AS64497"
+		}
+		return ""
+	}
 	placed := make([]logs.Record, len(records))
 	for i, r := range records {
-		r.Country = country(r.Client)
+		r.Country, r.ASN = country(r.Client), asn(r.Client)
 		placed[i] = r
 	}
 	rng := rand.New(rand.NewPCG(3, 3))
@@ -67,10 +77,14 @@ func TestCountedAsMade(t *testing.T) {
 			}
 			fields := append(Fields, "network/16", "network/8", "network/16,40", "method", "referrer")
 			for _, by := range fields {
-				if by == "country" && !log.Countries() {
+				if by == "country" && !log.Countries() || by == "asn" && !log.Providers() {
 					continue
 				}
-				c := CountGroups(by, country)
+				lookup := country
+				if by == "asn" {
+					lookup = asn
+				}
+				c := CountGroups(by, lookup)
 				countIn(c, log, view, rng)
 				for _, limit := range []int{100, 5, 1} {
 					got, count := c.Groups(limit)

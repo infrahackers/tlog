@@ -45,6 +45,16 @@ func TestReadingIsAsFiltering(t *testing.T) {
 		}
 		return ""
 	}
+	// And a provider, as an ASN database would.
+	asn := func(client string) string {
+		switch {
+		case strings.HasSuffix(client, "1") || strings.HasSuffix(client, "b"):
+			return "AS64496 Example Networks"
+		case strings.HasSuffix(client, "3"):
+			return "AS64497"
+		}
+		return ""
+	}
 	day := now.AddDate(0, 0, -1)
 	rng := rand.New(rand.NewPCG(4, 4))
 	lines := append(sample.Day(day, 2500, rng), sample.DayOf(day, 1500, rng, sample.NginxLine)...)
@@ -65,7 +75,7 @@ func TestReadingIsAsFiltering(t *testing.T) {
 		"client:192.0.2.0/24", "client:home", "-client:home", "client:home status:4xx", "host:shop.*", "-host:SHOP.*", "path:/cart*",
 		"path:/[cC]art*", "-path:/*", "method:get", "-method:p*", "route:none", "-route:none", "route:shop-?", "-route:*1",
 		"status:200-302 slow:10ms", "-status:2xx,3xx", "slow:0.5ms", "-slow:20ms", "slow:29s", "country:NL", "-country:NL",
-		"country:none,DE status:2xx", "-country:none e", "status:599", "kind:scanner status:4xx", "since:20h -status:2xx bot",
+		"country:none,DE status:2xx", "-country:none e", "asn:64496", "-asn:AS64496", "asn:*example*,as64497", "asn:none status:2xx", "status:599", "kind:scanner status:4xx", "since:20h -status:2xx bot",
 		"since:30h until:16h -path:/cart get", "until:2020-01-01 status:2xx", "since:2030-01-01 -e", `ua:"Mozilla/5.0 (X11" -ref:~^$`}
 	type reading struct {
 		filter *Filter
@@ -81,14 +91,14 @@ func TestReadingIsAsFiltering(t *testing.T) {
 		// What's read without the words, in the same times: once for each of those.
 		whole := wholes[[2]int64{f.Since, f.Until}]
 		if whole == nil {
-			if whole, err = logs.Read(inputs, nil, logs.Options{Since: f.Since, Until: f.Until, Country: country}); err != nil {
+			if whole, err = logs.Read(inputs, nil, logs.Options{Since: f.Since, Until: f.Until, Country: country, ASN: asn}); err != nil {
 				t.Fatal(err)
 			}
 			wholes[[2]int64{f.Since, f.Until}] = whole
 		}
 		want := writeOut(whole, f.On(whole).All())
 		log, err := logs.Read(inputs, nil, logs.Options{
-			Since: f.Since, Until: f.Until, Country: country, Keep: f.Reading(country), Kept: f.ReadingWords(),
+			Since: f.Since, Until: f.Until, Country: country, ASN: asn, Keep: f.Reading(country, asn), Kept: f.ReadingWords(),
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -102,8 +112,8 @@ func TestReadingIsAsFiltering(t *testing.T) {
 		if log.Routes != whole.Routes || log.Skipped != whole.Skipped {
 			t.Errorf("%q: routes %v and %d lines skipped, not %v and %d", text, log.Routes, log.Skipped, whole.Routes, whole.Skipped)
 		}
-		if words := f.ReadingWords(); log.Kept != words && f.Reading(country) != nil || strings.Contains(words, "since") ||
-			strings.Contains(words, "kind:") || (f.Reading(country) == nil) != (words == "") {
+		if words := f.ReadingWords(); log.Kept != words && f.Reading(country, asn) != nil || strings.Contains(words, "since") ||
+			strings.Contains(words, "kind:") || (f.Reading(country, asn) == nil) != (words == "") {
 			t.Errorf("%q: read with %q, of %q", text, log.Kept, words)
 		}
 		if len(want) > 0 && len(want) < whole.Len() && log.Strings.Len() >= whole.Strings.Len() {
@@ -186,7 +196,7 @@ func TestReadingMapped(t *testing.T) {
 			t.Fatalf("%q: %v", text, err)
 		}
 		for _, round := range []string{"without the cache", "into the cache", "from the cache"} {
-			options := logs.Options{Keep: f.Reading(nil), Kept: f.ReadingWords()}
+			options := logs.Options{Keep: f.Reading(nil, nil), Kept: f.ReadingWords()}
 			if round != "without the cache" {
 				options.Cache = cache
 			}

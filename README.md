@@ -17,10 +17,11 @@ goaccess, for one server at a time.
   only reads what's new. See [The cache](#the-cache).
 - **Finds what stands out**: scanners, login attempts, scrapers, crawlers, bursts, and hosts that are overloaded or
   quiet. See [Patterns](#patterns).
-- **Countries**, when you give it a country database. See [Countries](#countries).
+- **Countries and providers**, when you give it a country or an ASN database. See [Countries](#countries) and
+  [Providers](#providers).
 
 Contents: [Installing](#installing) · [Quick start](#quick-start) · [The browser](#the-browser) ·
-[The filter](#the-filter) · [Patterns](#patterns) · [Countries](#countries) · [Commands](#commands) ·
+[The filter](#the-filter) · [Patterns](#patterns) · [Countries](#countries) · [Providers](#providers) · [Commands](#commands) ·
 [The cache](#the-cache) · [Memory](#memory) · [Log formats](#log-formats) · [Good to know](#good-to-know) · [Development](#development) ·
 [Releases](#releases) · [License](#license)
 
@@ -50,6 +51,8 @@ sudo sh install-tlog.sh                       # the latest release, to /usr/loca
 sudo sh install-tlog.sh v0.7.0                # that release
 sudo sh install-tlog.sh --countries           # the latest release and this month's country database
 sudo sh install-tlog.sh --countries-only      # only a newer country database
+sudo sh install-tlog.sh --countries --asn     # the latest release, and this month's country and ASN databases
+sudo sh install-tlog.sh --asn-only            # only a newer ASN database (with --countries-only: both)
 sh install-tlog.sh --help
 ```
 
@@ -58,8 +61,11 @@ sh install-tlog.sh --help
 | `VERSION` argument (`v0.7.0` or `0.7.0`) | the release to install | the latest |
 | `--countries` | also install DB-IP's country database (see [Countries](#countries)) | off |
 | `--countries-only` | only the country database, not tlog | off |
+| `--asn` | also install DB-IP's ASN database (see [Providers](#providers)) | off |
+| `--asn-only` | only the ASN database, not tlog | off |
 | `DEST` (environment) | where tlog goes | `/usr/local/bin/tlog` |
 | `GEOIP_DEST` (environment) | where the country database goes | `/var/lib/tlog/country.mmdb` |
+| `ASN_DEST` (environment) | where the ASN database goes | `/var/lib/tlog/asn.mmdb` |
 
 The script needs `curl`, `gzip`, and `sha256sum` (Linux) or `shasum` (macOS). It downloads over HTTPS only (TLS 1.2
 or later), also after a redirect. sudo doesn't pass the environment on, so with sudo write
@@ -70,17 +76,19 @@ When `gh` (the GitHub CLI) is installed and logged in, the script also checks th
 root, with sudo), it says that it didn't check it and goes on with the checksum only; so it does for a release before
 v0.17.0, which has none.
 
-The country database:
+The country and the ASN database, each:
 
 - It is this month's file from DB-IP, or last month's when this month's isn't out yet.
 - It is replaced only when the download passes `gzip -t`, is at most 256 MiB, and the installed tlog can read it.
-  It is unpacked no further than that, so a bad download can't fill the disk.
+  It is unpacked no further than that, so a bad download can't fill the disk. A tlog from before `--asn` can't
+  check an ASN database: then it isn't installed, and the script says to install a newer tlog first.
 - Its folder is made readable for everyone when the script makes it; a folder that is there already keeps its mode.
-- The month that is installed is kept next to it, in `country.mmdb.month`. When that month is still the newest,
-  nothing is replaced. So a monthly cron job is cheap. Keep the script on the server for it, for example:
+- The month that is installed is kept next to it, in `country.mmdb.month` (`asn.mmdb.month`). When that month is
+  still the newest, nothing is replaced. So a monthly cron job is cheap. Keep the script on the server for it, for
+  example:
 
 ```
-17 4 2 * * root sh /usr/local/sbin/install-tlog.sh --countries-only
+17 4 2 * * root sh /usr/local/sbin/install-tlog.sh --countries-only --asn-only
 ```
 
 ### By hand
@@ -146,7 +154,7 @@ help: every key, what the colours mean, and the kinds of findings.
 | --- | --- | --- |
 | **Requests** | (start) | The requests in the filter, newest first, a line each. |
 | **Summary** | `s` | Requests over time, by status, and the top hosts, clients, paths with 4xx, and agents. |
-| **Group by** | `g` | The requests counted per client, network, country, host, path, route, agent or status. |
+| **Group by** | `g` | The requests counted per client, network, country, provider, host, path, route, agent or status. |
 | **Patterns** | `p` | What stands out: scanners, scrapers, bursts and more. See [Patterns](#patterns). |
 
 **Requests.** The columns are the time, the client, its country (with a country database, when the window is wide
@@ -156,7 +164,8 @@ the same on most rows is faint, so that the rest is found sooner: the date, `GET
 that most agents start with. A request that matched no route is faint and slanted, and your own addresses
 (`--home`) are faint. See [Colours](#colours).
 
-**Details.** Enter on a request opens all its fields, read from its line in the file. For Traefik: the protocol, how
+**Details.** Enter on a request opens all its fields, read from its line in the file, with the client's country
+and provider when there are databases for them. For Traefik: the protocol, how
 long the app took and how long Traefik did, whether the status came from the app or from Traefik (a middleware, or
 no answer from the app), the service it went to, the sizes, TLS, the entry point and the referrer. For nginx: the
 forwarded address, the proxy, the rate-limit status and the size.
@@ -180,8 +189,8 @@ their share.
 
 **Group by.** One row per value, with the requests, the statuses, how many hosts, and the first and last time. A
 wide window has a bar of the mix of classes too; a narrow one leaves out the first time, and then the hosts. `g`
-again goes to the next field: client, network, country, host, path, route, agent, status. Country needs a country
-database; route is left out for a log without routes.
+again goes to the next field: client, network, country, provider, host, path, route, agent, status. Country needs
+a country database and provider an ASN database; route is left out for a log without routes.
 
 A network is a /24, or a /48 for IPv6. Grouped by network, `+` makes the networks wider and `-` narrower: a /20, a
 /16, a /12 and a /8, and for IPv6 a /40 and a /32, which is where it stays. A provider's range is mostly a /16 or
@@ -302,6 +311,7 @@ A filter is a row of words. A request is shown when **all** words match it.
 | `route:` | The router's name, with wildcards; `none` for requests that matched no route. | `route:shop-1` `route:none` |
 | `client:` | An address, a network, or `home` for your own addresses (`--home`). An IPv4 address written as IPv6 is the IPv4 address, in the filter, in `--home` and in the log: `client:::ffff:203.0.113.7` is `client:203.0.113.7`, `::ffff:203.0.113.0/120` is `203.0.113.0/24`. A server that listens on IPv6 for IPv4 too logs such clients as `::ffff:203.0.113.7`: tlog shows, counts and groups them as `203.0.113.7`, one client with those that were logged as IPv4; only the raw line (`r`) has what was logged. | `client:203.0.113.7` `client:203.0.113.0/24` `client:home` |
 | `country:` | The client's country, one or several; `none` for an address without one. Needs a [country database](#countries). | `country:NL` `country:NL,DE` `country:none` |
+| `asn:` | The client's provider: its AS number, with or without `AS`, or its organisation with wildcards, ignoring case; `none` for an address without one. Needs an [ASN database](#providers). | `asn:64496` `asn:AS64496,AS64497` `asn:"*example*"` `asn:none` |
 | `ua:` | Text in the user agent, ignoring case; `~` for a regular expression. | `ua:bot` `ua:~^python` |
 | `ref:` | Text in the referrer, ignoring case. | `ref:search` |
 | `slow:` | Requests that took at least this long. | `slow:1s` `slow:250ms` |
@@ -339,11 +349,11 @@ few of its values in the requests that are shown now. You can type the words, pi
 
 **Picking.** ↓ and ↑ choose a field, Enter opens it:
 
-- Status, Host, Path, Client, Country (with a country database), Method, Agent, Referrer and Route (when the log
-  has routes) list their most common values in what is shown, with how many requests each has. They are counted
+- Status, Host, Path, Client, Country (with a country database), Provider (with an ASN database), Method, Agent,
+  Referrer and Route (when the log has routes) list their most common values in what is shown, with how many requests each has. They are counted
   in the background, at most the 200 most common.
 - Time has `since:` and `until:` with 1h, 24h, today and 7d; Slow has 1s and 5s; Kind has the kinds of Patterns
-  (it is about the findings, not the requests).
+  and `small-scans` (it is about the findings, not the requests).
 - Typing narrows the list. What you typed is also in it as a value of your own, marked "as typed": a pattern
   (`shop.*`, `/wp-*`), a network (`203.0.113.0/24`), a list (`4xx,5xx`), a time (`2h`). A value that can't be used
   says why.
@@ -390,7 +400,8 @@ about the requests, turned around or not, and for `since:`. Not for `kind:`, whi
 
 The Patterns tab (`p`) and `tlog patterns` look through the requests in the filter for traffic that stands out. Each
 finding is a line: a score, the kind, who, when it was last seen, and why, in numbers. With a country database there
-is a country column too. In a window of 100 columns or more the score is a bar as well, in the colour of the kind:
+is a country column too, and with an ASN database the why ends with the provider (`· AS64496 Example Networks`) of
+a client, or of a network whose addresses all have the same one. In a window of 100 columns or more the score is a bar as well, in the colour of the kind:
 red for what attacks or breaks, yellow for what is odd, blue for a crawler that names itself. Where a why doesn't
 fit its column, the finding with the cursor is in full under the list.
 
@@ -418,7 +429,8 @@ one is printed whole and only its own line is pushed along.
 - **In the tab**, Enter on a finding adds the filter words that show its requests and goes to Requests. For a
   scanner that is `client:203.0.113.7`, for login attempts `client:203.0.113.80 method:POST`, for a bot
   `ua:ExampleBot`. For a burst or a host it also adds the minute or the hour as `since:` and `until:`. `p` again
-  shows the findings in what is left. `?` opens the help at the kinds.
+  shows the findings in what is left. On the one line for many small scanners it adds `kind:small-scans` and
+  stays in the tab (see [The kinds](#the-kinds)). `?` opens the help at the kinds.
 - **`tlog patterns`** prints the findings, a line each, the most unusual first. It prints nothing when nothing stands
   out, and ends with 0 either way, so it fits in cron. `--min-score 20` leaves out what scores less.
 - **Give it a few days**: `-f since:3d`. What is usual for a host is taken from the days in the filter.
@@ -444,8 +456,13 @@ The filter word `kind:` chooses kinds of findings, in the tab and in `tlog patte
 | `kind:scanner,scraper` | Either of them. |
 | `-kind:script` | All but that kind. |
 | `kind:scanner kind:scraper` | Nothing: all words have to match, and a finding has one kind. Use the comma. |
+| `kind:small-scans` | The [small scanners](#the-kinds) a line each, where there are so many that they are one line otherwise. |
+| `-kind:small-scans` | All but the small scanners: the line for them, or each of them, is left out. |
 
 - A kind that doesn't exist is an error that lists the kinds.
+- `small scans` is not a kind but a name for some of the scanners: they are scanners, and `kind:scanner` shows them
+  too, as one line when there are many. Only a word that asks for the small scans and not for every scanner (so
+  `kind:small-scans`, not `kind:scanner,small-scans` or `kind:s*`) shows them a line each.
 - `kind:` doesn't choose requests. The findings are still looked for in all the requests of the rest of the filter.
   Requests, Summary and Group by don't change with it, and say so in the line with the counts.
 - The tab says how many findings it shows: "5 of 24 findings, kind:scanner".
@@ -509,8 +526,11 @@ The details per kind:
   that hides those that matter. A scanner that scores by less than 100 (its misses plus three for each attack
   path: a score of 30 at most) and got no 2xx for an attack path is a small one. When there are 10 or more, they
   are one scanner line: `2,380 addresses  small scans, nothing answered with a 2xx: 2,104 scanners, 31,977
-  requests`. It scores as the largest of them, and Enter does nothing on it: no filter can name thousands of
-  addresses. A filter such as `status:4xx` or `path:/.env` finds their requests among the others.
+  requests`. It scores as the largest of them. No filter can name thousands of addresses, so Enter on it adds
+  `kind:small-scans` and stays in Patterns: that lists the small scanners a line each, with the same scores, and
+  Enter on one of those shows its requests as for any scanner. `tlog patterns -f kind:small-scans` prints them so.
+  `-kind:small-scans` leaves them out. A filter such as `status:4xx` or `path:/.env` finds their requests among the
+  others.
 - **refused.** Rate limits (429) and blocks (403, 444) make a crawler look like a scanner: nearly all its requests
   get a 4xx. A client that isn't a scanner, with 15 or more requests refused that are more than half of its
   requests, is counted in one refused finding: how many addresses, their requests, and the refused ones by status.
@@ -684,6 +704,43 @@ database says it is theirs. Another database is named there as it names itself.
 Each different client is looked up once, when the log is read. With DB-IP's database (8 MB) tlog used 17 MB more
 memory for a million requests, and no more time that shows.
 
+## Providers
+
+With an ASN database tlog knows the provider of each client: the autonomous system (AS) its address is in, by its
+number and the organisation that runs it, as `AS64496 Example Networks`. You get:
+
+- the provider in the details of a request;
+- the provider after the why of a finding in Patterns, of a client or of a network whose addresses share it;
+- **Group by** provider and `tlog top asn`;
+- the filter word `asn:`.
+
+```sh
+tlog --asn /var/lib/tlog/asn.mmdb             # name the database
+tlog top asn -f 'status:4xx since:24h'        # which providers the 4xx come from
+tlog -f 'asn:64496'                           # from this AS; AS64496 is the same
+tlog -f 'asn:"*example*",64497'               # an organisation by a pattern, or another AS
+tlog patterns -f '-asn:64496'                 # what stands out, but not from this AS
+```
+
+- **The word**: a number (`64496` or `AS64496`) is that AS; anything else is a pattern for the organisation's name,
+  with wildcards on the whole name and ignoring case, as `host:` is. `none` is an address without one. Commas
+  between them for any of them, and `-` in front for all but them. An organisation with a comma in its name takes a
+  `?` for it. Enter on a provider in Group by filters on its number.
+- **Which database is used**, as for countries: `--asn FILE`; else `TLOG_ASN` when it isn't empty; else
+  `/var/lib/tlog/asn.mmdb` when it is there. Without one everything else works, and `asn:` and `top asn` say how to
+  give one.
+- **Getting one.** An MMDB file with `autonomous_system_number` (and `autonomous_system_organization`) for an
+  address, such as the free [IP to ASN Lite](https://db-ip.com/db/download/ip-to-asn-lite) database of
+  [DB-IP](https://db-ip.com), with a new file each month. tlog never downloads it. `install-tlog.sh --asn` does it
+  for you (see [Installing](#installing)); by hand, as for countries, put it at `/var/lib/tlog/asn.mmdb`.
+- **The credit** is shown as for countries: at the bottom of the browser, and under `top asn` and `patterns`.
+  With both of DB-IP's databases it is said once.
+- **Read with care**, as the country database is: a regular file of at most 256 MiB, never through a link, and every
+  place and size in it checked. A name is kept to 100 characters, on one line.
+- Each different client is looked up once, when the log is read, and nothing of it is kept in [the
+  cache](#the-cache). It takes the database's file in memory, 4 bytes for each different text of the log, and each
+  provider's text once.
+
 ## Commands
 
 ```
@@ -717,6 +774,7 @@ Debian's default), with or without `.gz`.
 | `--home LIST` | `TLOG_HOME` | Your own addresses and networks, with commas between them. They are `client:home`, greyed out in the browser, and left out of Patterns. |
 | `--name NAME` | `TLOG_NAME` | The name in the browser's top bar. Without it: the host name. |
 | `--geoip FILE` | `TLOG_GEOIP` | A country database. See [Countries](#countries). |
+| `--asn FILE` | `TLOG_ASN` | An ASN database. See [Providers](#providers). |
 | `--min-score N` | | For `tlog patterns`: only the findings with a score of N or more. |
 | `--limit N` | | For `tlog patterns`: at most N findings, the highest scores; 0 for all of them. 500 without it. |
 | `--max-memory SIZE` | `TLOG_MAX_MEMORY` | How much memory tlog, the whole process, may take before it asks: `512M`, `2G`, `1.5G`, or bytes; `0` for no limit. See [Memory](#memory). |
@@ -763,8 +821,8 @@ Clients
        ...
 ```
 
-**`tlog top FIELD`** counts the requests per `client`, `network`, `country`, `host`, `path`, `route`, `agent` or
-`status`, and prints the 100 with the most requests:
+**`tlog top FIELD`** counts the requests per `client`, `network`, `country`, `asn`, `host`, `path`, `route`, `agent`
+or `status`, and prints the 100 with the most requests:
 
 ```
 $ tlog top network -f status:4xx /tmp/logs
@@ -792,8 +850,8 @@ requests     2xx    3xx    4xx    5xx  hosts  last         network/16
 
 Good to know for scripts:
 
-- The output goes to standard output. Notes go to standard error: skipped lines, an old country database, a file
-  that couldn't be read.
+- The output goes to standard output. Notes go to standard error: skipped lines, an old country or ASN database, a
+  file that couldn't be read.
 - The exit status is 0 when it worked, also when nothing matched; 2 for a wrong option, filter or log to read; 1
   when reading or writing failed.
 - While a large log is read, a bar on standard error shows how far it is, and after it how far `tlog patterns` is
@@ -1103,7 +1161,7 @@ go build -o tlog .                                     # tlog for this machine; 
 go test -race ./...                                    # the tests
 gofmt -l . && go vet ./...
 go test ./internal/logs -fuzz QuickIsAs -fuzztime 1m   # the quick line reader against encoding/json
-go test ./internal/mmdb -fuzz Database -fuzztime 1m    # the reader of country databases
+go test ./internal/mmdb -fuzz Database -fuzztime 1m    # the reader of country and ASN databases
 ```
 
 Made-up logs to try it on:
@@ -1143,6 +1201,6 @@ A tag that isn't on `main`, or a version that exists already, fails: a published
 
 MIT, see [LICENSE](LICENSE). Report a vulnerability privately, see [SECURITY.md](SECURITY.md).
 
-tlog comes without a country database. The one you give it has its own licence: for DB-IP's Lite databases that is
+tlog comes without a country or ASN database. The one you give it has its own licence: for DB-IP's Lite databases that is
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with the credit "IP Geolocation by
 [DB-IP](https://db-ip.com)".
