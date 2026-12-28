@@ -371,3 +371,42 @@ func TestScannerWhy(t *testing.T) {
 		t.Errorf("a probe path that didn't count: %+v", got)
 	}
 }
+
+// Thousands of 404s on hundreds of paths are a scanner, also when it asks for enough that's there to stay under
+// ScanShare. One missing asset asked for with each page isn't, and neither are thousands of 429s.
+func TestScanErrors(t *testing.T) {
+	var records []logs.Record
+	for i := range 1400 {
+		path, status := fmt.Sprintf("/catalog/item-%d", i%280), 404
+		if i%5 == 0 {
+			path, status = fmt.Sprintf("/catalog/page-%d", i%100), 200
+		}
+		records = append(records, request(i, "203.0.113.7", "GET", path, status, browser))
+	}
+	got := find(Scanner, records...)
+	if len(got) != 1 || got[0].Who != "203.0.113.7" ||
+		!strings.Contains(got[0].Reason, ", 1,120 not there on 224 paths, 80 % of its requests") {
+		t.Errorf("%+v", got)
+	}
+	if got := find(Scanner, records[:1200]...); got != nil {
+		t.Errorf("under ScanErrors: %+v", got)
+	}
+	asset := slices.Clone(records)
+	for i := range asset {
+		if asset[i].Status == 404 {
+			asset[i].Path = "/static/missing.js"
+		}
+	}
+	if got := find(Scanner, asset...); got != nil {
+		t.Errorf("one missing asset: %+v", got)
+	}
+	limited := slices.Clone(records)
+	for i := range limited {
+		if limited[i].Status == 404 {
+			limited[i].Status = 429
+		}
+	}
+	if got := find(Scanner, limited...); got != nil {
+		t.Errorf("slowed down: %+v", got)
+	}
+}

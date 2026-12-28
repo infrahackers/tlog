@@ -7,11 +7,13 @@ import "time"
 type limits struct {
 	scanAttacks, scanPaths int
 	scanShare              float64
+	scanErrors             int
 	refusedRequests        int
 	refusedShare           float64
 	loginPosts             int
 	loginShare             float64
 	together               int
+	togetherAttacks        int
 	agentCount             int
 	agentRequests          float64
 	longRequests           int
@@ -24,26 +26,33 @@ type limits struct {
 	scrapeSpread                  float64
 	burstRequests                 int
 	burstFactor, burstOthers      float64
+	burstGap                      time.Duration
+	burstAddresses                int
 	overRequests                  int
 	overFactor                    float64
 	overBad                       int
 	overShare                     float64
 	quietUsual                    int
 	quietShare                    float64
+	providerTogether              int
+	providerWindow                time.Duration
+	providerFactor                float64
 }
 
 // defaults are the thresholds that Find uses: the constants.
 var defaults = limits{
-	scanAttacks: ScanAttacks, scanPaths: ScanPaths, scanShare: ScanShare,
+	scanAttacks: ScanAttacks, scanPaths: ScanPaths, scanShare: ScanShare, scanErrors: ScanErrors,
 	refusedRequests: RefusedRequests, refusedShare: RefusedShare,
 	loginPosts: LoginPosts, loginShare: LoginShare,
-	together: Together, agentCount: AgentCount, agentRequests: AgentRequests,
+	together: Together, togetherAttacks: TogetherAttacks, agentCount: AgentCount, agentRequests: AgentRequests,
 	longRequests: LongRequests, addressHostMin: AddressHostMin, smallScan: SmallScan, smallScans: SmallScans,
 
 	scrapePages: ScrapePages, scrapeAssets: ScrapeAssets, scrapeReferrers: ScrapeReferrers, scrapeTime: ScrapeTime,
 	scrapeSpread: ScrapeSpread, burstRequests: BurstRequests, burstFactor: BurstFactor, burstOthers: BurstOthers,
+	burstGap: BurstGap, burstAddresses: BurstAddresses,
 	overRequests: OverRequests, overFactor: OverFactor, overBad: OverBad, overShare: OverShare,
 	quietUsual: QuietUsual, quietShare: QuietShare,
+	providerTogether: ProviderTogether, providerWindow: ProviderWindow, providerFactor: ProviderFactor,
 }
 
 // wideTogether is WideTogether for these limits: one more than a /24 takes.
@@ -51,21 +60,22 @@ func (l *limits) wideTogether() int { return l.together + 1 }
 
 // secondKey is what the second round and the suspects depend on: with the same, its counts can be used again.
 type secondKey struct {
-	together                int
-	scanShare, refusedShare float64
+	together, togetherAttacks, scanErrors int
+	scanShare, refusedShare               float64
 }
 
 func (l *limits) secondKey() secondKey {
-	return secondKey{together: l.together, scanShare: l.scanShare, refusedShare: l.refusedShare}
+	return secondKey{together: l.together, togetherAttacks: l.togetherAttacks, scanErrors: l.scanErrors,
+		scanShare: l.scanShare, refusedShare: l.refusedShare}
 }
 
 // scrapeKey is what the different pages of scrapers depend on: who reads steadily, and how they're grouped.
 type scrapeKey struct {
-	together                                    int
+	together, togetherAttacks                   int
 	scrapeAssets, scrapeReferrers, scrapeSpread float64
 }
 
 func (l *limits) scrapeKey() scrapeKey {
-	return scrapeKey{together: l.together, scrapeAssets: l.scrapeAssets, scrapeReferrers: l.scrapeReferrers,
+	return scrapeKey{together: l.together, togetherAttacks: l.togetherAttacks, scrapeAssets: l.scrapeAssets, scrapeReferrers: l.scrapeReferrers,
 		scrapeSpread: l.scrapeSpread}
 }

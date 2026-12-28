@@ -2,6 +2,7 @@ package patterns
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,11 +138,13 @@ func TestScraper(t *testing.T) {
 	if got := find(Scraper, reader...); got != nil {
 		t.Errorf("a reader: %+v", got)
 	}
-	// Someone who reads in fits and starts, even without assets (they can be on another server) or referrers.
+	// Someone who reads in fits and starts, even without assets (they can be on another server) or referrers: a few
+	// pages quickly, and then one for minutes, a spread of over twice the average. One that pauses at random as a
+	// scraper does, with a spread between once and twice its average, is one (below).
 	var person []logs.Record
 	when := time.Duration(0)
 	for i := range 300 {
-		when += []time.Duration{time.Second, 2 * time.Second, time.Second, 90 * time.Second, 3 * time.Second, 4 * time.Minute}[i%6]
+		when += []time.Duration{2 * time.Second, 3 * time.Second, 2 * time.Second, 5 * time.Second, 9 * time.Minute, 4 * time.Second}[i%6]
 		person = append(person, at(when, "192.0.2.8", "www.example.org", fmt.Sprintf("/docs/chapter-%d", i), 200, browser, ""))
 	}
 	if got := find(Scraper, person...); got != nil {
@@ -155,6 +158,16 @@ func TestScraper(t *testing.T) {
 	}
 	if got := find(Scraper, api...); got != nil {
 		t.Errorf("API clients: %+v", got)
+	}
+	// A scraper that pauses at random, from a second to half a minute: a spread of about 1.5 times its average.
+	var random []logs.Record
+	when = 0
+	for i := range 300 {
+		when += []time.Duration{time.Second, 2 * time.Second, time.Second, 30 * time.Second, time.Second, 2 * time.Second}[i%6]
+		random = append(random, at(when, "203.0.113.10", "www.example.org", fmt.Sprintf("/item/%d", i), 200, browser, ""))
+	}
+	if got := find(Scraper, random...); len(got) != 1 {
+		t.Errorf("a scraper with random pauses: %+v", got)
 	}
 	// A scraper that stops for the day and goes on: the breaks aren't part of its pace.
 	nightly := pages("203.0.113.9", 200, 3*time.Second, browser, "")
@@ -438,5 +451,77 @@ func TestOddTimes(t *testing.T) {
 		if f.Kind == Overload || f.Kind == Quiet {
 			t.Errorf("%+v", f)
 		}
+	}
+}
+
+// Addresses of a network that each have a burst within minutes of each other are one finding, with their numbers
+// added up; far apart, or too few, they're findings each.
+func TestBurstsOfANetwork(t *testing.T) {
+	usual := func() (out []logs.Record) {
+		for c := range BurstClients {
+			for i := range 12 {
+				out = append(out, at(time.Duration(i)*20*time.Second, fmt.Sprintf("2001:db8:%x::1", c+1), "www.example.org", "/", 200, browser, ""))
+			}
+		}
+		return out
+	}
+	burst := func(client string, from time.Duration, n int) (out []logs.Record) {
+		for i := range n {
+			out = append(out, at(from+time.Duration(i)*50*time.Millisecond, client, "www.example.org", "/", 200, browser, ""))
+		}
+		return out
+	}
+	records := usual()
+	for i := range 5 {
+		records = append(records, burst(fmt.Sprintf("203.0.113.%d", i+1), time.Hour+time.Duration(i)*2*time.Minute, 300+100*i)...)
+	}
+	got := find(Burst, sorted(records)...)
+	from := noon.Add(time.Hour).Local()
+	if len(got) != 1 || got[0].Who != "203.0.113.0/24" || got[0].Addresses != 5 || got[0].Requests != 2500 ||
+		got[0].Reason != "5 addresses: 300–700 requests in 1 min each, 2,500 in all, within 9 min" ||
+		got[0].Score != score(Burst, 2500, true) || got[0].Filter != fmt.Sprintf("client:203.0.113.0/24 since:%s until:%s",
+		from.Format("2006-01-02T15:04"), from.Add(9*time.Minute).Format("2006-01-02T15:04")) {
+		t.Errorf("five within minutes: %+v", got)
+	}
+	// Two are two findings; and three with more than BurstGap between them.
+	records = usual()
+	for i := range 2 {
+		records = append(records, burst(fmt.Sprintf("203.0.113.%d", i+1), time.Hour+time.Duration(i)*time.Minute, 300)...)
+	}
+	if got := find(Burst, sorted(records)...); len(got) != 2 || got[0].Addresses != 1 || got[1].Addresses != 1 {
+		t.Errorf("two: %+v", got)
+	}
+	records = usual()
+	for i := range 3 {
+		records = append(records, burst(fmt.Sprintf("203.0.113.%d", i+1), time.Hour+time.Duration(i)*(BurstGap+time.Minute), 300)...)
+	}
+	if got := find(Burst, sorted(records)...); len(got) != 3 {
+		t.Errorf("three far apart: %+v", got)
+	}
+}
+
+// Many addresses of a network with a request each in the same minute, as rotating proxies send them, are a burst
+// of the network; as many over many minutes aren't.
+func TestBurstOfAddresses(t *testing.T) {
+	var records []logs.Record
+	for c := range BurstClients {
+		for i := range 12 {
+			records = append(records, at(time.Duration(i)*20*time.Second, fmt.Sprintf("2001:db8:%x::1", c+1), "www.example.org", "/", 200, browser, ""))
+		}
+	}
+	plain := slices.Clone(records)
+	for i := range 30 {
+		records = append(records, at(time.Hour+time.Duration(i)*time.Second, fmt.Sprintf("198.51.100.%d", i+1), "www.example.org", "/", 200, browser, ""))
+	}
+	got := find(Burst, sorted(records)...)
+	if len(got) != 1 || got[0].Who != "198.51.100.0/24" || got[0].Addresses != 30 || got[0].Requests != 30 ||
+		got[0].Reason != "30 addresses in 1 min, with 30 requests, 30× the most of a usual network here (1)" {
+		t.Errorf("thirty in a minute: %+v", got)
+	}
+	for i := range 30 {
+		plain = append(plain, at(time.Hour+time.Duration(i)*time.Minute, fmt.Sprintf("198.51.100.%d", i+1), "www.example.org", "/", 200, browser, ""))
+	}
+	if got := find(Burst, sorted(plain)...); got != nil {
+		t.Errorf("thirty in thirty minutes: %+v", got)
 	}
 }

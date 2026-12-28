@@ -36,17 +36,18 @@ func TestSize(t *testing.T) {
 	}
 }
 
-// The limit: the lower of 512 MB and half of what's available, or of the total where that's all there is.
+// The limit: the lower of 1 GB and half of what's available, or of the total where that's all there is.
 func TestLimit(t *testing.T) {
 	for _, c := range []struct {
 		available, total, want int64
 		text                   string
 	}{
 		{900 << 20, 2 << 30, 450 << 20, "the limit of 450 MB (900 MB available)"},
-		{8 << 30, 16 << 30, 512 << 20, "the limit of 512 MB (8.0 GB available)"},
-		{0, 16 << 30, 512 << 20, "the limit of 512 MB (16 GB in total)"},
+		{8 << 30, 16 << 30, 1 << 30, "the limit of 1.0 GB (8.0 GB available)"},
+		{1536 << 20, 4 << 30, 768 << 20, "the limit of 768 MB (1.5 GB available)"},
+		{0, 16 << 30, 1 << 30, "the limit of 1.0 GB (16 GB in total)"},
 		{0, 512 << 20, 256 << 20, "the limit of 256 MB (512 MB in total)"},
-		{0, 0, 512 << 20, "the limit of 512 MB"},
+		{0, 0, 1 << 30, "the limit of 1.0 GB"},
 	} {
 		l := from(c.available, c.total)
 		if l.Bytes != c.want || l.String() != c.text || l.Given {

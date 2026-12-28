@@ -11,8 +11,10 @@ import (
 	"strings"
 )
 
-// Most is the limit at most, when none is given: a log that takes more than this is asked about first.
-const Most = 512 << 20
+// Most is the limit at most, when none is given: a log that takes more than this is asked about first. 1 GB, as
+// tlog patterns passed 512 MB on logs of 2 to 3.5 million requests on servers with gigabytes to spare; half of
+// what's available still keeps it low where there's little.
+const Most = 1 << 30
 
 // Limit is how much memory tlog, the whole process, may take before it asks.
 type Limit struct {

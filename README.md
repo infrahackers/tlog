@@ -47,7 +47,7 @@ you run it as root. Take it from a release's tag, not from main, so that what ru
 any release's script installs the latest release unless it's given a version:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/infrahackers/tlog/v0.19.0/install-tlog.sh
+curl -fsSLO https://raw.githubusercontent.com/infrahackers/tlog/v0.20.0/install-tlog.sh
 sudo sh install-tlog.sh                       # the latest release, to /usr/local/bin/tlog
 sudo sh install-tlog.sh v0.7.0                # that release
 sudo sh install-tlog.sh --countries           # the latest release and this month's country database
@@ -310,7 +310,7 @@ A filter is a row of words. A request is shown when **all** words match it.
 | `path:` | The path, with wildcards. Case matters. | `path:/wp-*` `path:/.env` |
 | `method:` | The method, ignoring case. | `method:POST` |
 | `route:` | The router's name, with wildcards; `none` for requests that matched no route. | `route:shop-1` `route:none` |
-| `client:` | An address, a network, or `home` for your own addresses (`--home`). An IPv4 address written as IPv6 is the IPv4 address, in the filter, in `--home` and in the log: `client:::ffff:203.0.113.7` is `client:203.0.113.7`, `::ffff:203.0.113.0/120` is `203.0.113.0/24`. A server that listens on IPv6 for IPv4 too logs such clients as `::ffff:203.0.113.7`: tlog shows, counts and groups them as `203.0.113.7`, one client with those that were logged as IPv4; only the raw line (`r`) has what was logged. | `client:203.0.113.7` `client:203.0.113.0/24` `client:home` |
+| `client:` | An address, a network, or `home` for your own addresses (`--home`) and the private ones. An IPv4 address written as IPv6 is the IPv4 address, in the filter, in `--home` and in the log: `client:::ffff:203.0.113.7` is `client:203.0.113.7`, `::ffff:203.0.113.0/120` is `203.0.113.0/24`. A server that listens on IPv6 for IPv4 too logs such clients as `::ffff:203.0.113.7`: tlog shows, counts and groups them as `203.0.113.7`, one client with those that were logged as IPv4; only the raw line (`r`) has what was logged. | `client:203.0.113.7` `client:203.0.113.0/24` `client:home` |
 | `country:` | The client's country, one or several; `none` for an address without one. Needs a [country database](#countries). | `country:NL` `country:NL,DE` `country:none` |
 | `asn:` | The client's provider: its AS number, with or without `AS`, or its organisation with wildcards, ignoring case; `none` for an address without one. Needs an [ASN database](#providers). | `asn:64496` `asn:AS64496,AS64497` `asn:"*example*"` `asn:none` |
 | `ua:` | Text in the user agent, ignoring case; `~` for a regular expression. | `ua:bot` `ua:~^python` |
@@ -435,7 +435,8 @@ one is printed whole and only its own line is pushed along.
 - **`tlog patterns`** prints the findings, a line each, the most unusual first. It prints nothing when nothing stands
   out, and ends with 0 either way, so it fits in cron. `--min-score 20` leaves out what scores less.
 - **Give it a few days**: `-f since:3d`. What is usual for a host is taken from the days in the filter.
-- Your home addresses (`--home`) are left out.
+- Your home addresses (`--home`) are left out, and so are the private ones (`10.0.0.0/8` and the like, see
+  [Options](#options)): an internal server that asks a lot is no burst.
 - The tab shows at most 500 findings, the highest scores, and `tlog patterns` prints as many. When there are
   more, both say so: the tab in its title ("500 of 1,234 findings, the highest scores"), the command on standard
   error, so that its output stays a finding a line. `--limit 50` prints at most 50, and `--limit 0` all of them.
@@ -482,14 +483,14 @@ The weight is what the score starts from; see [The score](#the-score).
 
 | Kind | Weight | When it is a finding |
 | --- | --- | --- |
-| scanner | 10 | A client with 3 or more requests for attack paths, or with 15 or more different paths of which 90 % weren't there: a 404, a 410 or no route. |
+| scanner | 10 | A client with 3 or more requests for attack paths, or with 15 or more different paths of which 90 % weren't there: a 404, a 410 or no route. Or with 1,000 or more requests that weren't there, on 15 or more paths, whatever the share. With an ASN database, a provider whose addresses all over its ranges scan in the same hour. |
 | login attempts | 9 | 10 or more POSTs to a login page, of which 70 % failed. |
 | overload | 8 | A host with far more requests, 5xx or slow answers in an hour than is usual for it. |
 | scan tool | 8 | The agent is that of a program made to scan. |
 | scraper | 7 | A client that reads 100 or more different pages at a steady pace, without assets and mostly without a referrer. |
-| burst | 6 | A client or network with 60 or more requests in one minute, far above its usual. |
+| burst | 6 | A client or network with 60 or more requests in one minute, far above its usual; a network whose addresses have their bursts within minutes of each other, or with 20 or more addresses in one minute; with an ASN database, a provider whose addresses each have a burst in the same hour. |
 | quiet | 6 | A host that got a tenth or less of what is usual for it in an hour. |
-| many agents | 5 | One address with 10 or more different agents, and on average at most 5 requests with each. |
+| many agents | 5 | One address with 10 or more different agents in one hour, and on average at most 5 requests with each in it. |
 | odd method | 5 | A method that sites rarely use, such as CONNECT, PROPFIND or TRACE. |
 | long URLs | 5 | 3 or more URLs of more than 1,024 characters from one client. |
 | unknown host | 4 | Requests that matched no route. Who is the name that was asked for most. |
@@ -522,6 +523,12 @@ The details per kind:
   always count. Many different paths that aren't there are only those
   with a 404, a 410 or no route: a 403, a 429 or nginx's 444 says that the request was refused, not that the path
   is missing.
+- **Thousands of 404s.** A scanner that also asks for pages that are there can have thousands of requests that
+  weren't there, on hundreds of paths, and stay under the 90 %. So 1,000 or more of them (a 404, a 410 or no
+  route) on 15 or more different paths that weren't there make a scanner too, whatever their share. Its why says
+  so: `7,012 not there on 281 paths, 80 % of its requests`. The 15 paths are so that one missing asset, asked for
+  with every page, isn't one. Refused requests (403, 429, 444) don't count, as for the share: a crawler that was
+  slowed down gets thousands of 429s for pages that are there.
 - **A scanner's why** counts the attack paths that counted: attack paths, and probe paths that missed and count as
   above. It ends with how long its visit took (`in 11 s`), or, when it came over a day or more, on how many days
   of the clock it was seen (`on 3 days`): two visits a week apart aren't one of a week.
@@ -555,20 +562,39 @@ The details per kind:
   - 100 or more different pages;
   - assets next to them for at most 5 % of the pages, and a referrer on at most 20 %;
   - for 5 minutes or more. Breaks of over 10 minutes don't count;
-  - at a steady pace: the spread of the time between two pages is no more than its average. A person reads in fits
-    and starts.
+  - at a steady pace: the spread of the time between two pages (its standard deviation) is no more than twice its
+    average. A loop with a fixed pause is far under its average, one with a random pause about at it, and a person
+    reads in fits and starts. On busy servers the clients between once and twice their average were scrapers as
+    well.
 
   A client that names itself as a crawler isn't listed again as a scraper: it has its own line.
 - **burst.** 60 or more requests in one minute, and 10 times the client's average in its other minutes; it needs 5
   other minutes. A client that is only there for a moment is compared with the others: 20 times the busiest minute
   of the client in the middle, when there are 20 clients with 10 requests or more.
+- **many agents.** An agent that's made up anew for each request comes by the tens in seconds to minutes; the
+  address of a proxy, a link preview fetcher or a carrier's NAT has as many over days. So the agents are counted
+  per hour: in the hour with the most of them (from any minute on, not a clock hour), with the requests of that
+  hour. A client that was there for less than an hour says how long (`90 different agents in 141 requests, in 11
+  min`); one that was there longer says that it's its busiest hour (`… in its busiest hour (11 min), of 2,090
+  requests in 22 h`), and Enter shows that hour, with `since:` and `until:`.
 - **crawlers and bots.** Counted per name, over all their addresses. The known names are in a list; see below.
 
 **Networks.** When 3 or more addresses of one network (a /24, or a /48 for IPv6) each scan or try logins, the
-network is the finding, with their numbers added up. The same goes for scrapers, when each address reads 20 pages or
-more that way, and for bursts, when 3 or more addresses are in that minute and none of them is a burst alone.
-Compared with the others, each address of a bursting network needs 5 times the busiest minute of the client in the
-middle.
+network is the finding, with their numbers added up. When each of them asks for attack paths, 2 are enough:
+visitors don't ask for those, and two neighbours with tens of attack paths each are one scanner. The same goes for
+scrapers, when each address reads 20 pages or more that way. Bursts of a network are one finding in three ways:
+
+- 3 or more of its addresses each have a burst, each one at most 10 minutes after the one before: a campaign
+  spread over the addresses of a /24 has them all within minutes, and was a line for each address.
+  `203.0.113.0/24  40 addresses: 288–914 requests in 1 min each, 22,739 in all, within 5 min`. Enter shows those
+  minutes. A gap and not a window, so that a campaign that goes from address to address for longer is still one.
+- 3 or more addresses are in the network's busiest minute and none of them is a burst alone: the network's minute
+  is judged as a client's is. Compared with the others, each of its addresses needs 5 times the busiest minute of
+  the client in the middle.
+- 20 or more of its addresses in one minute, and 10 times the addresses it usually has in a minute: rotating
+  proxies send a request each from tens of addresses of one /24 in the same minute, which no count of requests
+  shows. A network that's only there for a moment is compared with the others: 20 times the most addresses in a
+  minute of the network in the middle, when there are 20 networks with 10 requests or more.
 
 **Wider ranges.** A scanner with addresses all over a provider's range has one or two in each /24, and none of
 them does enough to be a finding. So scanners, login attempts and scrapers are looked for a step wider too: in a
@@ -588,8 +614,29 @@ them does enough to be a finding. So scanners, login attempts and scrapers are l
 
 The widest range for which that holds is the finding, and the narrower networks and single addresses in it aren't
 findings beside it. It says how many networks and addresses it covers: `198.18.0.0/16: 6 networks, 6 addresses`. It
-scores as a network does. It is never wider than a /16 or a /32, and a burst stays a /24's: a burst is one minute,
-and what the rest of a wider range did in that minute isn't kept.
+scores as a network does. It is never wider than a /16 or a /32. Addresses with a burst each can be a wider range
+too, where they had their bursts together (with at most 10 minutes from one to the next, not when they started);
+a network's busiest minute and a minute with many addresses stay a /24's: what the rest of a wider range did in that
+minute isn't kept.
+
+**Providers' campaigns.** With an [ASN database](#providers), a campaign spread over a provider's ranges is found
+too: its addresses are in so many networks, one or two in each, that no network or wider range of them is theirs
+(the provider's visitors are in them as well), and each address is a small scanner or a burst of its own. So the
+findings about single addresses of one provider that are each a scanner (without a 2xx for an attack path) or each
+a burst, and that aren't in a network's finding already, are one finding when:
+
+- 10 or more of them start within an hour of the first: a large provider has a few unrelated scanners in any
+  hour, and 10 is where small scanners are one line too. A window and not a gap, as a provider with scanners all
+  day would otherwise chain them into one.
+- That's 5 times the provider's usual: as many of its scanners (or bursts) per hour in the rest of what is looked
+  at. A provider with ten unrelated scanners in many of its hours has no campaign.
+
+Who is the provider, and the why says how many addresses in how many networks, with what each did:
+`AS64496 Example Cloud  121 addresses in 121 networks: scanners, 3–7 attack paths each, none answered with a 2xx,
+824 requests, within 59 min`. It scores as a network does, by what all of them did. Enter filters on the provider
+and the time: `asn:AS64496 since:… until:…`, which has the provider's other requests of that time too. A provider's
+scanners and its bursts are campaigns apart. Without an ASN database there are none. Its small scanners aren't in
+`kind:small-scans` any more: they're in its line.
 
 **Pages, assets and data** are told apart by the path:
 
@@ -623,7 +670,7 @@ that seems to answer everything with a 2xx (see scanner). The score ranks the fi
 "How much" is: for a scanner its 4xx (but 401, 407, 408, 429 and 499) and no-route requests, plus three for each
 request for an attack path or a probe path that counts; the failed logins; the pages of a scraper; the requests in a
 burst's minute or an overloaded hour (or its 5xx or slow answers); the requests a quiet host is short of; the
-different agents of many agents; the requests of the others.
+different agents of many agents in their busiest hour; the requests of the others.
 
 ### Rules of thumb
 
@@ -653,7 +700,7 @@ These are rules of thumb on what is in the log, and they can be wrong both ways:
   up to the end of the log is only seen while other hosts still get requests.
 
 The lists are in `internal/patterns`: `agents.go` for the agents and `paths.go` for the paths, a line each. The
-thresholds are constants in `patterns.go` and `rates.go`.
+thresholds are constants in `patterns.go`, `rates.go` and `campaigns.go`.
 
 ### Measuring the thresholds
 
@@ -714,7 +761,8 @@ QuietShare = 0.1, at most
 
 A range such as `5–6` has its lower end in it for a threshold of at least, and its upper end for one of at most.
 Each threshold counts the findings of its kind, the small scanners a line each; the refused ones count the
-addresses in the refused finding, `Together` the findings about networks, and `SmallScan` and `SmallScans` the
+addresses in the refused finding, `Together` and `TogetherAttacks` the findings about networks, `ProviderTogether`,
+`ProviderWindow` and `ProviderFactor` the findings about providers' campaigns, and `SmallScan` and `SmallScans` the
 scanner lines as they're printed. The day counts take the days of a finding's clients (or agent, method or host),
 also their requests that aren't part of the finding.
 
@@ -777,6 +825,8 @@ number and the organisation that runs it, as `AS64496 Example Networks`. You get
 
 - the provider in the details of a request;
 - the provider after the why of a finding in Patterns, of a client or of a network whose addresses share it;
+- a provider's campaign in Patterns: its addresses all over its ranges that each scan or burst in the same hour, as
+  one finding (Providers' campaigns, in [The kinds](#the-kinds));
 - **Group by** provider and `tlog top asn`;
 - the filter word `asn:`.
 
@@ -848,7 +898,8 @@ On the command line, put the whole filter in single quotes, as here, and write a
 it: `kind:many-agents`. The shell takes double quotes away, so `-f kind:"many agents"` reaches tlog as
 `kind:many agents`: two words, and no kind "many".
 
-With `--home` or `TLOG_HOME` set, add `-client:home` to leave your own addresses out.
+Add `-client:home` to leave your own addresses out: the private networks always, and those of `--home` or
+`TLOG_HOME`.
 
 **Attacks and probes**
 
@@ -939,7 +990,7 @@ Debian's default), with or without `.gz`.
 | Option | Environment | What it is |
 | --- | --- | --- |
 | `-f`, `--filter TEXT` | | The filter. See [The filter](#the-filter). |
-| `--home LIST` | `TLOG_HOME` | Your own addresses and networks, with commas between them. They are `client:home`, greyed out in the browser, and left out of Patterns. |
+| `--home LIST` | `TLOG_HOME` | Your own addresses and networks, with commas between them. They are `client:home`, greyed out in the browser, and left out of Patterns. The private networks are home addresses too: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, loopback (`127.0.0.0/8`, `::1`) and `fc00::/7`, as a client from one of them is a server of your own or a proxy in front of it. `-private` in the list leaves them out: `--home 198.51.100.200,-private`, or `--home -private` for none at all. Not `100.64.0.0/10`, the shared space of carrier-grade NAT: a provider's customers can come from it; name it when it's a VPN of yours. |
 | `--name NAME` | `TLOG_NAME` | The name in the browser's top bar. Without it: the host name. |
 | `--geoip FILE` | `TLOG_GEOIP` | A country database. See [Countries](#countries). |
 | `--asn FILE` | `TLOG_ASN` | An ASN database. See [Providers](#providers). |
@@ -1089,13 +1140,13 @@ tlog keeps the requests in memory (the browser and `tlog patterns`; `tlog summar
 them), and a log server often has little to spare. So there is a limit, and tlog asks
 before it goes past it. What it does to need little is in [How tlog keeps memory low](#how-tlog-keeps-memory-low).
 
-**The limit** is half of the memory that is available when tlog starts, and 512 MB at most. It is about all the
+**The limit** is half of the memory that is available when tlog starts, and 1 GB at most. It is about all the
 memory that the tlog process takes, not only the requests it keeps.
 
 - On Linux, available is `MemAvailable` of `/proc/meminfo` (not `MemFree`). In a container or a systemd unit with a
   memory limit (control groups version 2, `memory.max`), what that limit leaves counts when it is less.
 - On macOS there is no such figure to rely on, so it is half of the memory the machine has.
-- When neither can be read, it is 512 MB.
+- When neither can be read, it is 1 GB.
 - `--max-memory SIZE` or `TLOG_MAX_MEMORY` sets it yourself, and then nothing is measured: `512M`, `2G`, `1.5G`
   (K, M, G and T are steps of 1024), or a number of bytes. `0` means no limit.
 
@@ -1228,7 +1279,7 @@ memory, byte for byte, on top of the requests. A file is cheaper than a pipe the
 - While reading: what Go's runtime has of the system (`runtime/metrics`: the total, less what it gave back),
   looked at every 100 ms and after every 4 MB of lines.
 - The runtime is told as well (`debug.SetMemoryLimit`), and collects harder near it.
-- The default is the lower of 512 MB and half of what is available: on Linux `MemAvailable`, or what a control
+- The default is the lower of 1 GB and half of what is available: on Linux `MemAvailable`, or what a control
   group (version 2) leaves when that is less; on macOS half of all the memory.
 
 **Counting while reading.** `tlog summary` and `tlog top` only need totals, so they count the requests as they

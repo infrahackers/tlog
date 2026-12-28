@@ -51,7 +51,9 @@ and its rotated days) and /var/log/nginx/combined.json (an nginx log in JSON, an
 
 Options:
     -f, --filter TEXT   the filter to start with, such as 'status:4xx since:2h' (tlog help filter)
-    --home LIST         your own addresses and networks, comma-separated, for client:home (TLOG_HOME)
+    --home LIST         your own addresses and networks, comma-separated, for client:home (TLOG_HOME); the private
+                        ones (10/8, 172.16/12, 192.168/16, 127/8, ::1, fc00::/7) are home too, unless the list
+                        has -private
     --name NAME         the name in the top bar (TLOG_NAME, or the host name)
     --geoip FILE        a country database, for the countries of the clients (TLOG_GEOIP, or else
                         /var/lib/tlog/country.mmdb when it's there): DB-IP's free "IP to Country Lite" in MMDB
@@ -77,7 +79,7 @@ Options:
     --max-memory SIZE   how much memory tlog, the whole process, may take before it asks, such as 512M, 2G or
                         1.5G; 0 for no limit
                         (TLOG_MAX_MEMORY). Without it: half of the memory that's available when tlog starts
-                        (on macOS: half of what the machine has), and 512 MB at most.
+                        (on macOS: half of what the machine has), and 1 GB at most.
     -v, --version       the version
 
 tlog summary and tlog top count the requests while reading and keep none, so they take far less memory than the
@@ -251,7 +253,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "tlog", version)
 		return 0
 	}
-	home, err := filter.ParseNetworks(o.home)
+	home, err := filter.HomeNetworks(o.home)
 	if err != nil {
 		fmt.Fprintln(stderr, "tlog: home addresses:", err)
 		return 2

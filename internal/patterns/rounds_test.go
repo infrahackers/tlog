@@ -42,7 +42,7 @@ func TestFirstRound(t *testing.T) {
 	if home.requests != 0 || !home.home {
 		t.Errorf("home: %+v", *home)
 	}
-	scanning, trying := f.suspects()
+	scanning, trying, _ := f.suspects()
 	if len(scanning) != 1 || len(trying) != 1 || login.pending || login.failed != 4 {
 		t.Errorf("%d scanning, %d trying; %+v", len(scanning), len(trying), *login)
 	}
@@ -60,7 +60,7 @@ func TestSecondRound(t *testing.T) {
 	log := logs.Of(records...)
 	f := newFirstRound(log, nobody)
 	f.run(all(log), nil)
-	scanning, _ := f.suspects()
+	scanning, _, _ := f.suspects()
 	s := f.secondRound(f.acting(scanning))
 	if len(s.counted) != 1 || len(s.changing) != 0 {
 		t.Fatalf("%d counted, %d changing", len(s.counted), len(s.changing))

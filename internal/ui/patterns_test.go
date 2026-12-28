@@ -141,7 +141,8 @@ func TestPatternsOnSample(t *testing.T) {
 			t.Errorf("a visitor: %+v", f)
 		}
 	}
-	for _, scanner := range sample.Scanners {
+	// Two of them are in one network, and ask for attack paths: that network is the finding.
+	for _, scanner := range []string{"203.0.113.0/24", sample.Scanners[2]} {
 		if !scanners[scanner] {
 			t.Errorf("%s isn't found: %v", scanner, scanners)
 		}

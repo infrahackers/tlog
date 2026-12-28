@@ -31,11 +31,13 @@ const (
 	kScanAttacks knobID = iota
 	kScanPaths
 	kScanShare
+	kScanErrors
 	kRefusedRequests
 	kRefusedShare
 	kLoginPosts
 	kLoginShare
 	kTogether
+	kTogetherAttacks
 	kAgentCount
 	kAgentRequests
 	kLongRequests
@@ -50,12 +52,17 @@ const (
 	kBurstRequests
 	kBurstFactor
 	kBurstOthers
+	kBurstGap
+	kBurstAddresses
 	kOverRequests
 	kOverFactor
 	kOverBad
 	kOverShare
 	kQuietUsual
 	kQuietShare
+	kProviderTogether
+	kProviderWindow
+	kProviderFactor
 	knobCount
 )
 
@@ -71,6 +78,7 @@ type knob struct {
 	get      func(*limits) float64
 	set      func(*limits, float64)
 	counts   string                                 // what count counts
+	note     func(m *Measurement) string            // what it is, for one without buckets (what is "")
 	count    func(found []Finding, lim *limits) int // of the findings of limits, small scanners a line each
 }
 
@@ -142,6 +150,8 @@ var knobs = func() (k [knobCount]knob) {
 		clients, true, func(l *limits) *int { return &l.scanPaths }, "scanners", scanners)
 	ratio(kScanShare, "ScanShare", "scanner: share of the requests not there, of who has ScanPaths different paths",
 		clients, true, false, true, func(l *limits) *float64 { return &l.scanShare }, "scanners", scanners)
+	whole(kScanErrors, "ScanErrors", "scanner: requests not there (404, 410, no route), of who has ScanPaths paths not there and is under ScanShare",
+		clients, true, func(l *limits) *int { return &l.scanErrors }, "scanners", scanners)
 	whole(kRefusedRequests, "RefusedRequests", "refused: requests refused, of who isn't a scanner and is refused more than RefusedShare",
 		clients, true, func(l *limits) *int { return &l.refusedRequests }, "addresses in the refused finding", refusedAddresses)
 	ratio(kRefusedShare, "RefusedShare", "refused: share refused, of who isn't a scanner and has RefusedRequests refused (more than the share)",
@@ -152,9 +162,11 @@ var knobs = func() (k [knobCount]knob) {
 		clients, true, false, true, func(l *limits) *float64 { return &l.loginShare }, "findings", ofKind(Logins))
 	whole(kTogether, "Together", "networks (/24, /48) by how many of their addresses may scan or try logins",
 		"networks", false, func(l *limits) *int { return &l.together }, "findings about networks", networkFindings)
-	whole(kAgentCount, "AgentCount", "many agents: different agents of one address, with at most AgentRequests requests each",
+	whole(kTogetherAttacks, "TogetherAttacks", "networks (/24, /48) by how many of their addresses ask for attack paths, of those that may scan",
+		"networks", false, func(l *limits) *int { return &l.togetherAttacks }, "findings about networks", networkFindings)
+	whole(kAgentCount, "AgentCount", "many agents: different agents of one address in its busiest hour, with at most AgentRequests requests each",
 		clients, false, func(l *limits) *int { return &l.agentCount }, "findings", ofKind(ManyAgents))
-	ratio(kAgentRequests, "AgentRequests", "many agents: requests per agent, of who has AgentCount agents",
+	ratio(kAgentRequests, "AgentRequests", "many agents: requests per agent in its busiest hour, of who has AgentCount agents in it",
 		clients, false, true, false, func(l *limits) *float64 { return &l.agentRequests }, "findings", ofKind(ManyAgents))
 	whole(kLongRequests, "LongRequests", "long URLs: URLs of more than 1,024 characters, of each client that has one",
 		clients, false, func(l *limits) *int { return &l.longRequests }, "findings", ofKind(LongURLs))
@@ -163,6 +175,9 @@ var knobs = func() (k [knobCount]knob) {
 	whole(kSmallScan, "SmallScan", "small scans: what a scanner without a 2xx scores by (misses + 3 × hits); under it, it's small",
 		"scanners", true, func(l *limits) *int { return &l.smallScan }, "scanner lines", scannerLines)
 	whole(kSmallScans, "SmallScans", "", "", false, func(l *limits) *int { return &l.smallScans }, "scanner lines", scannerLines)
+	k[kSmallScans].note = func(m *Measurement) string {
+		return "small scanners are one line from this many; there are " + format.Comma(m.SmallScanners) + " now"
+	}
 	whole(kScrapePages, "ScrapePages", "scraper: different pages, of each who reads at a steady pace",
 		clients, true, func(l *limits) *int { return &l.scrapePages }, "findings", ofKind(Scraper))
 	k[kScrapeTime] = knob{name: "ScrapeTime", what: "scraper: minutes it read for, of who has ScrapePages pages", of: clients,
@@ -181,6 +196,12 @@ var knobs = func() (k [knobCount]knob) {
 		clients, true, false, false, func(l *limits) *float64 { return &l.burstFactor }, "findings", ofKind(Burst))
 	ratio(kBurstOthers, "BurstOthers", "burst: busiest minute over that of a usual client, of who has BurstRequests and no usual of its own",
 		clients, false, false, false, func(l *limits) *float64 { return &l.burstOthers }, "findings", ofKind(Burst))
+	k[kBurstGap] = knob{name: "BurstGap", what: "burst: minutes from the busiest minute of an address with a burst to that of the one before it in its network",
+		of: "addresses", atMost: true, get: func(l *limits) float64 { return l.burstGap.Minutes() },
+		set:    func(l *limits, v float64) { l.burstGap = time.Duration(v * float64(time.Minute)) },
+		counts: "findings", count: ofKind(Burst)}
+	whole(kBurstAddresses, "BurstAddresses", "burst: addresses in the minute of a network with the most, of who is far above its usual or has none",
+		"networks", false, func(l *limits) *int { return &l.burstAddresses }, "findings", ofKind(Burst))
 	whole(kOverRequests, "OverRequests", "overload: requests in an hour, of the hours with OverFactor times the usual",
 		"host hours", false, func(l *limits) *int { return &l.overRequests }, "findings", ofKind(Overload))
 	ratio(kOverFactor, "OverFactor", "overload: requests in an hour over the usual, of the hours with OverRequests",
@@ -193,8 +214,28 @@ var knobs = func() (k [knobCount]knob) {
 		"host hours", false, func(l *limits) *int { return &l.quietUsual }, "findings", ofKind(Quiet))
 	ratio(kQuietShare, "QuietShare", "quiet: requests in an hour over the usual, of the hours with QuietUsual or more usually",
 		"host hours", false, true, true, func(l *limits) *float64 { return &l.quietShare }, "findings", ofKind(Quiet))
+	whole(kProviderTogether, "ProviderTogether", "provider campaigns: the most addresses of one provider within ProviderWindow, each a scanner or each a burst, of each provider and kind with ProviderFactor times its usual",
+		"providers", false, func(l *limits) *int { return &l.providerTogether }, "findings", campaigns)
+	k[kProviderWindow] = knob{name: "ProviderWindow", get: func(l *limits) float64 { return l.providerWindow.Minutes() },
+		set:    func(l *limits, v float64) { l.providerWindow = time.Duration(v * float64(time.Minute)) },
+		counts: "findings", count: campaigns,
+		note: func(*Measurement) string {
+			return "minutes from the first of a provider's addresses that act alike in which the others have to start"
+		}}
+	ratio(kProviderFactor, "ProviderFactor", "provider campaigns: the most within ProviderWindow over its usual, of each provider and kind with ProviderTogether in it",
+		"providers", false, false, false, func(l *limits) *float64 { return &l.providerFactor }, "findings", campaigns)
 	return k
 }()
+
+// campaigns counts the findings about a provider's campaign.
+func campaigns(found []Finding, _ *limits) (n int) {
+	for i := range found {
+		if found[i].campaign {
+			n++
+		}
+	}
+	return n
+}
 
 // unitSteps reports whether a knob goes a step of 1 at a time; others go half and twice as much.
 func (k *knob) unitSteps() bool { return k.whole && k.get(&defaults) < 20 }
@@ -360,6 +401,10 @@ func (f *firstRound) observeTogether(scanning, trying []uint32) {
 	for _, n := range f.ranges.narrowest(doing) {
 		f.obs.add(kTogether, float64(n), false)
 	}
+	attacking := slices.DeleteFunc(slices.Clone(scanning), func(c uint32) bool { return f.clients[c].attacks == 0 })
+	for _, n := range f.ranges.narrowest(attacking) {
+		f.obs.add(kTogetherAttacks, float64(n), false)
+	}
 }
 
 // source is whose requests a finding is about, for counting its days: its clients, or the requests of an agent's
@@ -423,6 +468,7 @@ type RuleMeasure struct {
 	Networks       bool // Buckets count networks apart, in their second number
 	Buckets        []Bucket
 	Counts         string  // what the findings are counted as
+	Note           string  // what it is, when it has no buckets
 	Steps          [3]Step // looser, now, stricter
 }
 
@@ -486,6 +532,9 @@ func MeasureWatched(log *logs.Log, view []uint32, isHome func(string) bool, chos
 	for id := range knobs {
 		k := &knobs[id]
 		r := RuleMeasure{Name: k.name, What: k.what, Of: k.of, AtMost: k.atMost, Networks: k.networks, Counts: k.counts}
+		if k.note != nil {
+			r.Note = k.note(m)
+		}
 		for i, b := range obs.buckets[id] {
 			r.Buckets = append(r.Buckets, Bucket{Label: b.label, Threshold: b.threshold, N: obs.counts[id][i]})
 		}
@@ -662,8 +711,7 @@ func (m *Measurement) Write(out io.Writer) error {
 	for _, r := range m.Rules {
 		fmt.Fprintln(w)
 		if r.What == "" {
-			fmt.Fprintf(w, "%s = %s\n  small scanners are one line from this many; there are %s now\n", r.Name,
-				r.Steps[1].Value, format.Comma(m.SmallScanners))
+			fmt.Fprintf(w, "%s = %s\n  %s\n", r.Name, r.Steps[1].Value, r.Note)
 		} else {
 			least := "at least"
 			if r.AtMost {

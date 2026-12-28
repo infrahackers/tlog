@@ -58,7 +58,8 @@ type About struct {
 // Kinds describes each kind.
 var Kinds = [kinds]About{
 	Scanner: {"scanner", 10, "asks for attack paths (/.env, /.git/, ../ and the like), for software the site doesn't" +
-		" have (wp-login.php and such that got a 4xx), or for many different paths that nearly all aren't there"},
+		" have (wp-login.php and such that got a 4xx), or for many different paths that nearly all aren't there, or" +
+		" that are thousands of 404s; with an ASN database also a provider whose addresses each scan in the same hour"},
 	Logins: {"login attempts", 9, "many POSTs to a login page that failed: a 401, 403 or 429, or a 200 that the" +
 		" client didn't follow up with any other request"},
 	Overload: {"overload", 8, "a host with far more requests in an hour than it usually has in that hour, or far more" +
@@ -68,12 +69,14 @@ var Kinds = [kinds]About{
 		" pictures a browser loads with them and mostly without a referrer; crawlers that name themselves are left" +
 		" to their own kind"},
 	Burst: {"burst", 6, "a client, or the addresses of a network together, with far more requests in one minute" +
-		" than in its other minutes, or than other clients ever have"},
+		" than in its other minutes, or than other clients ever have; addresses of a network with a burst each," +
+		" within minutes, are one; so are tens of a network's addresses in one minute, and with an ASN database a" +
+		" provider's addresses with a burst each in the same hour"},
 	Quiet: {"quiet", 6, "a host that's usually busy in an hour and got next to nothing: it may be down, or" +
 		" unreachable"},
 	ScanTool: {"scan tool", 8, "the agent is that of a program made to look for weak spots"},
-	ManyAgents: {"many agents", 5, "one address with many different agents and few requests with each: an agent" +
-		" that's made up anew each time; a large office or a proxy can look the same"},
+	ManyAgents: {"many agents", 5, "one address with many different agents in one hour, its busiest, and few" +
+		" requests with each: an agent that's made up anew each time; a large office or a proxy can look the same"},
 	OddMethod:   {"odd method", 5, "a method that sites rarely use, such as CONNECT, PROPFIND or TRACE"},
 	LongURLs:    {"long URLs", 5, "URLs of more than 1,024 characters: often an attempt to overflow or to inject"},
 	UnknownHost: {"unknown host", 4, "requests that matched no route: a bare address or a name that isn't served here"},
@@ -101,6 +104,12 @@ const (
 	ScanAttacks = 3
 	ScanPaths   = 15
 	ScanShare   = summary.ScannerShare
+	// Or this many requests that weren't there (404, 410 or no route), on ScanPaths different paths that weren't,
+	// whatever their share: a scanner that also asks for pages that are there can have thousands of 404s on
+	// hundreds of paths and stay under ScanShare. Refused requests (403, 429, 444) don't count, as the share
+	// doesn't count them either: being refused says nothing about the path, and those clients are the refused
+	// finding's. ScanPaths of them so that one missing asset, asked for with each page, isn't a scanner.
+	ScanErrors = 1000
 	// Refused: who isn't a scanner and has this many requests refused (403, 429 or 444), more than half of its
 	// requests, is one of the addresses of the one refused finding. The same number as the different paths of a
 	// scanner, so that what used to look like one is in it.
@@ -113,7 +122,13 @@ const (
 	// finding, with its addresses' numbers added up. A network is a /24 (a /48 for IPv6), or a wider range that's
 	// theirs, up to a /16 (a /32): see ranger.
 	Together = 3
-	// Many agents: this many different ones from one address, with on average at most this many requests each.
+	// TogetherAttacks is how many it takes when each of them asks for attack paths (see actor.hits): two
+	// addresses of a network with tens of attack paths each are one scanner, not two that happen to be neighbours.
+	// Visitors don't ask for those, so two is enough there; for the rest it stays Together.
+	TogetherAttacks = 2
+	// Many agents: this many different ones from one address in an hour (its busiest: the hour with the most),
+	// with on average at most this many requests each in it. Agents that are made up anew come by the tens in
+	// seconds to minutes; a proxy's, a link preview's or a carrier's address has as many over days.
 	AgentCount     = 10
 	AgentRequests  = 5
 	LongRequests   = 3  // this many very long URLs from one client
@@ -155,8 +170,11 @@ type Finding struct {
 	// Filter is that word, as no filter can name thousands of addresses.
 	Small bool
 
-	size int     // what a scanner scores by: its misses plus three for each hit
-	src  *source // whose requests it's about, for --measure; nil otherwise
+	size        int     // what a scanner scores by: its misses plus three for each hit
+	served      int     // a scanner's attack paths that were answered with a 2xx
+	attackPaths int     // a scanner's different attack paths
+	campaign    bool    // about a provider's campaign: see campaigns
+	src         *source // whose requests it's about, for --measure; nil otherwise
 }
 
 // Why is the reason, with the provider after it when there's one: where it comes from helps to judge it.
@@ -211,7 +229,7 @@ type client struct {
 	first, last int64
 	pending     bool // its last request was a login that got a 200: failed, unless something else follows
 	home        bool
-	changing    bool // its different agents are counted
+	window      uint32 // its place in secondRound.windows, from 1, when its different agents are counted
 }
 
 // agents is a group of requests by their agent: one crawler, one library, the old browsers.
@@ -245,14 +263,17 @@ func (f *few) add(r *logs.Request) {
 type actor struct {
 	together    // its network, when it's one
 	members     []*client
-	paths       int    // different paths
-	attackPaths int    // different ones of those that are hits
-	agents      int    // different agents, for one client that changes them
-	hits        int    // requests for attack paths, and for probe paths that missed and count: see hit
-	refused     [3]int // its requests that got a 403, a 429 or a 444
-	served      int    // requests for attack paths answered with a 2xx, by a host that doesn't answer everything
-	days        int    // the days, of the clock here, that it was seen on
-	dayEnd      int64  // the end of the last of those days
+	paths       int          // different paths
+	missPaths   int          // different ones of those that weren't there: no route, 404 or 410
+	attackPaths int          // different ones of those that are hits
+	agents      int          // different agents in its busiest hour, for one client that changes them
+	agentHour   *agentWindow // where its agents are counted, for one client that changes them
+	hits        int          // requests for attack paths, and for probe paths that missed and count: see hit
+	refused     [3]int       // its requests that got a 403, a 429 or a 444
+	served      int          // requests for attack paths answered with a 2xx, by a host that doesn't answer everything
+	days        int          // the days, of the clock here, that it was seen on
+	dayEnd      int64        // the end of the last of those days
+	measured    bool         // only measured, for --measure: see suspects
 }
 
 // answers is what a host answered to attack and probe paths: what software it has, and whether it answers

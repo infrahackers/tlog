@@ -24,14 +24,15 @@ import (
 const (
 	// A scraper: this many different pages, with at most this share of assets next to them and of pages with a
 	// referrer, for at least this long, at a steady pace: the spread of the time between two pages (its standard
-	// deviation) is at most this many times its average. People read in fits and starts, which is a spread well
-	// over 1; a loop with a pause is far under it. A break of more than ScrapePause isn't counted as time between
-	// pages: a scraper that runs each night is as steady as one that runs once.
+	// deviation) is at most this many times its average. A loop with a fixed pause is far under 1, one with a
+	// random pause about 1, and people read in fits and starts. On busy servers the clients between 1 and 2 were
+	// scrapers too. A break of more than ScrapePause isn't counted as time between pages: a scraper that runs each
+	// night is as steady as one that runs once.
 	ScrapePages     = 100
 	ScrapeAssets    = 0.05
 	ScrapeReferrers = 0.2
 	ScrapeTime      = 5 * time.Minute
-	ScrapeSpread    = 1.0
+	ScrapeSpread    = 2.0
 	ScrapePause     = 10 * time.Minute
 	ScrapeMember    = 20 // pages of each address of a network that scrapes together
 	// A burst: this many requests in one minute, and this many times the average of its other minutes, of which
@@ -43,6 +44,17 @@ const (
 	BurstOthers   = 20
 	BurstEach     = 5 // for the addresses of a network together: each of them this many times that minute
 	BurstClients  = 20
+	// Addresses of a network that each have a burst are one finding, the network's, when Together of them have
+	// theirs at most BurstGap after the one before: a campaign spread over the addresses of a /24 had them all
+	// within five minutes, each one a line by itself. A gap and not a window, so that one that goes from address to
+	// address for longer is still one; a burst is rare, and unrelated ones in one network seldom come this close.
+	BurstGap = 10 * time.Minute
+	// A network with this many addresses in one minute, and BurstFactor times its usual addresses in a minute, has
+	// a burst too: rotating proxies send one request each from tens of addresses of one /24 in the same minute,
+	// which no address and no count of requests shows. One without minutes of its own to compare with is compared
+	// with the others, as a client is: BurstOthers times the most addresses in a minute of the network in the
+	// middle, of the BurstClients networks or more with ten requests or more.
+	BurstAddresses = 20
 	// A host is overloaded in an hour with this many requests and this many times the usual; or with this many
 	// 5xx (or slow answers: SlowAnswer or longer), this share of its requests, and this many times the usual share.
 	// It's quiet with at most QuietShare of the usual, when that's QuietUsual or more.
@@ -75,6 +87,10 @@ type rate struct {
 	peakAt    int64  // that minute
 	peakFrom  uint32 // from how many addresses, for a network
 	fromNow   uint32 // addresses in the minute it's in
+	from      uint64 // addresses in each of its minutes, added up: for a network
+	crowd     uint32 // the most addresses in one minute, for a network
+	crowdAt   int64  // that minute
+	crowdOf   uint32 // the requests in it
 	minutes   uint32 // minutes with requests
 	requests  uint32
 	first     int64
@@ -101,6 +117,11 @@ func (r *rate) close() {
 	if r.inMinute > r.peak {
 		r.peak, r.peakAt, r.peakFrom = r.inMinute, r.minute, r.fromNow
 	}
+	if r.fromNow > r.crowd {
+		r.crowd, r.crowdAt, r.crowdOf = r.fromNow, r.minute, r.inMinute
+	}
+	r.from += uint64(r.fromNow)
+	r.fromNow = 0
 }
 
 // usual is its average in its other minutes; ok is false when it has too few of them.
@@ -506,6 +527,8 @@ func (rt *rates) bursts(lim *limits, obs *observer) []Finding {
 	}
 	var found []Finding
 	sharesPeak := make([]bool, len(networks)) // one of its addresses has a burst in the same minute
+	var bursting []uint32
+	reasons := map[uint32]string{}
 	for i := range readers {
 		if clients[i].home {
 			continue
@@ -518,22 +541,65 @@ func (rt *rates) bursts(lim *limits, obs *observer) []Finding {
 		if network := &networks[rd.network-1]; network.peakAt == rd.peakAt {
 			sharesPeak[rd.network-1] = true
 		}
-		name := table.Text(clients[i].id)
-		at := rd.peakAt * minute
-		found = append(found, Finding{
-			Kind: Burst, Who: name, Country: f.country([]*client{&clients[i]}), Provider: f.provider([]*client{&clients[i]}), Reason: reason,
-			Score: score(Burst, int(rd.peak), false), Requests: int(rd.peak), Addresses: 1, First: at, Last: at + minute - 1,
-			Filter: filter.Join(append([]string{"client:" + name}, span(at, minute)...)),
-		})
+		bursting = append(bursting, uint32(i))
+		reasons[uint32(i)] = reason
 	}
-	// Networks whose addresses do it together, where it isn't one of them by itself.
-	members := map[uint32][]*client{}
-	for name, n := range rt.networkOf {
-		network := &networks[n-1]
-		reason, ok := burst(network, true)
-		if !ok || sharesPeak[n-1] || int(network.peakFrom) < lim.together {
+	rt.observeGaps(bursting, obs)
+	// Addresses of a network that each have a burst, one after the other: the network is the finding.
+	folded := make([]bool, len(networks)) // one of its addresses is in a network's finding
+	peakOf := func(c uint32) int64 { return readers[c].peakAt * minute }
+	for _, t := range f.ranges.groupWhen(bursting, &timing{at: peakOf, gap: int64(lim.burstGap)}) {
+		if t.name == "" {
+			rd := &readers[t.members[0]]
+			c := &clients[t.members[0]]
+			name := table.Text(c.id)
+			at := rd.peakAt * minute
+			found = append(found, Finding{
+				Kind: Burst, Who: name, Country: f.country([]*client{c}), Provider: f.provider([]*client{c}),
+				Reason: reasons[t.members[0]], Score: score(Burst, int(rd.peak), false), Requests: int(rd.peak),
+				Addresses: 1, First: at, Last: at + minute - 1,
+				Filter: filter.Join(append([]string{"client:" + name}, span(at, minute)...)),
+			})
 			continue
 		}
+		var members []*client
+		requests, least, most := 0, uint32(math.MaxUint32), uint32(0)
+		first, last := int64(math.MaxInt64), int64(0)
+		for _, m := range t.members {
+			rd := &readers[m]
+			members = append(members, &clients[m])
+			requests += int(rd.peak)
+			least, most = min(least, rd.peak), max(most, rd.peak)
+			first, last = min(first, rd.peakAt*minute), max(last, rd.peakAt*minute+minute)
+			folded[rd.network-1] = true
+		}
+		each := format.Comma(int(most))
+		if least != most {
+			each = format.Comma(int(least)) + "–" + each
+		}
+		found = append(found, Finding{
+			Kind: Burst, Who: t.name, Country: f.country(members), Provider: f.provider(members),
+			Reason: fmt.Sprintf("%s%s requests in 1 min each, %s in all, within %s", t.acting(), each,
+				format.Comma(requests), Took(last-first)),
+			Score: score(Burst, requests, true), Requests: requests, Addresses: len(members), First: first, Last: last - 1,
+			Filter: filter.Join(append([]string{"client:" + t.name}, span(first, last-first)...)),
+		})
+	}
+	// Networks whose addresses do it together, where it isn't one of them by itself: many requests in a minute,
+	// or many addresses.
+	var most []uint32
+	for i := range networks {
+		if networks[i].requests >= 10 {
+			most = append(most, networks[i].crowd)
+		}
+	}
+	crowds := 0.0 // the most addresses in a minute of the network in the middle
+	if len(most) >= BurstClients {
+		slices.Sort(most)
+		crowds = float64(most[len(most)/2])
+	}
+	members := map[uint32][]*client{}
+	of := func(n uint32) []*client {
 		if members[n] == nil {
 			for i := range readers {
 				if readers[i].network == n {
@@ -541,16 +607,79 @@ func (rt *rates) bursts(lim *limits, obs *observer) []Finding {
 				}
 			}
 		}
-		at := network.peakAt * minute
-		found = append(found, Finding{
-			Kind: Burst, Who: name, Country: f.country(members[n]), Provider: f.provider(members[n]),
-			Reason: fmt.Sprintf("%s addresses: %s", format.Comma(int(network.peakFrom)), reason),
-			Score:  score(Burst, int(network.peak), true), Requests: int(network.peak), Addresses: int(network.peakFrom),
-			First: at, Last: at + minute - 1,
-			Filter: filter.Join(append([]string{"client:" + name}, span(at, minute)...)),
-		})
+		return members[n]
+	}
+	for name, n := range rt.networkOf {
+		network := &networks[n-1]
+		if folded[n-1] {
+			continue
+		}
+		reason, ok := burst(network, true)
+		if ok && !sharesPeak[n-1] && int(network.peakFrom) >= lim.together {
+			at := network.peakAt * minute
+			found = append(found, Finding{
+				Kind: Burst, Who: name, Country: f.country(of(n)), Provider: f.provider(of(n)),
+				Reason: fmt.Sprintf("%s addresses: %s", format.Comma(int(network.peakFrom)), reason),
+				Score:  score(Burst, int(network.peak), true), Requests: int(network.peak), Addresses: int(network.peakFrom),
+				First: at, Last: at + minute - 1,
+				Filter: filter.Join(append([]string{"client:" + name}, span(at, minute)...)),
+			})
+			continue
+		}
+		if reason, ok := crowded(network, crowds, lim, obs); ok {
+			at := network.crowdAt * minute
+			found = append(found, Finding{
+				Kind: Burst, Who: name, Country: f.country(of(n)), Provider: f.provider(of(n)), Reason: reason,
+				Score: score(Burst, int(network.crowdOf), true), Requests: int(network.crowdOf),
+				Addresses: int(network.crowd), First: at, Last: at + minute - 1,
+				Filter: filter.Join(append([]string{"client:" + name}, span(at, minute)...)),
+			})
+		}
 	}
 	return found
+}
+
+// crowded tells whether a network had a minute with far more addresses than usual, or than the others (the most
+// of the one in the middle; 0 when there are too few), and writes why.
+func crowded(network *rate, others float64, lim *limits, obs *observer) (reason string, ok bool) {
+	crowd := float64(network.crowd)
+	var far bool
+	var usual string
+	if network.minutes > BurstMinutes {
+		perMinute := max(float64(network.from-uint64(network.crowd))/float64(network.minutes-1), 1)
+		far = crowd >= lim.burstFactor*perMinute
+		usual = fmt.Sprintf("%s its usual (%.0f per min)", times(crowd/perMinute), perMinute)
+	} else {
+		far = others != 0 && crowd >= lim.burstOthers*others
+		usual = fmt.Sprintf("%s the most of a usual network here (%.0f)", times(crowd/max(others, 1)), others)
+	}
+	if far && network.crowd >= 2 {
+		obs.add(kBurstAddresses, float64(network.crowd), false)
+	}
+	if !far || int(network.crowd) < lim.burstAddresses {
+		return "", false
+	}
+	return fmt.Sprintf("%s addresses in 1 min, with %s, %s", format.Comma(int(network.crowd)),
+		format.Plural(int(network.crowdOf), "request"), usual), true
+}
+
+// observeGaps tells obs, for each network with two or more addresses that have a burst, how far apart their
+// bursts are: the minutes from each to the one before it.
+func (rt *rates) observeGaps(bursting []uint32, obs *observer) {
+	if obs == nil {
+		return
+	}
+	byNetwork := map[uint32][]int64{}
+	for _, c := range bursting {
+		rd := &rt.readers[c]
+		byNetwork[rd.network] = append(byNetwork[rd.network], rd.peakAt)
+	}
+	for _, peaks := range byNetwork {
+		slices.Sort(peaks)
+		for i := 1; i < len(peaks); i++ {
+			obs.add(kBurstGap, float64(peaks[i]-peaks[i-1]), false)
+		}
+	}
 }
 
 // hostFindings gives the hour in which a host was most overloaded, and the last one in which it was quiet. first

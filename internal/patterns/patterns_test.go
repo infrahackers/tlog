@@ -379,6 +379,29 @@ func TestScanner(t *testing.T) {
 	}
 }
 
+// Two addresses of one network that each ask for attack paths are one scanner; two that only miss many paths are
+// two, as two visitors with many 404s can be neighbours.
+func TestTogetherAttacks(t *testing.T) {
+	var records []logs.Record
+	for i := range 20 {
+		records = append(records, request(i, "198.51.100.10", "GET", fmt.Sprintf("/.env.%d", i), 404, browser),
+			request(30+i, "198.51.100.11", "GET", fmt.Sprintf("/.git/%d", i), 404, browser))
+	}
+	got := find(Scanner, records...)
+	if len(got) != 1 || got[0].Who != "198.51.100.0/24" || got[0].Addresses != TogetherAttacks ||
+		!strings.HasPrefix(got[0].Reason, "2 addresses: 40 paths, 40 × 4xx, 40 attack paths") {
+		t.Errorf("%+v", got)
+	}
+	var misses []logs.Record
+	for i := range 20 {
+		misses = append(misses, request(i, "198.51.100.10", "GET", fmt.Sprintf("/page-%d", i), 404, browser),
+			request(30+i, "198.51.100.11", "GET", fmt.Sprintf("/item-%d", i), 404, browser))
+	}
+	if got := find(Scanner, misses...); len(got) != 2 || got[0].Addresses != 1 || got[1].Addresses != 1 {
+		t.Errorf("two that miss: %+v", got)
+	}
+}
+
 // Addresses of one network that each do a little are one finding; two of them aren't enough to be one.
 func TestTogether(t *testing.T) {
 	var records []logs.Record
@@ -496,6 +519,26 @@ func TestAgentsAndOddRequests(t *testing.T) {
 	if got := find(ManyAgents, rotating[1:]...); got != nil {
 		t.Errorf("one fewer: %+v", got)
 	}
+	// Agents are counted per hour: thirty over a day and a half, as a proxy's or a carrier's address has, are no
+	// finding; ninety in twelve minutes, in a day of the same agent, are, in that busiest hour.
+	var edge, rotator []logs.Record
+	for i := range 90 {
+		edge = append(edge, request(i*26*60, "198.51.100.60", "GET", "/", 200, fmt.Sprintf("Mozilla/5.0 (X11) Firefox/%d.0", 100+i/3)))
+		rotator = append(rotator, request(3600+i*8, "198.51.100.50", "GET", "/", 200, fmt.Sprintf("Mozilla/5.0 (X11) Firefox/%d.0", 100+i)))
+	}
+	if got := find(ManyAgents, edge...); got != nil {
+		t.Errorf("thirty agents over 39 h: %+v", got)
+	}
+	for i := range 2000 {
+		rotator = append(rotator, request(i*40, "198.51.100.50", "GET", "/", 200, browser))
+	}
+	slices.SortStableFunc(rotator, func(a, b logs.Record) int { return int(a.Time - b.Time) })
+	got := find(ManyAgents, rotator...)
+	if len(got) != 1 || !strings.HasPrefix(got[0].Reason, "91 different agents in ") ||
+		!strings.Contains(got[0].Reason, " in its busiest hour (") || !strings.HasSuffix(got[0].Reason, ", of 2,090 requests in 22 h") ||
+		!strings.HasPrefix(got[0].Filter, "client:198.51.100.50 since:") || got[0].Score != score(ManyAgents, 91, false) {
+		t.Errorf("ninety in twelve minutes: %+v", got)
+	}
 	// Whatever numbers the texts got, which depends on the order they were first seen in (another order of
 	// reading, or a cache), the same is found: also when their numbers would give them few bits.
 	byNumber := func(id uint32) uint64 { return uint64(id) * 0x9e3779b97f4a7c15 >> 58 }
@@ -520,7 +563,7 @@ func TestAgentsAndOddRequests(t *testing.T) {
 	for i, method := range []string{"GET", "get", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "CONNECT", "TRACE"} {
 		methods = append(methods, request(i, fmt.Sprintf("192.0.2.%d", i), method, "/", 200, browser))
 	}
-	got := find(OddMethod, methods...)
+	got = find(OddMethod, methods...)
 	if len(got) != 2 || got[0].Who != "CONNECT" || got[0].Reason != "2 requests from 2 addresses" || got[0].Filter != "method:CONNECT" ||
 		got[1].Who != "TRACE" {
 		t.Errorf("methods: %+v", got)

@@ -179,7 +179,7 @@ func TestErrors(t *testing.T) {
 		"unknown option":      {"--bogus"},
 		"needs a value":       {"list", "-f"},
 		"home addresses":      {"list", "--home", "nonsense"},
-		"no home addresses":   {"list", "--home", "", "-f", "client:home"},
+		"no home addresses":   {"list", "--home", "-private", "-f", "client:home"},
 		"no access.log files": {"list", os.TempDir()},
 	}
 	for want, args := range cases {
@@ -795,12 +795,13 @@ func TestPatternsColumns(t *testing.T) {
 		lines = append(lines, sample.Line(until.Add(time.Duration(seconds-4000)*time.Second), client, host, "shop-1", method, path, status,
 			sample.Agents[0], "", nil))
 	}
-	// The highest scores have short names: two scanners with one address each.
+	// The highest scores have short names: two scanners with one address each, in two networks (two of one network
+	// with attack paths are one finding).
 	for i := range 300 {
 		add(i, "192.0.2.7", "GET", "shop.example.org", "/.env", 404)
 	}
 	for i := range 40 {
-		add(400+i, "192.0.2.8", "GET", "shop.example.org", "/.git/config", 404)
+		add(400+i, "203.0.113.8", "GET", "shop.example.org", "/.git/config", 404)
 	}
 	// Then a long who, and the kind with the longest name with a score under 10.
 	for i := range 4 {
@@ -821,12 +822,12 @@ func TestPatternsColumns(t *testing.T) {
 		want []string
 	}{
 		// Two short ones: no room for the long address or the long kind that aren't there.
-		{[]string{"--limit", "2"}, []string{"40.8  scanner  192.0.2.7  2026-12-23 ", "32.0  scanner  192.0.2.8  2026-12-23 "}},
-		{[]string{"--min-score", "30"}, []string{"40.8  scanner  192.0.2.7  2026-12-23 ", "32.0  scanner  192.0.2.8  2026-12-23 "}},
+		{[]string{"--limit", "2"}, []string{"40.8  scanner  192.0.2.7    2026-12-23 ", "32.0  scanner  203.0.113.8  2026-12-23 "}},
+		{[]string{"--min-score", "30"}, []string{"40.8  scanner  192.0.2.7    2026-12-23 ", "32.0  scanner  203.0.113.8  2026-12-23 "}},
 		// The third is the long address: the others get its width.
 		{[]string{"--limit", "3"}, []string{
 			"40.8  scanner  192.0.2.7                               2026-12-23 ",
-			"32.0  scanner  192.0.2.8                               2026-12-23 ",
+			"32.0  scanner  203.0.113.8                             2026-12-23 ",
 			"22.0  scanner  2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff  2026-12-23 "}},
 		// One with a score under 10 by itself has no room for a longer score.
 		{[]string{"-f", "kind:address-as-host"}, []string{"6.2  address as host  192.0.2.10  2026-12-23 "}},
@@ -940,5 +941,29 @@ func TestPatternsMeasureAndNear(t *testing.T) {
 	}
 	if _, out, _ := runMain("", "help"); !strings.Contains(out, "--measure") || !strings.Contains(out, "--near") {
 		t.Error(out)
+	}
+}
+
+// Private addresses are home addresses: client:home has them, and Patterns makes nothing of them; -private in
+// --home leaves them out.
+func TestPrivateIsHome(t *testing.T) {
+	dir := t.TempDir()
+	until := time.Date(2026, 12, 23, 12, 17, 0, 0, time.UTC)
+	var lines []string
+	for i := range 40 {
+		lines = append(lines, sample.Line(until.Add(time.Duration(i-100)*time.Second), "10.0.0.17", "shop.example.org", "shop-1", "GET",
+			"/.env", 404, sample.Agents[0], "", nil))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runMain("", "patterns", dir); code != 0 || out != "" {
+		t.Errorf("a private address: %d %q %q", code, out, errOut)
+	}
+	if code, out, _ := runMain("", "list", "-f", "client:home", dir); code != 0 || strings.Count(out, "\n") != 40 {
+		t.Errorf("client:home: %d %q", code, out)
+	}
+	if code, out, _ := runMain("", "patterns", "--home", "-private", dir); code != 0 || !strings.Contains(out, "10.0.0.17") {
+		t.Errorf("with -private: %d %q", code, out)
 	}
 }

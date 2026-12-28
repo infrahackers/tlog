@@ -494,3 +494,29 @@ func TestKindsTogether(t *testing.T) {
 		}
 	}
 }
+
+// The home addresses have the private networks in them, unless -private leaves them out.
+func TestHomeNetworks(t *testing.T) {
+	home := must(HomeNetworks("198.51.100.200"))
+	for client, want := range map[string]bool{
+		"198.51.100.200": true, "10.0.0.17": true, "172.16.0.1": true, "172.31.255.254": true, "192.168.1.1": true,
+		"127.0.0.1": true, "::1": true, "fd00::1": true, "::ffff:10.0.0.8": true,
+		"203.0.113.7": false, "172.32.0.1": false, "100.64.0.1": false, "2001:db8::1": false,
+	} {
+		if InNetworks(client, home) != want {
+			t.Errorf("%s: home is %v", client, !want)
+		}
+	}
+	if home := must(HomeNetworks("")); !InNetworks("10.0.0.1", home) || InNetworks("203.0.113.7", home) {
+		t.Errorf("without home addresses: %v", home)
+	}
+	for _, text := range []string{"198.51.100.200,-private", "-PRIVATE 198.51.100.200"} {
+		home := must(HomeNetworks(text))
+		if InNetworks("10.0.0.1", home) || !InNetworks("198.51.100.200", home) {
+			t.Errorf("%q: %v", text, home)
+		}
+	}
+	if _, err := HomeNetworks("-private, nonsense"); err == nil {
+		t.Error("nonsense is no network")
+	}
+}
