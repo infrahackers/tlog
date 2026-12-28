@@ -626,8 +626,11 @@ findings about single addresses of one provider that are each a scanner (without
 a burst, and that aren't in a network's finding already, are one finding when:
 
 - 10 or more of them start within an hour of the first: a large provider has a few unrelated scanners in any
-  hour, and 10 is where small scanners are one line too. A window and not a gap, as a provider with scanners all
-  day would otherwise chain them into one.
+  hour, and 10 is where small scanners are one line too. A window and not a gap to begin with, as a provider with
+  scanners all day would otherwise chain them into one.
+- Once begun, it goes on as long as the next address that is in such an hour starts at most an hour after the one
+  before: a campaign of three hours is one line (`within 2 h 55 min`), not one for each hour. Addresses in between
+  that are in no such hour, a large provider's unrelated scanners, aren't in it.
 - That's 5 times the provider's usual: as many of its scanners (or bursts) per hour in the rest of what is looked
   at. A provider with ten unrelated scanners in many of its hours has no campaign.
 

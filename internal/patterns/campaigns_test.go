@@ -106,3 +106,38 @@ func TestBurstCampaign(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// A campaign that goes on for hours is one finding, as long as each next address starts within ProviderWindow of
+// the one before; an address after it that's in no window of ten isn't in it, and a campaign two hours later is
+// another.
+func TestCampaignOfHours(t *testing.T) {
+	const cloud = "AS64496 Example Cloud"
+	records := visitors()
+	addresses := 0
+	scan := func(after time.Duration, n int) {
+		for range n {
+			addresses++
+			records = append(records, scanOf(after, fmt.Sprintf("2001:db8:%x::1", addresses<<8), cloud)...)
+			after += 6 * time.Minute
+		}
+	}
+	scan(0, 30)                         // ten an hour, for three hours
+	scan(3*time.Hour+44*time.Minute, 1) // fifty minutes after the last: by itself
+	scan(8*time.Hour, 12)               // another, hours later
+	// A day of other requests, so that the usual is low.
+	records = append(records, at(30*time.Hour, "2001:db8:ff00::1", "www.example.org", "/", 200, browser, ""))
+	got := find(Scanner, sorted(records)...)
+	slices.SortFunc(got, func(a, b Finding) int { return int(a.First - b.First) })
+	if len(got) != 3 || got[0].Addresses != 30 || got[0].Who != cloud ||
+		!strings.HasSuffix(got[0].Reason, ", within 2 h 55 min") || got[1].Addresses != 1 || got[2].Addresses != 12 {
+		for _, f := range got {
+			t.Logf("%s %d %s", f.Who, f.Addresses, f.Reason)
+		}
+		t.Fatalf("%d findings", len(got))
+	}
+	from := time.Unix(0, got[0].First).Local()
+	if got[0].Filter != fmt.Sprintf("asn:AS64496 since:%s until:%s", from.Format("2006-01-02T15:04"),
+		from.Add(175*time.Minute).Format("2006-01-02T15:04")) {
+		t.Errorf("its filter: %s", got[0].Filter)
+	}
+}

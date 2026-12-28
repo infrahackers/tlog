@@ -216,12 +216,10 @@ var knobs = func() (k [knobCount]knob) {
 		"host hours", false, true, true, func(l *limits) *float64 { return &l.quietShare }, "findings", ofKind(Quiet))
 	whole(kProviderTogether, "ProviderTogether", "provider campaigns: the most addresses of one provider within ProviderWindow, each a scanner or each a burst, of each provider and kind with ProviderFactor times its usual",
 		"providers", false, func(l *limits) *int { return &l.providerTogether }, "findings", campaigns)
-	k[kProviderWindow] = knob{name: "ProviderWindow", get: func(l *limits) float64 { return l.providerWindow.Minutes() },
+	k[kProviderWindow] = knob{name: "ProviderWindow", what: "provider campaigns: minutes from the first request of an address (a scanner or a burst) to that of the one before it, of each provider and kind with ProviderTogether such addresses",
+		of: "addresses", atMost: true, get: func(l *limits) float64 { return l.providerWindow.Minutes() },
 		set:    func(l *limits, v float64) { l.providerWindow = time.Duration(v * float64(time.Minute)) },
-		counts: "findings", count: campaigns,
-		note: func(*Measurement) string {
-			return "minutes from the first of a provider's addresses that act alike in which the others have to start"
-		}}
+		counts: "findings", count: campaigns}
 	ratio(kProviderFactor, "ProviderFactor", "provider campaigns: the most within ProviderWindow over its usual, of each provider and kind with ProviderTogether in it",
 		"providers", false, false, false, func(l *limits) *float64 { return &l.providerFactor }, "findings", campaigns)
 	return k

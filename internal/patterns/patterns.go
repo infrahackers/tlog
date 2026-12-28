@@ -507,3 +507,17 @@ func textHash(text string) uint64 {
 	}
 	return h
 }
+
+// tookLong is Took with the minutes after the hours, from 2 h to 2 days: 3 h 10 min. A campaign that went on for
+// hours is told more exactly than in hours.
+func tookLong(nanoseconds int64) string {
+	d := time.Duration(nanoseconds)
+	if d < 2*time.Hour || d >= 48*time.Hour {
+		return Took(nanoseconds)
+	}
+	h, m := int(d.Hours()), int(d.Minutes())%60
+	if m == 0 {
+		return fmt.Sprintf("%d h", h)
+	}
+	return fmt.Sprintf("%d h %d min", h, m)
+}
