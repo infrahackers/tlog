@@ -898,7 +898,8 @@ On the command line, put the whole filter in single quotes, as here, and write a
 it: `kind:many-agents`. The shell takes double quotes away, so `-f kind:"many agents"` reaches tlog as
 `kind:many agents`: two words, and no kind "many".
 
-With `--home` or `TLOG_HOME` set, add `-client:home` to leave your own addresses out.
+Add `-client:home` to leave your own addresses out: the private networks always, and those of `--home` or
+`TLOG_HOME`.
 
 **Attacks and probes**
 
