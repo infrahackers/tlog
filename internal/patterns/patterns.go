@@ -73,8 +73,8 @@ var Kinds = [kinds]About{
 	Quiet: {"quiet", 6, "a host that's usually busy in an hour and got next to nothing: it may be down, or" +
 		" unreachable"},
 	ScanTool: {"scan tool", 8, "the agent is that of a program made to look for weak spots"},
-	ManyAgents: {"many agents", 5, "one address with many different agents and few requests with each: an agent" +
-		" that's made up anew each time; a large office or a proxy can look the same"},
+	ManyAgents: {"many agents", 5, "one address with many different agents in one hour, its busiest, and few" +
+		" requests with each: an agent that's made up anew each time; a large office or a proxy can look the same"},
 	OddMethod:   {"odd method", 5, "a method that sites rarely use, such as CONNECT, PROPFIND or TRACE"},
 	LongURLs:    {"long URLs", 5, "URLs of more than 1,024 characters: often an attempt to overflow or to inject"},
 	UnknownHost: {"unknown host", 4, "requests that matched no route: a bare address or a name that isn't served here"},
@@ -124,7 +124,9 @@ const (
 	// addresses of a network with tens of attack paths each are one scanner, not two that happen to be neighbours.
 	// Visitors don't ask for those, so two is enough there; for the rest it stays Together.
 	TogetherAttacks = 2
-	// Many agents: this many different ones from one address, with on average at most this many requests each.
+	// Many agents: this many different ones from one address in an hour (its busiest: the hour with the most),
+	// with on average at most this many requests each in it. Agents that are made up anew come by the tens in
+	// seconds to minutes; a proxy's, a link preview's or a carrier's address has as many over days.
 	AgentCount     = 10
 	AgentRequests  = 5
 	LongRequests   = 3  // this many very long URLs from one client
@@ -222,7 +224,7 @@ type client struct {
 	first, last int64
 	pending     bool // its last request was a login that got a 200: failed, unless something else follows
 	home        bool
-	changing    bool // its different agents are counted
+	window      uint32 // its place in secondRound.windows, from 1, when its different agents are counted
 }
 
 // agents is a group of requests by their agent: one crawler, one library, the old browsers.
@@ -256,16 +258,17 @@ func (f *few) add(r *logs.Request) {
 type actor struct {
 	together    // its network, when it's one
 	members     []*client
-	paths       int    // different paths
-	missPaths   int    // different ones of those that weren't there: no route, 404 or 410
-	attackPaths int    // different ones of those that are hits
-	agents      int    // different agents, for one client that changes them
-	hits        int    // requests for attack paths, and for probe paths that missed and count: see hit
-	refused     [3]int // its requests that got a 403, a 429 or a 444
-	served      int    // requests for attack paths answered with a 2xx, by a host that doesn't answer everything
-	days        int    // the days, of the clock here, that it was seen on
-	dayEnd      int64  // the end of the last of those days
-	measured    bool   // only measured, for --measure: see suspects
+	paths       int          // different paths
+	missPaths   int          // different ones of those that weren't there: no route, 404 or 410
+	attackPaths int          // different ones of those that are hits
+	agents      int          // different agents in its busiest hour, for one client that changes them
+	agentHour   *agentWindow // where its agents are counted, for one client that changes them
+	hits        int          // requests for attack paths, and for probe paths that missed and count: see hit
+	refused     [3]int       // its requests that got a 403, a 429 or a 444
+	served      int          // requests for attack paths answered with a 2xx, by a host that doesn't answer everything
+	days        int          // the days, of the clock here, that it was seen on
+	dayEnd      int64        // the end of the last of those days
+	measured    bool         // only measured, for --measure: see suspects
 }
 
 // answers is what a host answered to attack and probe paths: what software it has, and whether it answers

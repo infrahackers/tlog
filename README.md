@@ -490,7 +490,7 @@ The weight is what the score starts from; see [The score](#the-score).
 | scraper | 7 | A client that reads 100 or more different pages at a steady pace, without assets and mostly without a referrer. |
 | burst | 6 | A client or network with 60 or more requests in one minute, far above its usual. |
 | quiet | 6 | A host that got a tenth or less of what is usual for it in an hour. |
-| many agents | 5 | One address with 10 or more different agents, and on average at most 5 requests with each. |
+| many agents | 5 | One address with 10 or more different agents in one hour, and on average at most 5 requests with each in it. |
 | odd method | 5 | A method that sites rarely use, such as CONNECT, PROPFIND or TRACE. |
 | long URLs | 5 | 3 or more URLs of more than 1,024 characters from one client. |
 | unknown host | 4 | Requests that matched no route. Who is the name that was asked for most. |
@@ -571,6 +571,12 @@ The details per kind:
 - **burst.** 60 or more requests in one minute, and 10 times the client's average in its other minutes; it needs 5
   other minutes. A client that is only there for a moment is compared with the others: 20 times the busiest minute
   of the client in the middle, when there are 20 clients with 10 requests or more.
+- **many agents.** An agent that's made up anew for each request comes by the tens in seconds to minutes; the
+  address of a proxy, a link preview fetcher or a carrier's NAT has as many over days. So the agents are counted
+  per hour: in the hour with the most of them (from any minute on, not a clock hour), with the requests of that
+  hour. A client that was there for less than an hour says how long (`90 different agents in 141 requests, in 11
+  min`); one that was there longer says that it's its busiest hour (`… in its busiest hour (11 min), of 2,090
+  requests in 22 h`), and Enter shows that hour, with `since:` and `until:`.
 - **crawlers and bots.** Counted per name, over all their addresses. The known names are in a list; see below.
 
 **Networks.** When 3 or more addresses of one network (a /24, or a /48 for IPv6) each scan or try logins, the
@@ -633,7 +639,7 @@ that seems to answer everything with a 2xx (see scanner). The score ranks the fi
 "How much" is: for a scanner its 4xx (but 401, 407, 408, 429 and 499) and no-route requests, plus three for each
 request for an attack path or a probe path that counts; the failed logins; the pages of a scraper; the requests in a
 burst's minute or an overloaded hour (or its 5xx or slow answers); the requests a quiet host is short of; the
-different agents of many agents; the requests of the others.
+different agents of many agents in their busiest hour; the requests of the others.
 
 ### Rules of thumb
 

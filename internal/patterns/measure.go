@@ -158,9 +158,9 @@ var knobs = func() (k [knobCount]knob) {
 		"networks", false, func(l *limits) *int { return &l.together }, "findings about networks", networkFindings)
 	whole(kTogetherAttacks, "TogetherAttacks", "networks (/24, /48) by how many of their addresses ask for attack paths, of those that may scan",
 		"networks", false, func(l *limits) *int { return &l.togetherAttacks }, "findings about networks", networkFindings)
-	whole(kAgentCount, "AgentCount", "many agents: different agents of one address, with at most AgentRequests requests each",
+	whole(kAgentCount, "AgentCount", "many agents: different agents of one address in its busiest hour, with at most AgentRequests requests each",
 		clients, false, func(l *limits) *int { return &l.agentCount }, "findings", ofKind(ManyAgents))
-	ratio(kAgentRequests, "AgentRequests", "many agents: requests per agent, of who has AgentCount agents",
+	ratio(kAgentRequests, "AgentRequests", "many agents: requests per agent in its busiest hour, of who has AgentCount agents in it",
 		clients, false, true, false, func(l *limits) *float64 { return &l.agentRequests }, "findings", ofKind(ManyAgents))
 	whole(kLongRequests, "LongRequests", "long URLs: URLs of more than 1,024 characters, of each client that has one",
 		clients, false, func(l *limits) *int { return &l.longRequests }, "findings", ofKind(LongURLs))

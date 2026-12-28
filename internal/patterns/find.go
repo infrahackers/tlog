@@ -84,7 +84,7 @@ func (j *judge) judge(lim *limits, obs *observer) (found []Finding, ok bool) {
 	sec := j.seconds[key]
 	if sec == nil {
 		for i := range f.clients {
-			f.clients[i].actor, f.clients[i].changing = 0, false
+			f.clients[i].actor, f.clients[i].window = 0, 0
 		}
 		sec = &seconds{}
 		var measured []uint32
@@ -433,9 +433,9 @@ func attacksOf(c *client) uint32  { return c.attacks }
 // those that have enough requests to be a scanner, and the different agents of the clients that change theirs a
 // lot.
 type secondRound struct {
-	counted                                     []*actor  // who may scan; its clients' actor is its place in it, from 1
-	changing                                    []*actor  // one client each, that's changing
-	actorPaths, hitPaths, missPaths, agentPairs pairs.Set // who and what, each once
+	counted                         []*actor  // who may scan; its clients' actor is its place in it, from 1
+	changing                        []*actor  // one client each, that's changing; its window is its place in it, from 1
+	actorPaths, hitPaths, missPaths pairs.Set // who and what, each once
 }
 
 // secondRound picks who it counts: who the limits pick, or when it's loose all who may scan and who changed
@@ -453,8 +453,8 @@ func (f *firstRound) secondRound(actors []*actor) *secondRound {
 	for i := range f.clients {
 		if c := &f.clients[i]; !c.home && (f.picksAgents(c) || f.loose && c.agentChange >= looseChanges &&
 			bits.OnesCount64(c.agentBits) >= 2) {
-			s.changing = append(s.changing, &actor{members: []*client{c}})
-			c.changing = true
+			s.changing = append(s.changing, &actor{members: []*client{c}, agentHour: &agentWindow{}})
+			c.window = uint32(len(s.changing))
 		}
 	}
 	return s
@@ -472,10 +472,10 @@ func (f *firstRound) picks(a *actor) bool {
 
 // picksAgents reports whether a client's agents are counted: when it can have enough of them. It has at most as
 // many as it changed agent, and at least as many as it has bits. A few fewer bits will do, as two agents can
-// share one.
+// share one. Its requests per agent aren't asked here: they're those of its busiest hour, and that can have far
+// fewer than all of its requests.
 func (f *firstRound) picksAgents(c *client) bool {
-	return c.agentChange >= uint32(f.lim.agentCount) && float64(c.requests) <= f.lim.agentRequests*float64(c.agentChange) &&
-		bits.OnesCount64(c.agentBits) >= f.lim.agentCount*6/10
+	return c.agentChange >= uint32(f.lim.agentCount) && bits.OnesCount64(c.agentBits) >= f.lim.agentCount*6/10
 }
 
 // run goes through the requests, when there's anyone to count; false when p said not to go on.
@@ -495,11 +495,10 @@ func (s *secondRound) run(f *firstRound, view []uint32, p *progress) bool {
 	s.actorPaths.Each(func(a uint32, n int) { s.counted[a-1].paths = n })
 	s.hitPaths.Each(func(a uint32, n int) { s.counted[a-1].attackPaths = n })
 	s.missPaths.Each(func(a uint32, n int) { s.counted[a-1].missPaths = n })
-	byClient := map[uint32]*actor{}
 	for _, a := range s.changing {
-		byClient[f.index[a.members[0].id]] = a
+		a.agents = a.agentHour.most
+		a.agentHour.times, a.agentHour.agents, a.agentHour.count = nil, nil, nil
 	}
-	s.agentPairs.Each(func(client uint32, n int) { byClient[client].agents = n })
 	return true
 }
 
@@ -529,8 +528,8 @@ func (s *secondRound) add(f *firstRound, r *logs.Request) {
 			a.refused[i]++
 		}
 	}
-	if c.changing {
-		s.agentPairs.Add(f.index[r.Client], r.Agent)
+	if c.window != 0 {
+		s.changing[c.window-1].agentHour.add(r.Time(), r.Agent)
 	}
 }
 
@@ -713,30 +712,47 @@ func (f *firstRound) logins(logins []*actor) (found []Finding) {
 	return found
 }
 
-// manyAgents are the findings of clients with many different agents.
+// manyAgents are the findings of clients with many different agents in one hour: their busiest one.
 func (f *firstRound) manyAgents(changing []*actor) (found []Finding) {
 	for _, a := range changing {
-		c := a.members[0]
-		perAgent := float64(c.requests) / float64(max(a.agents, 1))
+		c, w := a.members[0], a.agentHour
+		perAgent := float64(w.requests) / float64(max(a.agents, 1))
 		if perAgent <= f.lim.agentRequests {
 			f.obs.add(kAgentCount, float64(a.agents), false)
 		}
 		if a.agents >= f.lim.agentCount {
 			f.obs.add(kAgentRequests, perAgent, false)
 		}
-		if a.agents < f.lim.agentCount || float64(c.requests) > f.lim.agentRequests*float64(a.agents) || !f.picksAgents(c) {
+		if a.agents < f.lim.agentCount || float64(w.requests) > f.lim.agentRequests*float64(a.agents) || !f.picksAgents(c) {
 			continue
 		}
 		name, word := f.who(a)
+		reason := fmt.Sprintf("%s different agents in %s", format.Comma(a.agents), format.Plural(w.requests, "request"))
+		filterWords := word
+		if time.Duration(c.last-c.first) < time.Hour {
+			reason += ", in " + Took(c.last-c.first) // all it did
+		} else {
+			// Its busiest hour, which Enter shows: from its first minute to the end of its last.
+			from := w.first / minute * minute
+			reason += fmt.Sprintf(" in its busiest hour (%s), of %s %s", Took(w.last-w.first), format.Plural(int(c.requests), "request"),
+				when(c.first, c.last, clockDays(c.first, c.last)))
+			filterWords = filter.Join(append([]string{word}, span(from, (w.last/minute+1)*minute-from)...))
+		}
 		found = append(found, Finding{
-			Kind: ManyAgents, Who: name, Country: f.country(a.members), Provider: f.provider(a.members),
-			Reason: fmt.Sprintf("%s different agents in %s, in %s", format.Comma(a.agents), format.Plural(int(c.requests), "request"),
-				Took(c.last-c.first)),
-			Score: score(ManyAgents, a.agents, false), Requests: int(c.requests), Addresses: 1, First: c.first,
-			Last: c.last, Filter: word, src: f.source(a.members),
+			Kind: ManyAgents, Who: name, Country: f.country(a.members), Provider: f.provider(a.members), Reason: reason,
+			Score: score(ManyAgents, a.agents, false), Requests: w.requests, Addresses: 1, First: w.first,
+			Last: w.last, Filter: filterWords, src: f.source(a.members),
 		})
 	}
 	return found
+}
+
+// clockDays counts the days of the clock here from first to last, both in it.
+func clockDays(first, last int64) int {
+	y, m, d := time.Unix(0, first).Date()
+	start := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	y, m, d = time.Unix(0, last).Date()
+	return int(math.Round(time.Date(y, m, d, 0, 0, 0, 0, time.Local).Sub(start).Hours()/24)) + 1
 }
 
 // findings are what the first round finds by itself: long URLs, the agents, odd methods, and requests for hosts
