@@ -663,13 +663,14 @@ overload to find, and `since:3d` does. Hours are those of the clock in UTC, show
 ### The score
 
 The score is the weight of the kind, times one more than the base-10 logarithm of how much there is of it. So ten
-times as much adds the weight once more. A network scores a fifth more. A scanner that got a 2xx for an attack path
+times as much adds the weight once more. A network scores a fifth more, and so does a provider's campaign. A scanner that got a 2xx for an attack path
 scores three times as much, and says so ("1 answered with a 2xx"): it may have got what it was after. Not on a host
 that seems to answer everything with a 2xx (see scanner). The score ranks the findings, and means nothing else.
 
 "How much" is: for a scanner its 4xx (but 401, 407, 408, 429 and 499) and no-route requests, plus three for each
 request for an attack path or a probe path that counts; the failed logins; the pages of a scraper; the requests in a
-burst's minute or an overloaded hour (or its 5xx or slow answers); the requests a quiet host is short of; the
+burst's minute (for a network or a provider: of all its addresses together) or an overloaded hour (or its 5xx or
+slow answers); the requests a quiet host is short of; the
 different agents of many agents in their busiest hour; the requests of the others.
 
 ### Rules of thumb
@@ -981,6 +982,10 @@ tlog help [filter]                    the short help, or the filter words
 | `-` | Standard input: `zcat access.log-*.gz \| tlog -`. |
 | nothing, with `TLOG_LOGS` set | That folder, or that file with its rotated copies. |
 | nothing | The first of these that exists: `/var/log/traefik` (a folder), then `/var/log/nginx/combined.json` (a file, with its rotated copies). |
+
+For nginx, tlog looks for `combined.json`, a log in JSON (see [Log formats](#log-formats)), not for nginx's standard
+`access.log`: that one is in the text format `combined`, which tlog doesn't read. Give another JSON log by name or
+with `TLOG_LOGS`.
 
 Rotated files are named with a date (`access.log-20261222`, logrotate's `dateext`) or a number (`access.log.1`,
 Debian's default), with or without `.gz`.
@@ -1327,7 +1332,9 @@ Each line is read on its own, so one run can mix both formats.
 - the headers `User-Agent` and `Referer`, as `request_User-Agent` and `request_Referer`. Traefik drops headers
   unless you tell it to keep them: set `accessLog.fields.headers.names` to `keep` for these two.
 
-**nginx**, with a `log_format ... escape=json` that has these fields:
+**nginx**, with a `log_format ... escape=json` that has these fields. nginx's standard `access.log` is text, not
+JSON, so it isn't read; without a file named, tlog looks for `/var/log/nginx/combined.json` (see
+[Which log is read](#which-log-is-read)).
 
 - `time` (`$time_iso8601`), `srcip`, `host`, `method`, `uri` and `args`, `status`, `bytes`, `request_time`, `referer`
   and `user_agent`. Numbers may be strings or numbers;
