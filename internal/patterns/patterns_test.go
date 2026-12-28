@@ -409,6 +409,20 @@ func TestTogether(t *testing.T) {
 	if got := find(Scanner, records...); len(got) != 1 || got[0].Country != "" {
 		t.Errorf("two countries: %+v", got)
 	}
+	// With an ASN database the same for the provider, which the why ends with; the rest stays as it was.
+	plain := find(Scanner, records...)
+	for i := range records {
+		records[i].ASN = "AS64496 Example Networks"
+	}
+	got = find(Scanner, records...)
+	if len(got) != 1 || got[0].Provider != "AS64496 Example Networks" || got[0].Why() != got[0].Reason+" · AS64496 Example Networks" ||
+		got[0].Score != plain[0].Score || got[0].Reason != plain[0].Reason || got[0].Who != plain[0].Who {
+		t.Errorf("one provider: %+v", got)
+	}
+	records[2].ASN = "AS64497"
+	if got := find(Scanner, records...); len(got) != 1 || got[0].Provider != "" || got[0].Why() != got[0].Reason {
+		t.Errorf("two providers: %+v", got)
+	}
 }
 
 func TestLogins(t *testing.T) {

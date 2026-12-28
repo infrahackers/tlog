@@ -13,7 +13,7 @@ import (
 type Counter struct {
 	mu      sync.Mutex
 	by      string // the field to group by; "" for a summary
-	country func(string) string
+	lookup  func(string) string
 	tally   *tally
 	grouper *grouper
 }
@@ -23,10 +23,10 @@ func CountSummary() *Counter {
 	return &Counter{tally: newTally()}
 }
 
-// CountGroups is a Counter for GroupBy, by a field that ParseField takes. country gives the code of a client's
-// country, as the log is read with; for the field country only.
-func CountGroups(by string, country func(client string) string) *Counter {
-	return &Counter{by: by, country: country}
+// CountGroups is a Counter for GroupBy, by a field that ParseField takes. lookup gives, as the log is read with,
+// the code of a client's country for the field country, or its provider for the field asn; for those only.
+func CountGroups(by string, lookup func(client string) string) *Counter {
+	return &Counter{by: by, lookup: lookup}
 }
 
 // Count is for logs.Options.Count.
@@ -38,7 +38,7 @@ func (c *Counter) Count(log *logs.Log, requests []logs.Request) {
 	size += size / 4
 	if c.by != "" {
 		if c.grouper == nil {
-			c.grouper = newGrouper(log, c.by, c.country)
+			c.grouper = newGrouper(log, c.by, c.lookup)
 			c.grouper.whole = true
 		}
 		if len(c.grouper.byText) < log.Strings.Len() {

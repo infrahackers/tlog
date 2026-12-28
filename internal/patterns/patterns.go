@@ -143,6 +143,7 @@ type Finding struct {
 	Kind      Kind
 	Who       string  // a client, a network, a crawler's name, a method or a host
 	Country   string  // of a client, or of a network whose addresses share it; "" otherwise and without a database
+	Provider  string  // the same for its provider, as "AS64496 Example Networks"; "" without an ASN database
 	Reason    string  // in numbers
 	Score     float64 // see score
 	Requests  int     // how many requests it's about
@@ -153,6 +154,14 @@ type Finding struct {
 	// Small is a small scanner, or the one line for many of them: what kind:small-scans asks for. The one line's
 	// Filter is that word, as no filter can name thousands of addresses.
 	Small bool
+}
+
+// Why is the reason, with the provider after it when there's one: where it comes from helps to judge it.
+func (f *Finding) Why() string {
+	if f.Provider == "" {
+		return f.Reason
+	}
+	return f.Reason + " · " + f.Provider
 }
 
 // Names are the names that kind: words can choose a finding by: its kind's, and for a small scanner that of the

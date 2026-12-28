@@ -372,6 +372,9 @@ type Options struct {
 	// Country gives the code of the country of a client, "" for none; nil when there's no country database. It's
 	// called once for each different client.
 	Country func(client string) string
+	// ASN gives the provider of a client, as "AS64496 Example Networks", "" for none; nil when there's no ASN
+	// database. It's called once for each different client, as Country.
+	ASN     func(client string) string
 	Context context.Context // to stop reading; nil for none
 	// Over, when not nil, is asked as often as Progress is told, and each time another checkEvery bytes were
 	// read, whether reading takes more memory than it may. When it does, nothing more is read while Ask decides
@@ -659,7 +662,7 @@ func Read(inputs []Input, stdin io.Reader, options Options) (*Log, error) {
 		log.take(&s.list)
 	}
 	log.order(0)
-	log.countryOf = options.Country
+	log.country.of, log.asn.of = options.Country, options.ASN
 	log.locate(0)
 	if log.Stopped {
 		log.Notes = append(log.Notes, "reading was stopped at the memory limit: this is not the whole log")

@@ -86,7 +86,7 @@ func (m *Model) patternsView() []string {
 		f := m.found[i]
 		values := map[string]string{
 			"Score": fmt.Sprintf("%.1f", f.Score), scoreBar: shareBar(int(f.Score*10), int(top*10), scoreWidth), "Kind": f.Kind.String(),
-			"Who": Clean(f.Who), countryColumn: Clean(f.Country), "Last": time.Unix(0, f.Last).Format("01-02 15:04"), "Why": Clean(f.Reason),
+			"Who": Clean(f.Who), countryColumn: Clean(f.Country), "Last": time.Unix(0, f.Last).Format("01-02 15:04"), "Why": Clean(f.Why()),
 		}
 		// The kind in its colour, and the bar of the score in it too; on the row with the cursor reversed, as the
 		// rest of that row is.
@@ -138,7 +138,7 @@ func (m *Model) patternsView() []string {
 		// The finding with the cursor in full, under a line: its Why as far as it takes.
 		f := m.found[min(m.foundList.cursor, len(m.found)-1)]
 		lines = append(lines, muted.Render(" "+strings.Repeat("─", max(m.width-2, 0))))
-		text := wrap(Clean(f.Kind.String()+" · "+f.Who+" · "+f.Reason), max(m.width-2, 20))
+		text := wrap(Clean(f.Kind.String()+" · "+f.Who+" · "+f.Why()), max(m.width-2, 20))
 		for i := range whole - 1 {
 			line := ""
 			if i < len(text) {
@@ -197,7 +197,7 @@ func (m *Model) foundWhole() int {
 	columns := m.foundColumns()
 	why := columns[len(columns)-1].width
 	for _, f := range m.found {
-		if len([]rune(Clean(f.Reason))) > why {
+		if len([]rune(Clean(f.Why()))) > why {
 			return 3 // the line, and two of text
 		}
 	}

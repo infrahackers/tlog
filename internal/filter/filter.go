@@ -26,6 +26,10 @@ const Help = `The filter: words that all have to match a request.
     client:203.0.113.7  client:203.0.113.0/24  client:home   an address, a network, or the home addresses
     country:NL  country:NL,DE  country:none                  the client's country, or none for an address without
                                                              one; needs a country database (tlog help)
+    asn:64496  asn:AS64496,AS64497  asn:"*example*"  asn:none
+                                                             the client's provider: its AS number, or its
+                                                             organisation with wildcards, ignoring case; none
+                                                             for an address without one; needs an ASN database
     ua:bot  ua:~^python                                      in the user agent, ignoring case; ~ for a regex
     ref:search                                               in the referrer, ignoring case
     slow:1s  slow:250ms                                      took at least this long
@@ -81,6 +85,7 @@ type Filter struct {
 	Text         string
 	Since, Until int64
 	Countries    bool     // it asks for countries, which takes a country database
+	Providers    bool     // it asks for providers (asn:), which takes an ASN database
 	written      []string // the words of Text, as Split gives them
 	words        []rule
 	kinds        []kindWord
@@ -277,15 +282,20 @@ func (a *answers) is(id uint32, match func(string) bool, table *logs.Table) bool
 // Reading gives what logs.Read asks to keep only the requests that match the filter's words while it reads, so
 // that the others take no memory: for each reader a question of its own. The words about times aren't in it:
 // Read has those itself. Nor are the kind: words, which aren't about requests. country gives the country of a
-// client, as the log is read with; nil without a country database.
+// client, as the log is read with; nil without a country database. asn gives the provider of a client in the
+// same way.
 //
 // It's nil when the filter has no words to ask.
-func (f *Filter) Reading(country func(client string) string) func() func(*logs.Line) bool {
+func (f *Filter) Reading(country, asn func(client string) string) func() func(*logs.Line) bool {
 	if len(f.words) == 0 {
 		return nil
 	}
+	none := func(string) string { return "" }
 	if country == nil {
-		country = func(string) string { return "" }
+		country = none
+	}
+	if asn == nil {
+		asn = none
 	}
 	return func() func(*logs.Line) bool {
 		// What a reader found out about the texts it saw last: the answer for a text is the same each time.
@@ -294,8 +304,11 @@ func (f *Filter) Reading(country func(client string) string) func() func(*logs.L
 			asked[i] = make([]seen, len(w.texts))
 			for j, l := range w.texts {
 				asked[i][j] = seen{seed: maphash.MakeSeed(), match: l.match}
-				if len(l.fields) == 1 && l.fields[0] == logs.Country {
+				switch {
+				case len(l.fields) == 1 && l.fields[0] == logs.Country:
 					asked[i][j].match = func(client string) bool { return l.match(country(client)) }
+				case len(l.fields) == 1 && l.fields[0] == logs.ASN:
+					asked[i][j].match = func(client string) bool { return l.match(asn(client)) }
 				}
 			}
 		}
@@ -309,7 +322,7 @@ func (f *Filter) Reading(country func(client string) string) func() func(*logs.L
 				looks:
 					for j := range w.texts {
 						for _, field := range w.texts[j].fields {
-							if field == logs.Country {
+							if field == logs.Country || field == logs.ASN {
 								field = logs.Client // asked of the client: see above
 							}
 							if asked[i][j].is(line.Text(field)) {
@@ -396,6 +409,9 @@ func (f *Filter) Within(readingWords string) bool {
 
 // NoCountries is why a filter or a field that asks for countries can't be used without a country database.
 const NoCountries = "needs a country database: give one with --geoip FILE or TLOG_GEOIP (tlog help)"
+
+// NoProviders is NoCountries for the providers, and the ASN database.
+const NoProviders = "needs an ASN database: give one with --asn FILE or TLOG_ASN (tlog help)"
 
 // Error is a filter that can't be used, with why.
 type Error struct{ Message string }
@@ -689,6 +705,45 @@ func countryTest(value string) (rule, error) {
 	return texts(func(code string) bool { return wanted[code] }, logs.Country), nil
 }
 
+// asnTest matches providers, as geo.Provider writes them: by their number (64496 or AS64496), or by their
+// organisation with wildcards, ignoring case; none for a client without one. Commas: any of them.
+func asnTest(value string) (rule, error) {
+	numbers := map[uint64]bool{}
+	var names []*regexp.Regexp
+	none := false
+	for part := range strings.SplitSeq(value, ",") {
+		part = strings.TrimSpace(part)
+		digits := part
+		if len(part) > 2 && strings.EqualFold(part[:2], "AS") {
+			digits = part[2:]
+		}
+		switch n, err := strconv.ParseUint(digits, 10, 32); {
+		case part == "":
+			return rule{}, errorf("asn: needs a value: a number such as AS64496, an organisation, or none")
+		case strings.EqualFold(part, "none"):
+			none = true
+		case err == nil && n > 0:
+			numbers[n] = true
+		default:
+			re, err := Wildcard(part, true)
+			if err != nil {
+				return rule{}, errorf("asn: %q is not a pattern", part)
+			}
+			names = append(names, re)
+		}
+	}
+	return texts(func(provider string) bool {
+		if provider == "" {
+			return none
+		}
+		if numbers[geo.ProviderNumber(provider)] {
+			return true
+		}
+		name := geo.ProviderName(provider)
+		return slices.ContainsFunc(names, func(re *regexp.Regexp) bool { return re.MatchString(name) })
+	}, logs.ASN), nil
+}
+
 var fields = map[string]logs.Field{
 	"host": logs.Host, "path": logs.Path, "method": logs.Method, "route": logs.Router, "ua": logs.Agent,
 	"ref": logs.Referrer,
@@ -696,7 +751,7 @@ var fields = map[string]logs.Field{
 
 var keys = map[string]bool{
 	"status": true, "host": true, "path": true, "method": true, "route": true, "client": true, "ua": true,
-	"ref": true, "slow": true, "since": true, "until": true, "country": true, "kind": true,
+	"ref": true, "slow": true, "since": true, "until": true, "country": true, "asn": true, "kind": true,
 }
 
 func test(key, value string, home []netip.Prefix) (rule, error) {
@@ -716,6 +771,8 @@ func test(key, value string, home []netip.Prefix) (rule, error) {
 		return clientTest(value, home)
 	case "country":
 		return countryTest(value)
+	case "asn":
+		return asnTest(value)
 	case "ua", "ref":
 		return containsTest(fields[key], value)
 	default: // slow
@@ -776,6 +833,7 @@ func Parse(text string, now time.Time, home []netip.Prefix) (*Filter, error) {
 				return nil, err
 			}
 			result.Countries = result.Countries || key == "country"
+			result.Providers = result.Providers || key == "asn"
 		}
 		t.negate = negate
 		result.words = append(result.words, t)

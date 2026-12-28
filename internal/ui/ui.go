@@ -53,8 +53,10 @@ type Config struct {
 	Home   []netip.Prefix
 	Name   string
 	Filter string
-	// Countries is the country database, nil for none; Notice is something to say about it at the start.
+	// Countries is the country database, nil for none; Providers the ASN database, nil for none. Notice is
+	// something to say about them at the start.
 	Countries *geo.Countries
+	Providers *geo.Providers
 	Notice    string
 	// Memory is how much memory may be used before the browser asks; no Bytes for no limit.
 	Memory memory.Limit
@@ -318,11 +320,15 @@ func (m *Model) parse() (*filter.Filter, error) {
 	return chosen, err
 }
 
-// filterOf reads a filter text; one that asks for countries can't be used without a country database.
+// filterOf reads a filter text; one that asks for countries can't be used without a country database, nor one
+// that asks for providers without an ASN database.
 func (m *Model) filterOf(text string) (*filter.Filter, error) {
 	chosen, err := filter.Parse(text, m.now(), m.cfg.Home)
 	if err == nil && chosen.Countries && m.cfg.Countries == nil {
 		return nil, &filter.Error{Message: "country: " + filter.NoCountries}
+	}
+	if err == nil && chosen.Providers && m.cfg.Providers == nil {
+		return nil, &filter.Error{Message: "asn: " + filter.NoProviders}
 	}
 	return chosen, err
 }
@@ -344,14 +350,17 @@ func (m *Model) load() tea.Cmd {
 	m.groups, m.groupCount, m.groupsGen = nil, 0, -1
 	m.unadded = nil
 	m.loadSince, m.loadKept = 0, ""
-	var country func(string) string
+	var country, asn func(string) string
 	if m.cfg.Countries != nil {
 		country = m.cfg.Countries.Of
+	}
+	if m.cfg.Providers != nil {
+		asn = m.cfg.Providers.Of
 	}
 	var keep func() func(*logs.Line) bool
 	if chosen, err := m.parse(); err == nil {
 		// What the filter leaves out isn't kept while reading: a filter that asks less reads again.
-		m.loadSince, m.loadKept, keep = chosen.Since, chosen.ReadingWords(), chosen.Reading(country)
+		m.loadSince, m.loadKept, keep = chosen.Since, chosen.ReadingWords(), chosen.Reading(country, asn)
 	}
 	since, kept := m.loadSince, m.loadKept
 	m.ask, m.unlimited = nil, false
@@ -375,7 +384,7 @@ func (m *Model) load() tea.Cmd {
 		if !watch.before(inputs, since, cache) {
 			return // another round reads less, or tlog ends
 		}
-		options := logs.Options{Since: since, Keep: keep, Kept: kept, Context: ctx, Country: country, Cache: cache,
+		options := logs.Options{Since: since, Keep: keep, Kept: kept, Context: ctx, Country: country, ASN: asn, Cache: cache,
 			NoQueryString: noQuery, KeepInput: true, Progress: func(p logs.Progress) {
 				select {
 				case ch <- progressMsg{id, Reading(p), ReadShare(p)}:
@@ -885,7 +894,8 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		if m.tab == tabGroups {
 			m.groupField = (m.groupField + 1) % len(summary.Fields)
 			for summary.Fields[m.groupField] == "route" && !m.routes() ||
-				summary.Fields[m.groupField] == "country" && m.cfg.Countries == nil {
+				summary.Fields[m.groupField] == "country" && m.cfg.Countries == nil ||
+				summary.Fields[m.groupField] == "asn" && m.cfg.Providers == nil {
 				m.groupField = (m.groupField + 1) % len(summary.Fields)
 			}
 			m.groupList = list{}

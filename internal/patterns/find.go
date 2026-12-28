@@ -40,7 +40,7 @@ func findAll(log *logs.Log, view []uint32, isHome func(string) bool, p *progress
 	found = append(found, f.findings()...)
 
 	// What takes knowing what's usual: scrapers, bursts, and hosts that are overloaded or quiet.
-	found = append(found, baselines(log, view, f.index, f.clients, f.paths, f.methods, f.ranges, f.country, p)...)
+	found = append(found, baselines(log, view, f.index, f.clients, f.paths, f.methods, f.ranges, f.country, f.provider, p)...)
 	if p.halted() {
 		return nil, false
 	}
@@ -292,13 +292,26 @@ func (f *firstRound) country(members []*client) string {
 	if !f.log.Countries() {
 		return ""
 	}
-	code := f.log.CountryOf(members[0].id)
+	return f.shared(members, f.log.CountryOf)
+}
+
+// provider is the provider of clients ("AS64496 Example Networks"), when they have the same one; "" otherwise.
+func (f *firstRound) provider(members []*client) string {
+	if !f.log.Providers() {
+		return ""
+	}
+	return f.shared(members, f.log.ASNOf)
+}
+
+// shared is the text of what clients have the same of; "" when they differ.
+func (f *firstRound) shared(members []*client, of func(client uint32) uint32) string {
+	id := of(members[0].id)
 	for _, m := range members[1:] {
-		if f.log.CountryOf(m.id) != code {
+		if of(m.id) != id {
 			return ""
 		}
 	}
-	return f.table.Text(code)
+	return f.table.Text(id)
 }
 
 // who names an actor, with the filter word for it.
@@ -461,7 +474,7 @@ func (f *firstRound) scanners(counted []*actor, unfold bool) (found []Finding) {
 			s = math.Round(s*ServedBonus*10) / 10
 		}
 		finding := Finding{
-			Kind: Scanner, Who: name, Country: f.country(a.members), Reason: reason + ", " + when(first, last, a.days),
+			Kind: Scanner, Who: name, Country: f.country(a.members), Provider: f.provider(a.members), Reason: reason + ", " + when(first, last, a.days),
 			Score: s, Requests: all, Addresses: len(a.members),
 			First: first, Last: last, Filter: word,
 		}
@@ -517,7 +530,7 @@ func (f *firstRound) logins(logins []*actor) (found []Finding) {
 		first, last := spanOf(a)
 		name, word := f.who(a)
 		found = append(found, Finding{
-			Kind: Logins, Who: name, Country: f.country(a.members),
+			Kind: Logins, Who: name, Country: f.country(a.members), Provider: f.provider(a.members),
 			Reason: fmt.Sprintf("%s%s to a login page, %s failed, in %s", a.acting(), format.Plural(posts, "POST"), format.Comma(failed),
 				Took(last-first)),
 			Score: score(Logins, failed, a.name != ""), Requests: posts, Addresses: len(a.members),
@@ -536,7 +549,7 @@ func (f *firstRound) manyAgents(changing []*actor) (found []Finding) {
 		}
 		name, word := f.who(a)
 		found = append(found, Finding{
-			Kind: ManyAgents, Who: name, Country: f.country(a.members),
+			Kind: ManyAgents, Who: name, Country: f.country(a.members), Provider: f.provider(a.members),
 			Reason: fmt.Sprintf("%s different agents in %s, in %s", format.Comma(a.agents), format.Plural(int(c.requests), "request"),
 				Took(c.last-c.first)),
 			Score: score(ManyAgents, a.agents, false), Requests: int(c.requests), Addresses: 1, First: c.first,
@@ -557,7 +570,7 @@ func (f *firstRound) findings() (found []Finding) {
 		}
 		name, word := f.who(&actor{members: []*client{c}})
 		found = append(found, Finding{
-			Kind: LongURLs, Who: name, Country: f.country([]*client{c}),
+			Kind: LongURLs, Who: name, Country: f.country([]*client{c}), Provider: f.provider([]*client{c}),
 			Reason: fmt.Sprintf("%s URLs of more than %s characters, in %s", format.Comma(int(c.long)), format.Comma(LongPath),
 				format.Plural(int(c.requests), "request")),
 			Score: score(LongURLs, int(c.long), false), Requests: int(c.long), Addresses: 1, First: c.first, Last: c.last,

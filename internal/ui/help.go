@@ -56,6 +56,10 @@ func (m *Model) helpLines() (lines []string, kinds int) {
 	}
 	title("The cache")
 	row("--no-cache", m.cacheHelp())
+	title("Countries and providers")
+	row("--geoip", m.databaseHelp(m.cfg.Countries != nil, "country", "the CC column, country:NL, Group by country"))
+	row("--asn", m.databaseHelp(m.cfg.Providers != nil, "ASN", "the provider in the details and a finding's why, asn:64496, "+
+		"asn:\"*example*\", Group by provider"))
 
 	// What a colour or a mark means: each with its example, drawn as it is in the lists.
 	title("Colours and marks")
@@ -117,6 +121,14 @@ func (m *Model) helpLines() (lines []string, kinds int) {
 		add(muted.Render(line))
 	}
 	return lines, kinds
+}
+
+// databaseHelp says what a database gives, and whether it's there: the option names it.
+func (m *Model) databaseHelp(there bool, name, gives string) string {
+	if there {
+		return "the " + name + " database: " + gives + "."
+	}
+	return "no " + name + " database, which gives " + gives + "."
 }
 
 // cacheHelp says where the cache is, and how to do without it.

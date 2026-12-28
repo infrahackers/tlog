@@ -230,3 +230,13 @@ func Country(code, name string) map[string]any {
 	}
 	return map[string]any{"country": country, "continent": map[string]any{"code": "XX"}}
 }
+
+// ASN is a record as an ASN database has it: the number of the autonomous system, and its organisation when name
+// isn't "". DB-IP's and others' have the number as a uint32.
+func ASN(number uint32, name string) map[string]any {
+	record := map[string]any{"autonomous_system_number": number}
+	if name != "" {
+		record["autonomous_system_organization"] = name
+	}
+	return record
+}

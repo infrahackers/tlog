@@ -152,7 +152,7 @@ type inHour struct{ requests, failed, slow uint32 }
 // requests once more, in the order of their times, and keeps for each client only where it is: the minute it's
 // in, when its last page was. Nothing is kept for each request.
 func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, paths, methods []uint8,
-	ranges *ranger, country func([]*client) string, p *progress) []Finding {
+	ranges *ranger, country, provider func([]*client) string, p *progress) []Finding {
 	table := log.Strings
 	readers := make([]reader, len(clients))
 	var networks []rate
@@ -248,8 +248,8 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 	}
 
 	var found []Finding
-	found = append(found, scrapers(log, view, index, clients, readers, paths, methods, ranges, country, p)...)
-	found = append(found, bursts(table, clients, readers, networks, networkOf, country)...)
+	found = append(found, scrapers(log, view, index, clients, readers, paths, methods, ranges, country, provider, p)...)
+	found = append(found, bursts(table, clients, readers, networks, networkOf, country, provider)...)
 	first, last := log.At(int(view[0])).Time(), log.At(int(view[len(view)-1])).Time()
 	for i := range hosts {
 		found = append(found, hostFindings(table, &hosts[i], first, last)...)
@@ -259,7 +259,7 @@ func baselines(log *logs.Log, view []uint32, index []uint32, clients []client, p
 
 // scrapers gives the clients, and the networks of clients, that read many pages as no person does.
 func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, readers []reader, paths, methods []uint8,
-	ranges *ranger, country func([]*client) string, p *progress) []Finding {
+	ranges *ranger, country, provider func([]*client) string, p *progress) []Finding {
 	table := log.Strings
 	// Who may be one: a client by itself, or three of a network that each read a little this way.
 	var reading []uint32
@@ -335,7 +335,7 @@ func scrapers(log *logs.Log, view []uint32, index []uint32, clients []client, re
 			referrer = fmt.Sprintf("a referrer on %s", share(referred, pages))
 		}
 		found = append(found, Finding{
-			Kind: Scraper, Who: name, Country: country(members),
+			Kind: Scraper, Who: name, Country: country(members), Provider: provider(members),
 			Reason: fmt.Sprintf("%s%s, %s, %s, %s, for %s", together, format.Plural(a.pages, "page"), format.Plural(assets, "asset"),
 				referrer, pace(perSecond), Took(int64(active*float64(time.Second)))),
 			Score: score(Scraper, a.pages, a.name != ""), Requests: requests, Addresses: len(members), First: first,
@@ -387,7 +387,7 @@ func span(from, length int64) []string {
 
 // bursts gives the clients and networks with a minute far above what's usual.
 func bursts(table *logs.Table, clients []client, readers []reader, networks []rate, networkOf map[string]uint32,
-	country func([]*client) string) []Finding {
+	country, provider func([]*client) string) []Finding {
 	// What the others do at most in a minute: the busiest minute of the client in the middle.
 	var peaks []uint32
 	for i := range readers {
@@ -435,7 +435,7 @@ func bursts(table *logs.Table, clients []client, readers []reader, networks []ra
 		name := table.Text(clients[i].id)
 		at := rd.peakAt * minute
 		found = append(found, Finding{
-			Kind: Burst, Who: name, Country: country([]*client{&clients[i]}), Reason: reason,
+			Kind: Burst, Who: name, Country: country([]*client{&clients[i]}), Provider: provider([]*client{&clients[i]}), Reason: reason,
 			Score: score(Burst, int(rd.peak), false), Requests: int(rd.peak), Addresses: 1, First: at, Last: at + minute - 1,
 			Filter: filter.Join(append([]string{"client:" + name}, span(at, minute)...)),
 		})
@@ -457,7 +457,7 @@ func bursts(table *logs.Table, clients []client, readers []reader, networks []ra
 		}
 		at := network.peakAt * minute
 		found = append(found, Finding{
-			Kind: Burst, Who: name, Country: country(members[n]),
+			Kind: Burst, Who: name, Country: country(members[n]), Provider: provider(members[n]),
 			Reason: fmt.Sprintf("%s addresses: %s", format.Comma(int(network.peakFrom)), reason),
 			Score:  score(Burst, int(network.peak), true), Requests: int(network.peak), Addresses: int(network.peakFrom),
 			First: at, Last: at + minute - 1,

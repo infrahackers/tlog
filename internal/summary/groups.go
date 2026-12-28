@@ -9,17 +9,19 @@ import (
 	"strings"
 
 	"github.com/infrahackers/tlog/internal/filter"
+	"github.com/infrahackers/tlog/internal/geo"
 	"github.com/infrahackers/tlog/internal/logs"
 )
 
 // Fields are what requests can be grouped by, in the order g goes through them.
-var Fields = []string{"client", "network", "country", "host", "path", "route", "agent", "status"}
+var Fields = []string{"client", "network", "country", "asn", "host", "path", "route", "agent", "status"}
 
 // FieldNames are what the fields are called on screen; see FieldName for a network of another width.
 var FieldNames = map[string]string{
 	"client":  "client",
 	"network": "client network (/24, IPv6 /48)",
 	"country": "country",
+	"asn":     "provider (AS)",
 	"host":    "host",
 	"path":    "path",
 	"route":   "route",
@@ -122,7 +124,7 @@ func FieldName(by string) string {
 
 // FieldHelp says what top can group by, for when it's asked for something else.
 const FieldHelp = "client, network (or network/20, /16, /12, /8; network/16,40 to choose the IPv6 width of 48, 40 or 32 too), " +
-	"country, host, path, route, agent, status"
+	"country, asn, host, path, route, agent, status"
 
 // grouper finds the group of each request, and counts the requests of each. The groups are numbered as they're
 // first seen; which group a text belongs to is found out once for each different text.
@@ -134,7 +136,7 @@ type grouper struct {
 	log      *logs.Log
 	field    string
 	network  func(string) string
-	country  func(string) string // a client's country, while reading; nil for the log's own
+	lookup   func(string) string // a client's country or provider, while reading; nil for the log's own
 	byText   []uint32            // for a text's number, its group, counted from 1
 	byName   map[string]uint32   // for what isn't one of the log's texts (a network, a status), its group
 	statusOf [600]uint32         // for a status, its group
@@ -157,10 +159,10 @@ type tallied struct {
 	hosts       map[uint32]struct{} // its hosts, when there's more than one
 }
 
-// newGrouper groups by a field that ParseField takes. country gives the country of a client, for counting while
-// reading, when the log doesn't have them yet; nil for the log's own.
-func newGrouper(log *logs.Log, by string, country func(string) string) *grouper {
-	g := &grouper{log: log, field: by, network: Network, country: country, byName: map[string]uint32{}}
+// newGrouper groups by a field that ParseField takes. lookup gives the country of a client, or for the field asn
+// its provider, for counting while reading, when the log doesn't have them yet; nil for the log's own.
+func newGrouper(log *logs.Log, by string, lookup func(string) string) *grouper {
+	g := &grouper{log: log, field: by, network: Network, lookup: lookup, byName: map[string]uint32{}}
 	if field, bits4, bits6, ok := ParseField(by); ok && field == "network" {
 		g.field = field
 		if bits4 != Widths[0][0] || bits6 != Widths[0][1] {
@@ -242,10 +244,15 @@ func (g *grouper) group(r *logs.Request) uint32 {
 	case "network":
 		return g.text(r.Client, g.network)
 	case "country":
-		if g.country != nil {
-			return g.text(r.Client, g.country)
+		if g.lookup != nil {
+			return g.text(r.Client, g.lookup)
 		}
 		return g.text(log.Country(r), nil)
+	case "asn":
+		if g.lookup != nil {
+			return g.text(r.Client, g.lookup)
+		}
+		return g.text(log.ASN(r), nil)
 	case "host":
 		return g.text(r.Host, nil)
 	case "path":
@@ -425,6 +432,8 @@ func textField(log *logs.Log, by string) func(r *logs.Request) uint32 {
 		return func(r *logs.Request) uint32 { return r.Client }
 	case "country":
 		return log.Country
+	case "asn":
+		return log.ASN
 	case "host":
 		return func(r *logs.Request) uint32 { return r.Host }
 	case "path":
@@ -527,6 +536,14 @@ func Term(by, value string) string {
 			value = "none"
 		}
 		word = "country:" + value
+	case "asn":
+		// By its number: the organisation's name can have spaces, commas and wildcards in it.
+		word = "asn:none"
+		if n := geo.ProviderNumber(value); n > 0 {
+			word = "asn:AS" + strconv.FormatUint(n, 10)
+		} else if value != "" {
+			return ""
+		}
 	case "host":
 		word = "host:" + Literal(value)
 		if value == "" {

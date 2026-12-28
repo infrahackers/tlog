@@ -356,6 +356,46 @@ func TestCountry(t *testing.T) {
 	}
 }
 
+func TestASN(t *testing.T) {
+	in := func(provider string) func(*logs.Record) { return func(r *logs.Record) { r.ASN = provider } }
+	example := in("AS64496 Example Networks")
+	check(t, "asn:64496", true, example)
+	check(t, "asn:AS64496", true, example)
+	check(t, "asn:as64496", true, example)
+	check(t, "asn:6449", false, example) // a number is the whole number
+	check(t, "asn:64497,64496", true, example)
+	check(t, "asn:64497", false, example)
+	check(t, "asn:*example*", true, example)
+	check(t, "asn:EXAMPLE*", true, example)
+	check(t, "asn:example", false, example) // a name is the whole name, as for the other wildcards
+	check(t, `asn:"Example Networks"`, true, example)
+	check(t, "asn:Example-Networks", false, example)
+	check(t, "asn:AS64496*", false, example) // a pattern is about the name, not the number
+	check(t, "asn:*net*,64497", true, example)
+	check(t, "-asn:64496", false, example)
+	check(t, "-asn:64496", true, in("AS64497"))
+	check(t, "-asn:64496", true, nil)
+	check(t, "asn:none", true, nil)
+	check(t, "asn:none", false, example)
+	check(t, "asn:None,64496", true, example)
+	check(t, "-asn:none", true, example)
+	check(t, "asn:*", false, nil) // no provider has no name either
+	check(t, "asn:64497", true, in("AS64497"))
+	check(t, "asn:*", true, in("AS64497"))
+	check(t, "asn:64496 status:404", false, example)
+	for _, text := range []string{"asn:", "asn:64496,", "asn:,x", "asn: "} {
+		if _, err := Parse(text, now, home); err == nil {
+			t.Errorf("%q was read", text)
+		}
+	}
+	if f := must(Parse("status:200 -asn:64496", now, home)); !f.Providers || f.Countries {
+		t.Error("a filter with asn: doesn't say that it asks for providers")
+	}
+	if f := must(Parse("status:200 asnwer", now, home)); f.Providers {
+		t.Error("a filter without asn: says that it asks for providers")
+	}
+}
+
 func TestKinds(t *testing.T) {
 	defer func(before []string) { Kinds = before }(Kinds)
 	Kinds = []string{"scanner", "login attempts", "AI crawler", "SEO crawler", "search crawler", "script", "long URLs"}

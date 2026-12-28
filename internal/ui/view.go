@@ -453,10 +453,10 @@ func (m *Model) tabsView() string {
 }
 
 func (m *Model) countsView() string {
-	// Whose data the countries are, wherever they're shown: as its licence asks.
+	// Whose data the countries and the providers are, wherever they're shown: as its licence asks.
 	credit := ""
-	if m.cfg.Countries != nil {
-		credit = "  · " + Clean(m.cfg.Countries.Credit())
+	if c := geo.Credits(m.cfg.Countries, m.cfg.Providers); c != "" {
+		credit = "  · " + Clean(c)
 	}
 	// The credit stays in view: what's before it is cut when the two don't fit.
 	fit := func(line string) string {
@@ -651,6 +651,9 @@ func (m *Model) groupsView() []string {
 		}
 		if by == "country" {
 			value = m.country(g.Value)
+		}
+		if by == "asn" && g.Value == "" {
+			value = geo.None
 		}
 		values := map[string]string{columns[0].title: value, "Requests": format.Comma(g.Requests), "Mix": mixBar(g.Statuses, mixWidth, nil),
 			"Hosts": format.Comma(g.Hosts), "First": time.Unix(0, g.First).Format("01-02 15:04"), "Last": time.Unix(0, g.Last).Format("01-02 15:04")}

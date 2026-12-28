@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -617,6 +618,114 @@ func TestCountries(t *testing.T) {
 	run(m, func() tea.Msg { return tea.WindowSizeMsg{Width: 70, Height: 30} })
 	if s := screen(m); strings.Contains(s, " CC ") || !strings.Contains(s, "Host / path") {
 		t.Errorf("a narrow window:\n%s", s)
+	}
+}
+
+// withProviders gives the browser an ASN database for the made-up clients, with the documentation's numbers: the
+// most in AS64496, the scanners in AS64497 (without a name) and the IPv6 ones in AS64498; the home address has none.
+func withProviders(t *testing.T, meta map[string]any) func(*Config) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "asn.mmdb")
+	os.WriteFile(path, mmdbtest.File{Metadata: meta, Records: map[string]any{
+		"192.0.2.0/24": mmdbtest.ASN(64496, "Example Networks"), "203.0.113.0/24": mmdbtest.ASN(64497, ""),
+		"2001:db8::/32": mmdbtest.ASN(64498, "Example IPv6 Networks"),
+	}}.Bytes(), 0o644)
+	providers, note, err := geo.FindASN(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(cfg *Config) {
+		cfg.Providers = providers
+		cfg.Notice = strings.Join(slices.DeleteFunc([]string{cfg.Notice, note}, func(s string) bool { return s == "" }), "; ")
+	}
+}
+
+// With an ASN database: the provider in the details, asn: in the filter, Group by provider, and the credit once
+// for both of DB-IP's databases.
+func TestProviders(t *testing.T) {
+	t.Parallel()
+	m, _ := browserOn(t, "", writeSample, withCountries(t, map[string]any{"database_type": "DBIP-Country-Lite"}),
+		withProviders(t, map[string]any{"database_type": "DBIP-ASN-Lite (compat=GeoLite2-ASN)"}))
+	if s := screen(m); strings.Count(s, "IP Geolocation by DB-IP") != 1 {
+		t.Errorf("the credit:\n%s", s)
+	}
+	for row := range 30 {
+		r := shown(m, row)
+		want := map[bool]string{true: "AS64496 Example Networks", false: ""}[strings.HasPrefix(r.Client, "192.0.2.")]
+		if strings.HasPrefix(r.Client, "203.0.113.") {
+			want = "AS64497"
+		} else if strings.HasPrefix(r.Client, "2001:db8:") {
+			want = "AS64498 Example IPv6 Networks"
+		}
+		if r.ASN != want {
+			t.Fatalf("%s is in %q, not %q", r.Client, r.ASN, want)
+		}
+	}
+	press(m, "f")
+	typeText(m, "asn:64497")
+	press(m, "enter")
+	if len(m.view) == 0 {
+		t.Fatalf("no requests\n%s", screen(m))
+	}
+	for _, r := range inView(m) {
+		if r.ASN != "AS64497" {
+			t.Fatalf("%s in %q", r.Client, r.ASN)
+		}
+	}
+	press(m, "enter")
+	if s := screen(m); !strings.Contains(s, "provider     AS64497") || !strings.Contains(s, "country      DE  Germany") {
+		t.Errorf("the details:\n%s", s)
+	}
+	press(m, "esc")
+	run(m, m.setFilter(`asn:"*ipv6*"`))
+	for _, r := range inView(m) {
+		if !strings.HasPrefix(r.Client, "2001:db8:") {
+			t.Fatalf("%s for asn:*ipv6*", r.Client)
+		}
+	}
+	// Group by provider, after the country; Enter on one filters on its number.
+	run(m, m.setFilter(""))
+	press(m, "g", "g", "g", "g")
+	if s := screen(m); !strings.Contains(s, "Grouped by provider (AS)") || len(m.groups) != 4 || !strings.Contains(s, "AS64496 Example Networks") {
+		t.Fatalf("%d groups\n%s", len(m.groups), s)
+	}
+	g := m.groups[m.groupList.cursor]
+	press(m, "enter")
+	if m.tab != tabRequests || m.filterText != summary.Term("asn", g.Value) || len(m.view) != g.Requests {
+		t.Errorf("%q, %d requests, not %d", m.filterText, len(m.view), g.Requests)
+	}
+	// The filter's menu has them, and Tab completes the word.
+	run(m, m.setFilter(""))
+	if f := m.menuField("asn"); f.name != "Provider" {
+		t.Errorf("the menu: %+v", f)
+	}
+	press(m, "f")
+	typeText(m, "as")
+	press(m, "tab")
+	if m.input.Value() != "asn:" {
+		t.Errorf("completed to %q", m.input.Value())
+	}
+}
+
+// Without an ASN database, asn: and Group by provider say how to give one.
+func TestNoProviders(t *testing.T) {
+	t.Parallel()
+	m, _ := browser(t, "")
+	press(m, "f")
+	typeText(m, "asn:64496")
+	press(m, "enter")
+	if s := screen(m); !strings.Contains(s, "needs an ASN database") || !strings.Contains(s, "--asn") || m.filterText != "" {
+		t.Errorf("%q\n%s", m.filterText, s)
+	}
+	press(m, "esc", "esc", "g")
+	for range len(summary.Fields) + 1 {
+		if strings.Contains(screen(m), "by provider") {
+			t.Fatal("grouped by provider without a database")
+		}
+		press(m, "g")
+	}
+	if m.menuField("asn").key != "" {
+		t.Error("a menu field for the providers")
 	}
 }
 
