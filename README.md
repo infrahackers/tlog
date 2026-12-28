@@ -809,11 +809,12 @@ patterns` the provider comes after the why:
 27.9  scanner         203.0.113.7       2026-12-28 12:12  38 paths, 38 × 4xx, 8 attack paths, in 3 min · AS64497
 ```
 
-To see which sites get requests from one provider, such as a CDN whose addresses stand in for its visitors, group
-the hosts with its `asn:` (see [Recipes](#recipes)):
+To see which sites get requests from one provider, group the hosts with its `asn:`. For a CDN that's the sites
+behind it, whose visitors are logged with the CDN's addresses (see [Recipes](#recipes)):
 
 ```sh
-tlog top host -f 'asn:AS64496'
+tlog top host -f 'asn:13335'                  # the sites behind Cloudflare (AS13335)
+tlog top host -f 'asn:"*fastly*","*akamai*"'  # other CDNs, by their names in the database
 ```
 
 - **The word**: a number (`64496` or `AS64496`) is that AS; anything else is a pattern for the organisation's name,
@@ -864,7 +865,7 @@ tlog patterns -f 'kind:small-scans' --limit 0                     # all the smal
 ```sh
 tlog top agent -f 'ua:bot since:24h'                              # which bots, and how much
 tlog patterns -f 'kind:*crawler'                                  # the crawlers, a line each
-tlog top host -f 'ua:~(examplebot|otherbot)'                      # the sites these crawlers read most (a regex)
+tlog top host -f 'ua:~(GPTBot|ClaudeBot)'                         # the sites these crawlers read most (a regex)
 tlog top agent -f 'ua:~^(curl|python|go-http|wget)'               # scripts and tools
 ```
 
@@ -877,7 +878,7 @@ tlog top country -f 'status:403,429,444 since:24h'                # where refuse
 tlog top asn -f 'since:24h'                                       # who sends the most
 tlog top asn -f 'status:4xx'                                      # providers by errors
 tlog top host -f 'asn:AS64496'                                    # the sites that get requests from one provider
-tlog top host -f 'asn:"*example cdn*"'                            # sites behind a CDN or proxy (see below)
+tlog top host -f 'asn:13335'                                      # sites behind Cloudflare (see below)
 tlog patterns -f 'asn:"*example cloud*"'                          # what stands out from one provider
 ```
 
