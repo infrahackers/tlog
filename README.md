@@ -780,6 +780,9 @@ number and the organisation that runs it, as `AS64496 Example Networks`. You get
 - **Group by** provider and `tlog top asn`;
 - the filter word `asn:`.
 
+An AS number can be written with or without `AS`, in any case: `asn:13335`, `asn:AS13335` and `asn:as13335` are
+the same. The examples here use both. tlog itself shows it as `AS13335`.
+
 ```sh
 tlog --asn /var/lib/tlog/asn.mmdb             # name the database
 tlog top asn -f 'status:4xx since:24h'        # which providers the 4xx come from
@@ -871,7 +874,8 @@ tlog top agent -f 'ua:~^(curl|python|go-http|wget)'               # scripts and 
 
 A comma in `path:` or `ua:` is part of the text, not "or": use a regex in `ua:~…`, or one command for each path.
 
-**Countries and providers** (with a [country](#countries) or an [ASN database](#providers))
+**Countries and providers** (with a [country](#countries) or an [ASN database](#providers); `asn:13335` and
+`asn:AS13335` are the same)
 
 ```sh
 tlog top country -f 'status:403,429,444 since:24h'                # where refused requests come from
