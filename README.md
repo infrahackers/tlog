@@ -982,6 +982,10 @@ tlog help [filter]                    the short help, or the filter words
 | nothing, with `TLOG_LOGS` set | That folder, or that file with its rotated copies. |
 | nothing | The first of these that exists: `/var/log/traefik` (a folder), then `/var/log/nginx/combined.json` (a file, with its rotated copies). |
 
+For nginx, tlog looks for `combined.json`, a log in JSON (see [Log formats](#log-formats)), not for nginx's standard
+`access.log`: that one is in the text format `combined`, which tlog doesn't read. Give another JSON log by name or
+with `TLOG_LOGS`.
+
 Rotated files are named with a date (`access.log-20261222`, logrotate's `dateext`) or a number (`access.log.1`,
 Debian's default), with or without `.gz`.
 
@@ -1327,7 +1331,9 @@ Each line is read on its own, so one run can mix both formats.
 - the headers `User-Agent` and `Referer`, as `request_User-Agent` and `request_Referer`. Traefik drops headers
   unless you tell it to keep them: set `accessLog.fields.headers.names` to `keep` for these two.
 
-**nginx**, with a `log_format ... escape=json` that has these fields:
+**nginx**, with a `log_format ... escape=json` that has these fields. nginx's standard `access.log` is text, not
+JSON, so it isn't read; without a file named, tlog looks for `/var/log/nginx/combined.json` (see
+[Which log is read](#which-log-is-read)).
 
 - `time` (`$time_iso8601`), `srcip`, `host`, `method`, `uri` and `args`, `status`, `bytes`, `request_time`, `referer`
   and `user_agent`. Numbers may be strings or numbers;
