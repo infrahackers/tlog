@@ -39,7 +39,7 @@ one is printed whole and only its own line is pushed along.
   out, and ends with 0 either way, so it fits in cron. `--min-score 20` leaves out what scores less.
 - **Give it a few days**: `-f since:3d`. What is usual for a host is taken from the days in the filter.
 - Your home addresses (`--home`) are left out, and so are the private ones (`10.0.0.0/8` and the like, see
-  [Options](../README.md#options)): an internal server that asks a lot is no burst.
+  [Options](commands.md#options)): an internal server that asks a lot is no burst.
 - The tab shows at most 500 findings, the highest scores, and `tlog patterns` prints as many. When there are
   more, both say so: the tab in its title ("500 of 1,234 findings, the highest scores"), the command on standard
   error, so that its output stays a finding a line. `--limit 50` prints at most 50, and `--limit 0` all of them.

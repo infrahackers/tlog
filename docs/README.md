@@ -10,3 +10,4 @@ part, with links to these files. They have the rest:
 - [Patterns](patterns.md): what it finds, using it, choosing kinds with `kind:`, the kinds, and rules of thumb.
 - [Patterns: the rules](patterns-rules.md): how each kind is found, networks, wider ranges, providers' campaigns, the score, and measuring the thresholds.
 - [Countries and providers](databases.md): the country and the ASN database, the filter words `country:` and `asn:`, and how the install script keeps them up to date.
+- [Commands](commands.md): every option in full, what `list`, `summary`, `top` and `patterns` print, and notes for scripts.
