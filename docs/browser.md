@@ -63,7 +63,7 @@ Everywhere, except while you type a filter:
 
 | Key | What it does |
 | --- | --- |
-| `f` or `/` | Edit the filter, with the list of what can be filtered on under it: see [Editing the filter](../README.md#editing-the-filter). |
+| `f` or `/` | Edit the filter, with the list of what can be filtered on under it: see [Editing the filter](filter.md#editing-the-filter). |
 | `x` | Clear the filter and the time range: back to all the requests. |
 | `4`, `5` | Switch `status:4xx`, `status:5xx` on and off in the filter. |
 | `n` | Switch `route:none` on and off (not for a log without routes). |
