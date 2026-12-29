@@ -7,3 +7,4 @@ part, with links to these files. They have the rest:
 
 - [The browser](browser.md): the tabs, every key, the colours, and following the log.
 - [The filter](filter.md): every word and its forms, editing the filter, and what the filter decides is read.
+- [Patterns: the rules](patterns-rules.md): how each kind is found, networks, wider ranges, providers' campaigns, the score, and measuring the thresholds.
