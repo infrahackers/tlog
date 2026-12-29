@@ -77,7 +77,7 @@ func TestScreenshots(t *testing.T) {
 	press(summary, "s")
 	found := shot(t, "-kind:*crawler", writeDemo)
 	press(found, "p")
-	// The help, scrolled to what the colours mean: the keys above it are in the README's tables.
+	// The help, scrolled to what the colours mean: the keys above it are in the tables of docs/browser.md.
 	help := shot(t, "", writeSample)
 	press(help, "?")
 	for lines, _ := help.helpLines(); help.helpTop < len(lines) && !strings.Contains(lines[help.helpTop+1], "Colours and marks"); {
