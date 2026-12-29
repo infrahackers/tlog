@@ -12,3 +12,4 @@ part, with links to these files. They have the rest:
 - [Countries and providers](databases.md): the country and the ASN database, the filter words `country:` and `asn:`, and how the install script keeps them up to date.
 - [Commands](commands.md): every option in full, what `list`, `summary`, `top` and `patterns` print, and notes for scripts.
 - [The cache and memory](cache-and-memory.md): the cache, the memory limit, how tlog keeps memory low, and how much it takes.
+- [Contributing](../CONTRIBUTING.md), at the top of the repository: building, testing, and releases.

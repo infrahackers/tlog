@@ -77,7 +77,7 @@ tlog -f 'asn:"*example*",64497'               # an organisation by a pattern, or
 tlog patterns -f '-asn:64496'                 # what stands out, but not from this AS
 ```
 
-For the demo log (see [Development](../README.md#development)) with a small test database, `tlog top asn` prints:
+For the demo log (see [Development](../CONTRIBUTING.md#development)) with a small test database, `tlog top asn` prints:
 
 ```
 requests     2xx    3xx    4xx    5xx  hosts  last         asn

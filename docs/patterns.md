@@ -11,7 +11,7 @@ fit its column, the finding with the cursor is in full under the list.
 
 ![The Patterns tab](screenshot-patterns.svg)
 
-Some of the lines that `tlog patterns /tmp/demo` prints for the demo log (see [Development](../README.md#development)):
+Some of the lines that `tlog patterns /tmp/demo` prints for the demo log (see [Development](../CONTRIBUTING.md#development)):
 
 ```
 34.8  scanner         198.51.100.0/24   2026-12-23 15:59  5 addresses: 4 paths, 20 × 4xx, 4 attack paths, in 12 min
