@@ -19,7 +19,7 @@ A filter is a row of words. A request is shown when **all** words match it.
 | `slow:` | Requests that took at least this long. | `slow:1s` `slow:250ms` |
 | `since:` `until:` | A time range. | `since:2h` `since:today` `until:2026-12-22T14:00` |
 | any other word | Text in the host, path, client or agent, ignoring case. | `example` |
-| `kind:` | Not about requests: chooses findings in [Patterns](../README.md#choosing-kinds). | `kind:scanner` |
+| `kind:` | Not about requests: chooses findings in [Patterns](patterns.md#choosing-kinds). | `kind:scanner` |
 
 The rules:
 

@@ -2,7 +2,7 @@
 
 [tlog](../README.md) · [docs](README.md)
 
-How each kind of finding in [Patterns](../README.md#patterns) is found, how the findings are scored, and how to
+How each kind of finding in [Patterns](patterns.md) is found, how the findings are scored, and how to
 measure the thresholds on a log of your own.
 
 The lists are in `internal/patterns`: `agents.go` for the agents and `paths.go` for the paths, a line each. The
