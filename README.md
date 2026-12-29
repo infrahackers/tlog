@@ -14,17 +14,21 @@ goaccess, for one server at a time.
   `patterns`, which print text for scripts and cron.
 - **Reads what logrotate leaves**: today's file, the rotated days, gzipped or not.
 - **Quick the next time**: what was read of each file is kept in a cache, so starting it again on the same logs
-  only reads what's new. See [The cache](#the-cache).
+  only reads what's new. See [The cache](docs/cache-and-memory.md#the-cache).
 - **Finds what stands out**: scanners, login attempts, scrapers, crawlers, bursts, and hosts that are overloaded or
-  quiet. See [Patterns](#patterns).
-- **Countries and providers**, when you give it a country or an ASN database. See [Countries](#countries) and
-  [Providers](#providers).
+  quiet. See [Patterns](docs/patterns.md).
+- **Countries and providers**, when you give it a country or an ASN database. See
+  [Countries and providers](docs/databases.md).
 
-Contents: [Installing](#installing) · [Quick start](#quick-start) · [The browser](#the-browser) ·
-[The filter](#the-filter) · [Patterns](#patterns) · [Countries](#countries) · [Providers](#providers) ·
-[Recipes](#recipes) · [Commands](#commands) · [The cache](#the-cache) · [Memory](#memory) ·
-[Log formats](#log-formats) · [Good to know](#good-to-know) · [Development](#development) ·
-[License](#license)
+Contents: [Installing](#installing) · [Quick start](#quick-start) · [Recipes](#recipes) · [The browser](#the-browser) ·
+[The filter](#the-filter) · [Patterns](#patterns) · [Commands](#commands) · [Log formats](#log-formats) ·
+[Countries](#countries) · [Providers](#providers) · [The cache](#the-cache) · [Memory](#memory) ·
+[Good to know](#good-to-know) · [Development](#development) · [License](#license)
+
+In [docs/](docs/README.md): [installing with Ansible](docs/install.md) · [the browser](docs/browser.md) ·
+[the filter](docs/filter.md) · [Patterns](docs/patterns.md) and [its rules](docs/patterns-rules.md) ·
+[countries and providers](docs/databases.md) · [commands](docs/commands.md) ·
+[the cache and memory](docs/cache-and-memory.md) · and [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Installing
 
@@ -106,11 +110,89 @@ tlog patterns -f since:3d                   # print what stands out in the last 
 In the browser, `f` edits the filter, `s`, `g` and `p` open the other tabs, Enter opens what the cursor is on, and
 `q` quits. `tlog help` and `tlog help filter` print the short version of this page.
 
-No log at hand? Make one up and browse that:
+No log at hand? Make one up from a checkout, as in [Development](CONTRIBUTING.md#development).
+
+## Recipes
+
+Commands for questions that come up often. Each is the browser, or one `tlog top`, `tlog summary` or `tlog patterns`,
+with a filter; put `sudo` in front where the log can only be read by root.
+
+On the command line, put the whole filter in single quotes, as here, and write a kind with a space with a `-` for
+it: `kind:many-agents`. The shell takes double quotes away, so `-f kind:"many agents"` reaches tlog as
+`kind:many agents`: two words, and no kind "many".
+
+Add `-client:home` to leave your own addresses out: the private networks always, and those of `--home` or
+`TLOG_HOME`.
+
+**To start the browser with**
 
 ```sh
-go run ./internal/sample/cmd /tmp/logs 2000 4    # from a checkout: 4 days of 2,000 made-up requests
-tlog --home 198.51.100.200 /tmp/logs
+tlog -f 'status:5xx since:2h'                 # what failed in the last two hours
+tlog -f 'route:none -client:home'             # requests for names this server doesn't serve
+tlog -f 'path:/wp-* status:4xx'               # probes for WordPress on a site that isn't
+tlog -f 'slow:1s host:shop.*'                 # slow answers of one site
+tlog -f 'ua:~^(curl|python) -status:2xx'      # scripts that get errors
+```
+
+**Attacks and probes**
+
+```sh
+tlog top client -f 'path:/wp-* status:4xx'                        # who looks for WordPress
+tlog top path -f 'path:/.env* status:2xx'                         # a secret that was answered: look at it first
+tlog top path -f 'path:/.git/* status:2xx'                        # the same for a Git folder
+tlog top client -f 'method:POST path:*login* status:4xx'          # failed logins, per address
+tlog top network/16 -f 'status:4xx since:24h'                     # the widest sources of errors today
+tlog top host -f 'route:none'                                     # host names no router knows: often guessed
+tlog patterns -f 'kind:scanner,login-attempts'                    # the scanners and login attempts
+tlog patterns -f 'kind:small-scans' --limit 0                     # all the small scanners, a line each
+```
+
+**Bots and crawlers**
+
+```sh
+tlog top agent -f 'ua:bot since:24h'                              # which bots, and how much
+tlog patterns -f 'kind:*crawler'                                  # the crawlers, a line each
+tlog patterns -f 'kind:small-bots' --limit 0                      # the long tail of bots, a line each
+tlog patterns -f 'kind:link-preview,monitor'                      # link previews and uptime checks
+tlog top host -f 'ua:~(GPTBot|ClaudeBot)'                         # the sites these crawlers read most (a regex)
+tlog top agent -f 'ua:~^(curl|python|go-http|wget)'               # scripts and tools
+```
+
+A comma in `path:` or `ua:` is part of the text, not "or": use a regex in `ua:~…`, or one command for each path.
+
+**Countries and providers** (with a [country](#countries) or an [ASN database](#providers); `asn:13335` and
+`asn:AS13335` are the same)
+
+```sh
+tlog top country -f 'status:403,429,444 since:24h'                # where refused requests come from
+tlog top asn -f 'since:24h'                                       # who sends the most
+tlog top asn -f 'status:4xx'                                      # providers by errors
+tlog top host -f 'asn:AS64496'                                    # the sites that get requests from one provider
+tlog top host -f 'asn:13335'                                      # sites behind Cloudflare (see below)
+tlog patterns -f 'asn:"*example cloud*"'                          # what stands out from one provider
+```
+
+A site behind a CDN or a proxy logs the address of the CDN, not of the visitor, unless the web server takes the
+visitor's from a header (for nginx: `real_ip_header` and `set_real_ip_from` with the CDN's addresses). Then many
+visitors look like a few clients, which can look like bursts or many agents in Patterns. `tlog top host` with the
+CDN's `asn:` shows which sites that is; `tlog top asn` shows how the provider names are written.
+
+**Speed and errors**
+
+```sh
+tlog top host -f 'slow:2s since:today'                            # the slow sites today
+tlog top path -f 'slow:1s host:shop.example.org'                  # the slow pages of one site
+tlog top host -f 'status:5xx since:24h'                           # where the errors are
+tlog top status -f 'host:www.example.org since:1h'                # how one site is doing right now
+tlog summary -f 'since:yesterday until:today'                     # yesterday, as one summary
+```
+
+**Patterns**
+
+```sh
+tlog patterns -f 'since:24h' --min-score 30                       # only what stands out most today
+tlog patterns -f 'since:7d' --measure                             # how the thresholds fit this log: counts only
+tlog patterns -f 'since:7d kind:burst' --near                     # what just misses: has addresses, don't share
 ```
 
 ## The browser
@@ -182,16 +264,6 @@ Only the requests that the filter asks for are read and kept, so `since:24h` on 
 Every form of each word, editing the filter with a list of the values in the log, and how the filter decides what is
 read are in [docs/filter.md](docs/filter.md).
 
-Some filters to start from:
-
-```sh
-tlog -f 'status:5xx since:2h'                 # what failed in the last two hours
-tlog -f 'route:none -client:home'             # requests for names this server doesn't serve
-tlog -f 'path:/wp-* status:4xx'               # probes for WordPress on a site that isn't
-tlog -f 'slow:1s host:shop.*'                 # slow answers of one site
-tlog -f 'ua:~^(curl|python) -status:2xx'      # scripts that get errors
-```
-
 ## Patterns
 
 The Patterns tab (`p`) and `tlog patterns` look through the requests in the filter for traffic that stands out. Each
@@ -243,110 +315,6 @@ They are rules of thumb, and can be wrong both ways:
 
 Using it, choosing kinds, every kind with its threshold, and more rules of thumb are in
 [docs/patterns.md](docs/patterns.md); how each kind is found and scored in [docs/patterns-rules.md](docs/patterns-rules.md).
-
-## Countries
-
-With a country database tlog knows the country of each client: a `CC` column in Requests and Patterns, the top
-countries in the summary, Group by country, `tlog top country` and the filter word `country:`. The database is an
-MMDB file, such as the free [IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite) of DB-IP, with a
-new file each month. tlog never downloads it: `install-tlog.sh --countries` does (see [Installing](#installing)).
-It is `--geoip FILE`, else `TLOG_GEOIP`, else `/var/lib/tlog/country.mmdb` when it is there.
-
-```sh
-tlog top country -f 'status:4xx since:24h'
-tlog -f '-country:NL path:/wp-*'                 # not from this country
-```
-
-Getting one by hand, the credit it asks for, and how tlog reads it with care: [docs/databases.md](docs/databases.md#countries).
-
-## Providers
-
-With an ASN database tlog knows the provider of each client: the autonomous system its address is in, as
-`AS64496 Example Networks`. It is in the details of a request and after the why of a finding, and gives
-providers' campaigns in Patterns, Group by provider, `tlog top asn` and the filter word `asn:`. Such as DB-IP's free
-[IP to ASN Lite](https://db-ip.com/db/download/ip-to-asn-lite); `install-tlog.sh --asn` installs it. It is
-`--asn FILE`, else `TLOG_ASN`, else `/var/lib/tlog/asn.mmdb` when it is there.
-
-```sh
-tlog top asn -f 'status:4xx since:24h'        # which providers the 4xx come from
-tlog top host -f 'asn:13335'                  # the sites behind Cloudflare (AS13335)
-```
-
-How to write `asn:`, example output, and more: [docs/databases.md](docs/databases.md#providers).
-
-
-## Recipes
-
-Commands for questions that come up often. Each is one `tlog top`, `tlog summary` or `tlog patterns` with a
-filter; put `sudo` in front where the log can only be read by root.
-
-On the command line, put the whole filter in single quotes, as here, and write a kind with a space with a `-` for
-it: `kind:many-agents`. The shell takes double quotes away, so `-f kind:"many agents"` reaches tlog as
-`kind:many agents`: two words, and no kind "many".
-
-Add `-client:home` to leave your own addresses out: the private networks always, and those of `--home` or
-`TLOG_HOME`.
-
-**Attacks and probes**
-
-```sh
-tlog top client -f 'path:/wp-* status:4xx'                        # who looks for WordPress
-tlog top path -f 'path:/.env* status:2xx'                         # a secret that was answered: look at it first
-tlog top path -f 'path:/.git/* status:2xx'                        # the same for a Git folder
-tlog top client -f 'method:POST path:*login* status:4xx'          # failed logins, per address
-tlog top network/16 -f 'status:4xx since:24h'                     # the widest sources of errors today
-tlog top host -f 'route:none'                                     # host names no router knows: often guessed
-tlog patterns -f 'kind:scanner,login-attempts'                    # the scanners and login attempts
-tlog patterns -f 'kind:small-scans' --limit 0                     # all the small scanners, a line each
-```
-
-**Bots and crawlers**
-
-```sh
-tlog top agent -f 'ua:bot since:24h'                              # which bots, and how much
-tlog patterns -f 'kind:*crawler'                                  # the crawlers, a line each
-tlog patterns -f 'kind:small-bots' --limit 0                      # the long tail of bots, a line each
-tlog patterns -f 'kind:link-preview,monitor'                      # link previews and uptime checks
-tlog top host -f 'ua:~(GPTBot|ClaudeBot)'                         # the sites these crawlers read most (a regex)
-tlog top agent -f 'ua:~^(curl|python|go-http|wget)'               # scripts and tools
-```
-
-A comma in `path:` or `ua:` is part of the text, not "or": use a regex in `ua:~…`, or one command for each path.
-
-**Countries and providers** (with a [country](#countries) or an [ASN database](#providers); `asn:13335` and
-`asn:AS13335` are the same)
-
-```sh
-tlog top country -f 'status:403,429,444 since:24h'                # where refused requests come from
-tlog top asn -f 'since:24h'                                       # who sends the most
-tlog top asn -f 'status:4xx'                                      # providers by errors
-tlog top host -f 'asn:AS64496'                                    # the sites that get requests from one provider
-tlog top host -f 'asn:13335'                                      # sites behind Cloudflare (see below)
-tlog patterns -f 'asn:"*example cloud*"'                          # what stands out from one provider
-```
-
-A site behind a CDN or a proxy logs the address of the CDN, not of the visitor, unless the web server takes the
-visitor's from a header (for nginx: `real_ip_header` and `set_real_ip_from` with the CDN's addresses). Then many
-visitors look like a few clients, which can look like bursts or many agents in Patterns. `tlog top host` with the
-CDN's `asn:` shows which sites that is; `tlog top asn` shows how the provider names are written.
-
-**Speed and errors**
-
-```sh
-tlog top host -f 'slow:2s since:today'                            # the slow sites today
-tlog top path -f 'slow:1s host:shop.example.org'                  # the slow pages of one site
-tlog top host -f 'status:5xx since:24h'                           # where the errors are
-tlog top status -f 'host:www.example.org since:1h'                # how one site is doing right now
-tlog summary -f 'since:yesterday until:today'                     # yesterday, as one summary
-```
-
-**Patterns**
-
-```sh
-tlog patterns -f 'since:24h' --min-score 30                       # only what stands out most today
-tlog patterns -f 'since:7d' --measure                             # how the thresholds fit this log: counts only
-tlog patterns -f 'since:7d kind:burst' --near                     # what just misses: has addresses, don't share
-```
 
 ## Commands
 
@@ -402,6 +370,58 @@ root's, so on a server: `sudo tlog`. sudo doesn't pass the environment on, so th
 Each option in full, what each command prints, and what scripts can count on (standard error, the exit status) are
 in [docs/commands.md](docs/commands.md).
 
+## Log formats
+
+Each line is read on its own, so one run can mix both formats.
+
+**Traefik**, with `accessLog.format: json`. tlog reads:
+
+- `StartUTC` (the request's start), `ClientHost`, `RequestHost`, `RequestMethod`, `RequestPath`, `DownstreamStatus`,
+  `Duration` and `DownstreamContentSize`;
+- `RouterName`, which is missing when no route matched. A `@file` at its end is left out;
+- the headers `User-Agent` and `Referer`, as `request_User-Agent` and `request_Referer`. Traefik drops headers
+  unless you tell it to keep them: set `accessLog.fields.headers.names` to `keep` for these two.
+
+**nginx**, with a `log_format ... escape=json` that has these fields. nginx's standard `access.log` is text, not
+JSON, so it isn't read; without a file named, tlog looks for `/var/log/nginx/combined.json` (see
+[Which log is read](#which-log-is-read)).
+
+- `time` (`$time_iso8601`), `srcip`, `host`, `method`, `uri` and `args`, `status`, `bytes`, `request_time`, `referer`
+  and `user_agent`. Numbers may be strings or numbers;
+- the details also show `xff`, `proxy_srcip` and `limit_req_status`, when the line has them.
+
+nginx has no routes. So a log with only nginx lines has no Route column and nothing about "no route". Its time is
+when the request ended, not when it started.
+
+## Countries
+
+With a country database tlog knows the country of each client: a `CC` column in Requests and Patterns, the top
+countries in the summary, Group by country, `tlog top country` and the filter word `country:`. The database is an
+MMDB file, such as the free [IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite) of DB-IP, with a
+new file each month. tlog never downloads it: `install-tlog.sh --countries` does (see [Installing](#installing)).
+It is `--geoip FILE`, else `TLOG_GEOIP`, else `/var/lib/tlog/country.mmdb` when it is there.
+
+```sh
+tlog top country -f 'status:4xx since:24h'
+tlog -f '-country:NL path:/wp-*'                 # not from this country
+```
+
+Getting one by hand, the credit it asks for, and how tlog reads it with care: [docs/databases.md](docs/databases.md#countries).
+
+## Providers
+
+With an ASN database tlog knows the provider of each client: the autonomous system its address is in, as
+`AS64496 Example Networks`. It is in the details of a request and after the why of a finding, and gives
+providers' campaigns in Patterns, Group by provider, `tlog top asn` and the filter word `asn:`. Such as DB-IP's free
+[IP to ASN Lite](https://db-ip.com/db/download/ip-to-asn-lite); `install-tlog.sh --asn` installs it. It is
+`--asn FILE`, else `TLOG_ASN`, else `/var/lib/tlog/asn.mmdb` when it is there.
+
+```sh
+tlog top asn -f 'status:4xx since:24h'        # which providers the 4xx come from
+tlog top host -f 'asn:13335'                  # the sites behind Cloudflare (AS13335)
+```
+
+How to write `asn:`, example output, and more: [docs/databases.md](docs/databases.md#providers).
 
 ## The cache
 
@@ -430,30 +450,6 @@ remedies: read less (`-f since:24h`), or raise the limit.
 
 How the estimate is made, what is asked when, and what the memory goes to:
 [docs/cache-and-memory.md](docs/cache-and-memory.md#memory).
-
-
-## Log formats
-
-Each line is read on its own, so one run can mix both formats.
-
-**Traefik**, with `accessLog.format: json`. tlog reads:
-
-- `StartUTC` (the request's start), `ClientHost`, `RequestHost`, `RequestMethod`, `RequestPath`, `DownstreamStatus`,
-  `Duration` and `DownstreamContentSize`;
-- `RouterName`, which is missing when no route matched. A `@file` at its end is left out;
-- the headers `User-Agent` and `Referer`, as `request_User-Agent` and `request_Referer`. Traefik drops headers
-  unless you tell it to keep them: set `accessLog.fields.headers.names` to `keep` for these two.
-
-**nginx**, with a `log_format ... escape=json` that has these fields. nginx's standard `access.log` is text, not
-JSON, so it isn't read; without a file named, tlog looks for `/var/log/nginx/combined.json` (see
-[Which log is read](#which-log-is-read)).
-
-- `time` (`$time_iso8601`), `srcip`, `host`, `method`, `uri` and `args`, `status`, `bytes`, `request_time`, `referer`
-  and `user_agent`. Numbers may be strings or numbers;
-- the details also show `xff`, `proxy_srcip` and `limit_req_status`, when the line has them.
-
-nginx has no routes. So a log with only nginx lines has no Route column and nothing about "no route". Its time is
-when the request ended, not when it started.
 
 ## Good to know
 
@@ -485,7 +481,6 @@ go run ./internal/sample/cmd -patterns /tmp/demo       # the demo log: three day
 
 Made-up logs to try it on, the fuzz tests, the screenshots, the checks on pull requests and how a release is made:
 [CONTRIBUTING.md](CONTRIBUTING.md).
-
 
 ## License
 
