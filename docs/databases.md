@@ -72,7 +72,7 @@ the same. The examples here use both. tlog itself shows it as `AS13335`.
 ```sh
 tlog --asn /var/lib/tlog/asn.mmdb             # name the database
 tlog top asn -f 'status:4xx since:24h'        # which providers the 4xx come from
-tlog -f 'asn:64496'                           # from this AS; AS64496 is the same
+tlog -f 'asn:64496'                           # from this AS
 tlog -f 'asn:"*example*",64497'               # an organisation by a pattern, or another AS
 tlog patterns -f '-asn:64496'                 # what stands out, but not from this AS
 ```
@@ -106,10 +106,10 @@ tlog top host -f 'asn:13335'                  # the sites behind Cloudflare (AS1
 tlog top host -f 'asn:"*fastly*","*akamai*"'  # other CDNs, by their names in the database
 ```
 
-- **The word**: a number (`64496` or `AS64496`) is that AS; anything else is a pattern for the organisation's name,
-  with wildcards on the whole name and ignoring case, as `host:` is. `none` is an address without one. Commas
-  between them for any of them, and `-` in front for all but them. An organisation with a comma in its name takes a
-  `?` for it. Enter on a provider in Group by filters on its number.
+- **The word**: a number is that AS; anything else is a pattern for the organisation's name, with wildcards on the whole
+  name and ignoring case, as `host:` is. `none` is an address without one. Commas between them for any of them, and `-`
+  in front for all but them. An organisation with a comma in its name takes a `?` for it. Enter on a provider in Group
+  by filters on its number.
 - **Which database is used**, as for countries: `--asn FILE`; else `TLOG_ASN` when it isn't empty; else
   `/var/lib/tlog/asn.mmdb` when it is there. Without one everything else works, and `asn:` and `top asn` say how to
   give one.
@@ -119,11 +119,10 @@ tlog top host -f 'asn:"*fastly*","*akamai*"'  # other CDNs, by their names in th
   for you (see [Installing](../README.md#installing)); by hand, as for countries, put it at `/var/lib/tlog/asn.mmdb`.
 - **The credit** is shown as for countries: at the bottom of the browser, and under `top asn` and `patterns`.
   With both of DB-IP's databases it is said once.
-- **Read with care**, as the country database is: a regular file of at most 256 MiB, never through a link, and every
-  place and size in it checked. A name is kept to 100 characters, on one line.
+- **Read with care**, as the country database is. A name is kept to 100 characters, on one line.
 - Each different client is looked up once, when the log is read, and nothing of it is kept in [the
-  cache](cache-and-memory.md#the-cache). It takes the database's file in memory, 4 bytes for each different text of the log, and each
-  provider's text once.
+  cache](cache-and-memory.md#the-cache). It takes the database's file in memory, 4 bytes for each different text of the
+  log, and each provider's text once.
 
 ## Installing them with the script
 

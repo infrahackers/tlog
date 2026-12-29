@@ -3,15 +3,16 @@
 [tlog](../README.md) · [docs](README.md)
 
 The Patterns tab (`p`) and `tlog patterns` look through the requests in the filter for traffic that stands out. Each
-finding is a line: a score, the kind, who, when it was last seen, and why, in numbers. With a country database there
-is a country column too, and with an ASN database the why ends with the provider (`· AS64496 Example Networks`) of
-a client, or of a network whose addresses all have the same one. In a window of 100 columns or more the score is a bar as well, in the colour of the kind:
-red for what attacks or breaks, yellow for what is odd, blue for a crawler that names itself. Where a why doesn't
-fit its column, the finding with the cursor is in full under the list.
+finding is a line: a score, the kind, who, when it was last seen, and why, in numbers. With a country database there is
+a country column too, and with an ASN database the why ends with the provider (`· AS64496 Example Networks`) of a
+client, or of a network whose addresses all have the same one. In a window of 100 columns or more the score is a bar as
+well, in the colour of the kind: red for what attacks or breaks, yellow for what is odd, blue for a crawler that names
+itself. Where a why doesn't fit its column, the finding with the cursor is in full under the list.
 
 ![The Patterns tab](screenshot-patterns.svg)
 
-Some of the lines that `tlog patterns /tmp/demo` prints for the demo log (see [Development](../CONTRIBUTING.md#development)):
+Some of the lines that `tlog patterns /tmp/demo` prints for the demo log (see
+[Development](../CONTRIBUTING.md#development)):
 
 ```
 34.8  scanner         198.51.100.0/24   2026-12-23 15:59  5 addresses: 4 paths, 20 × 4xx, 4 attack paths, in 12 min
@@ -108,9 +109,9 @@ The weight is what the score starts from; see [The score](patterns-rules.md#the-
 | search crawler | 2 | An agent that names itself as a search engine's crawler. |
 | other bot | 2 | Any other agent that calls itself a bot, a crawler or a spider, or has a URL in it. |
 | link preview | 2 | An agent that names itself as what a chat app or a social network fetches a shared link with, to show a preview of it. |
-| monitor | 1 | An agent that names itself as an uptime monitoring service. |
 | old browser | 2 | The agent of a browser that has been out of use for years. |
 | refused | 2 | One finding for all addresses that aren't scanners and had 15 or more requests refused (403, 429 or 444), more than half of theirs. |
+| monitor | 1 | An agent that names itself as an uptime monitoring service. |
 
 How each kind is found, in detail (networks, wider ranges, providers' campaigns, what is usual for a host), how
 the score is made, and how to measure the thresholds on your own log: [patterns-rules.md](patterns-rules.md).
@@ -122,7 +123,6 @@ These are rules of thumb on what is in the log, and they can be wrong both ways:
 - **With `--no-query-string` it sees less.** The queries are gone before Patterns looks: an attack that's only in
   the query (`/?file=../../etc/passwd`, `?q=union select`) isn't an attack path then, and many different searches
   are one page.
-
 - **An agent is what a client says it is.** A request with a crawler's name can come from anyone. tlog doesn't check
   its network or its DNS name: a finding says that it names itself so, not that it is.
 - **Many clients behind one address** (an office, a proxy, a load balancer that doesn't pass the client on) add up
@@ -136,8 +136,8 @@ These are rules of thumb on what is in the log, and they can be wrong both ways:
   sends a referrer. A person who pages steadily through a site whose assets are on another server can look like one.
 - **A burst** can be a page with many assets, a download manager or a monitoring check. **An overload** can be a
   newsletter. They say that it was busy, not that it was meant badly.
-- **What is usual comes from what is in the filter**, which is also all that is read (see
-  [The filter decides what is read](filter.md#the-filter-decides-what-is-read)): with `host:shop.example.org` the other
-  hosts aren't compared with, and with `status:5xx` an hour's usual is its usual number of 5xx answers. A week
-  that was all busy has no overload in it, and a host that is new has nothing to compare with. A host that is quiet
-  up to the end of the log is only seen while other hosts still get requests.
+- **What is usual comes from what is in the filter**, which is also all that is read (see [The filter decides what is
+  read](filter.md#the-filter-decides-what-is-read)): with `host:shop.example.org` the other hosts aren't compared with,
+  and with `status:5xx` an hour's usual is its usual number of 5xx answers. A week that was all busy has no overload in
+  it, and a host that is new has nothing to compare with. A host that is quiet up to the end of the log is only seen
+  while other hosts still get requests.

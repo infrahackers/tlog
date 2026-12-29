@@ -42,8 +42,8 @@ few of its values in the requests that are shown now. You can type the words, pi
 **Picking.** ↓ and ↑ choose a field, Enter opens it:
 
 - Status, Host, Path, Client, Country (with a country database), Provider (with an ASN database), Method, Agent,
-  Referrer and Route (when the log has routes) list their most common values in what is shown, with how many requests each has. They are counted
-  in the background, at most the 200 most common.
+  Referrer and Route (when the log has routes) list their most common values in what is shown, with how many requests
+  each has. They are counted in the background, at most the 200 most common.
 - Time has `since:` and `until:` with 1h, 24h, today and 7d; Slow has 1s and 5s; Kind has the kinds of Patterns,
   `small-scans` and `small-bots` (it is about the findings, not the requests).
 - Typing narrows the list. What you typed is also in it as a value of your own, marked "as typed": a pattern
@@ -53,7 +53,7 @@ few of its values in the requests that are shown now. You can type the words, pi
   with spaces are quoted for you. The list of fields comes back for a next word, with the values of what is left.
 - Esc goes back from the values to the fields; Backspace does too when nothing is typed.
 
-**Typing.** As before, with some help:
+**Typing.** Typing the words works too, with some help:
 
 | Key | What it does |
 | --- | --- |
@@ -80,8 +80,8 @@ about the requests, turned around or not, and for `since:`. Not for `kind:`, whi
 - `list`, `summary`, `top` and `patterns` print what they printed before: they only keep less to do it. They also
   pass over what is after `until:`.
 - **In the browser**, the log is read with the filter that is there at that moment: the one tlog was started with
-  (`-f`), or the one of a later reading. The top bar says so, and counts what was read:
-  `1,204 requests in today and 6 days, read with status:5xx` (and `read from 12-22 14:00` for `since:`).
+  (`-f`), or the one of a later reading. The top bar says so, and counts what was read: `1,204 requests in today and 6
+  days, read with status:5xx` (and `read from 12-22 14:00` for `since:`).
   - A filter that only adds words is answered from what was read.
   - A filter that takes one of those words away or changes it (`x` to clear it, too) reads the log again, with the
     filter as it is then; tlog says `reading again`. The same when `since:` is taken away or moved back.

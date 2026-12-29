@@ -2,11 +2,11 @@
 
 [tlog](../README.md) · [docs](README.md)
 
-`tlog [OPTIONS] [FILE...]` opens the browser. The top bar says what was read and how much memory tlog takes of what
-it may (`245 MB of 512 MB`, yellow above 80 %; see [Memory](cache-and-memory.md#memory)). The line below it is the filter: `none`
-without one, and in bold with one, since everything below is only what it lets through. Then the tabs, each with
-the key that shows it. The bottom two lines are the counts of what the filter shows and the keys. `?` shows the
-help: every key, what the colours mean, and the kinds of findings.
+`tlog [OPTIONS] [FILE...]` opens the browser. The top bar says what was read and how much memory tlog takes of what it
+may (`245 MB of 512 MB`, yellow above 80 %; see [Memory](cache-and-memory.md#memory)). The line below it is the filter:
+`none` without one, and in bold with one, since everything below is only what it lets through. Then the tabs, each with
+the key that shows it. The bottom two lines are the counts of what the filter shows and the keys. `?` shows the help:
+every key, what the colours mean, and the kinds of findings.
 
 ## Tabs
 
@@ -24,11 +24,11 @@ the same on most rows is faint, so that the rest is found sooner: the date, `GET
 that most agents start with. A request that matched no route is faint and slanted, and your own addresses
 (`--home`) are faint. See [Colours](#colours).
 
-**Details.** Enter on a request opens all its fields, read from its line in the file, with the client's country
-and provider when there are databases for them. For Traefik: the protocol, how
-long the app took and how long Traefik did, whether the status came from the app or from Traefik (a middleware, or
-no answer from the app), the service it went to, the sizes, TLS, the entry point and the referrer. For nginx: the
-forwarded address, the proxy, the rate-limit status and the size.
+**Details.** Enter on a request opens all its fields, read from its line in the file, with the client's country and
+provider when there are databases for them. For Traefik: the protocol, how long the app took and how long Traefik did,
+whether the status came from the app or from Traefik (a middleware, or no answer from the app), the service it went to,
+the sizes, TLS, the entry point and the referrer. For nginx: the forwarded address, the proxy, the rate-limit status and
+the size.
 
 **Summary.** The requests in the filter over time, and five lists: status, host, client, path with most 4xx,
 and agent. With a country database there is a sixth, country. A client with at least 20 requests, of which 90 % or
@@ -136,9 +136,6 @@ tlog fits itself to the terminal:
 - Without colour, with `NO_COLOR` set or `TERM=dumb`, everything is still there: bold, faint and reverse stay,
   5xx is bold, and the bars have their own characters.
 
-While tlog reads the log or looks for patterns, a terminal that has a progress bar of its own (in its tab, its
-title bar or the dock) shows how far it is.
-
 ## Following and reading again
 
 **Follow** (`F`) reads the new lines every second and puts those that match the filter on top.
@@ -151,9 +148,9 @@ title bar or the dock) shows how far it is.
   written.
 
 **Reload** (`r`) reads the files again, for the times in the filter; what didn't change since comes from [the
-cache](cache-and-memory.md#the-cache). While they are read the list is empty: the log
-that was shown is let go of first, so that the two don't have to fit in memory together. Standard input can't be read
-again.
+cache](cache-and-memory.md#the-cache). While they are read the list is empty: the log that was shown is let go of first,
+so that the two don't have to fit in memory together. Standard input can't be read again.
 
 While a large log is read, the top bar shows a bar with how far it is. So does looking for patterns when that
-takes more than a moment, in the top bar and in the Patterns tab, with what it is looking at.
+takes more than a moment, in the top bar and in the Patterns tab, with what it is looking at. A terminal that has
+a progress bar of its own (in its tab, its title bar or the dock) shows how far it is too.

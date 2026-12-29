@@ -17,8 +17,8 @@ goaccess, for one server at a time.
   only reads what's new. See [The cache](docs/cache-and-memory.md#the-cache).
 - **Finds what stands out**: scanners, login attempts, scrapers, crawlers, bursts, and hosts that are overloaded or
   quiet. See [Patterns](docs/patterns.md).
-- **Countries and providers**, when you give it a country or an ASN database. See
-  [Countries and providers](docs/databases.md).
+- **Countries and providers**, when you give it a country or an ASN database. See [Countries and
+  providers](docs/databases.md).
 
 Contents: [Installing](#installing) · [Quick start](#quick-start) · [Recipes](#recipes) · [The browser](#the-browser) ·
 [The filter](#the-filter) · [Patterns](#patterns) · [Commands](#commands) · [Log formats](#log-formats) ·
@@ -53,7 +53,7 @@ any release's script installs the latest release unless it's given a version:
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/infrahackers/tlog/v0.21.0/install-tlog.sh
 sudo sh install-tlog.sh                       # the latest release, to /usr/local/bin/tlog
-sudo sh install-tlog.sh v0.7.0                # that release
+sudo sh install-tlog.sh v0.4.0                # that release
 sudo sh install-tlog.sh --countries           # the latest release and this month's country database
 sudo sh install-tlog.sh --countries-only      # only a newer country database
 sudo sh install-tlog.sh --countries --asn     # the latest release, and this month's country and ASN databases
@@ -63,7 +63,7 @@ sh install-tlog.sh --help
 
 | Setting | What it does | Default |
 | --- | --- | --- |
-| `VERSION` argument (`v0.7.0` or `0.7.0`) | the release to install | the latest |
+| `VERSION` argument (`v0.4.0` or `0.4.0`) | the release to install | the latest |
 | `--countries` | also install DB-IP's country database (see [Countries](#countries)) | off |
 | `--countries-only` | only the country database, not tlog | off |
 | `--asn` | also install DB-IP's ASN database (see [Providers](#providers)) | off |
@@ -72,9 +72,9 @@ sh install-tlog.sh --help
 | `GEOIP_DEST` (environment) | where the country database goes | `/var/lib/tlog/country.mmdb` |
 | `ASN_DEST` (environment) | where the ASN database goes | `/var/lib/tlog/asn.mmdb` |
 
-The script needs `curl`, `gzip`, and `sha256sum` (Linux) or `shasum` (macOS). It downloads over HTTPS only (TLS 1.2
-or later), also after a redirect. sudo doesn't pass the environment on, so with sudo write
-`sudo DEST=/opt/bin/tlog sh install-tlog.sh`.
+The script needs `curl`, `gzip`, and `sha256sum` (Linux) or `shasum` (macOS). It downloads over HTTPS only (TLS 1.2 or
+later), also after a redirect. sudo doesn't pass the environment on, so with sudo write `sudo DEST=/opt/bin/tlog sh
+install-tlog.sh`.
 
 When `gh` (the GitHub CLI) is installed and logged in, the script also checks the release's build provenance with
 `gh attestation verify`, and installs nothing when that fails. Without `gh`, or when it isn't logged in (as is usual for
@@ -118,8 +118,7 @@ Commands for questions that come up often. Each is the browser, or one `tlog top
 with a filter; put `sudo` in front where the log can only be read by root.
 
 On the command line, put the whole filter in single quotes, as here, and write a kind with a space with a `-` for
-it: `kind:many-agents`. The shell takes double quotes away, so `-f kind:"many agents"` reaches tlog as
-`kind:many agents`: two words, and no kind "many".
+it: `kind:many-agents` (see [Choosing kinds](docs/patterns.md#choosing-kinds)).
 
 Add `-client:home` to leave your own addresses out: the private networks always, and those of `--home` or
 `TLOG_HOME`.
@@ -127,11 +126,11 @@ Add `-client:home` to leave your own addresses out: the private networks always,
 **To start the browser with**
 
 ```sh
-tlog -f 'status:5xx since:2h'                 # what failed in the last two hours
-tlog -f 'route:none -client:home'             # requests for names this server doesn't serve
-tlog -f 'path:/wp-* status:4xx'               # probes for WordPress on a site that isn't
-tlog -f 'slow:1s host:shop.*'                 # slow answers of one site
-tlog -f 'ua:~^(curl|python) -status:2xx'      # scripts that get errors
+tlog -f 'status:5xx since:2h'                                     # what failed in the last two hours
+tlog -f 'route:none -client:home'                                 # requests for names this server doesn't serve
+tlog -f 'path:/wp-* status:4xx'                                   # probes for WordPress on a site that isn't
+tlog -f 'slow:1s host:shop.*'                                     # slow answers of one site
+tlog -f 'ua:~^(curl|python) -status:2xx'                          # scripts that get errors
 ```
 
 **Attacks and probes**
@@ -160,8 +159,7 @@ tlog top agent -f 'ua:~^(curl|python|go-http|wget)'               # scripts and 
 
 A comma in `path:` or `ua:` is part of the text, not "or": use a regex in `ua:~…`, or one command for each path.
 
-**Countries and providers** (with a [country](#countries) or an [ASN database](#providers); `asn:13335` and
-`asn:AS13335` are the same)
+**Countries and providers** (with a [country](#countries) or an [ASN database](#providers))
 
 ```sh
 tlog top country -f 'status:403,429,444 since:24h'                # where refused requests come from
@@ -314,7 +312,8 @@ They are rules of thumb, and can be wrong both ways:
 - A burst or an overload says that it was busy, not that it was meant badly.
 
 Using it, choosing kinds, every kind with its threshold, and more rules of thumb are in
-[docs/patterns.md](docs/patterns.md); how each kind is found and scored in [docs/patterns-rules.md](docs/patterns-rules.md).
+[docs/patterns.md](docs/patterns.md); how each kind is found and scored in
+[docs/patterns-rules.md](docs/patterns-rules.md).
 
 ## Commands
 
@@ -382,9 +381,8 @@ Each line is read on its own, so one run can mix both formats.
 - the headers `User-Agent` and `Referer`, as `request_User-Agent` and `request_Referer`. Traefik drops headers
   unless you tell it to keep them: set `accessLog.fields.headers.names` to `keep` for these two.
 
-**nginx**, with a `log_format ... escape=json` that has these fields. nginx's standard `access.log` is text, not
-JSON, so it isn't read; without a file named, tlog looks for `/var/log/nginx/combined.json` (see
-[Which log is read](#which-log-is-read)).
+**nginx**, with a `log_format ... escape=json` that has these fields. nginx's standard `access.log` is text, and isn't
+read: see [Which log is read](#which-log-is-read).
 
 - `time` (`$time_iso8601`), `srcip`, `host`, `method`, `uri` and `args`, `status`, `bytes`, `request_time`, `referer`
   and `user_agent`. Numbers may be strings or numbers;
@@ -406,19 +404,21 @@ tlog top country -f 'status:4xx since:24h'
 tlog -f '-country:NL path:/wp-*'                 # not from this country
 ```
 
-Getting one by hand, the credit it asks for, and how tlog reads it with care: [docs/databases.md](docs/databases.md#countries).
+Getting one by hand, the credit it asks for, and how tlog reads it with care:
+[docs/databases.md](docs/databases.md#countries).
 
 ## Providers
 
 With an ASN database tlog knows the provider of each client: the autonomous system its address is in, as
 `AS64496 Example Networks`. It is in the details of a request and after the why of a finding, and gives
-providers' campaigns in Patterns, Group by provider, `tlog top asn` and the filter word `asn:`. Such as DB-IP's free
-[IP to ASN Lite](https://db-ip.com/db/download/ip-to-asn-lite); `install-tlog.sh --asn` installs it. It is
-`--asn FILE`, else `TLOG_ASN`, else `/var/lib/tlog/asn.mmdb` when it is there.
+providers' campaigns in Patterns, Group by provider, `tlog top asn` and the filter word `asn:`. The database is an
+MMDB file, such as DB-IP's free [IP to ASN Lite](https://db-ip.com/db/download/ip-to-asn-lite);
+`install-tlog.sh --asn` installs it. It is `--asn FILE`, else `TLOG_ASN`, else `/var/lib/tlog/asn.mmdb` when it is
+there.
 
 ```sh
 tlog top asn -f 'status:4xx since:24h'        # which providers the 4xx come from
-tlog top host -f 'asn:13335'                  # the sites behind Cloudflare (AS13335)
+tlog -f 'asn:64496'                           # from one provider
 ```
 
 How to write `asn:`, example output, and more: [docs/databases.md](docs/databases.md#providers).
@@ -430,12 +430,12 @@ that didn't change is loaded from there, and of a file that grew only what was a
 
 - It is in `/var/cache/tlog` for root, and else in `~/.cache/tlog` (Linux) or `~/Library/Caches/tlog` (macOS).
   `TLOG_CACHE=DIR` puts it elsewhere.
-- **It holds log data**: the requests, with their addresses, hosts, paths, agents and referrers, readable for its
-  owner only. It keeps them until it's cleared, or until their file is gone. Clear it with
-  `sudo rm -r /var/cache/tlog`.
+- **It holds log data**: the requests, with their addresses, hosts, paths, agents and referrers, readable for its owner
+  only. It keeps them until it's cleared, or until their file is gone. Clear it with `sudo rm -r /var/cache/tlog`.
 - It takes at most 1 GB, or `TLOG_CACHE_SIZE`. `--no-cache` or `TLOG_CACHE=off` leave it alone.
 
-When a file counts as the same, how a rotated file is recognised, and its size: [docs/cache-and-memory.md](docs/cache-and-memory.md#the-cache).
+When a file counts as the same, how a rotated file is recognised, and its size:
+[docs/cache-and-memory.md](docs/cache-and-memory.md#the-cache).
 
 ## Memory
 
@@ -467,8 +467,8 @@ escaped: control characters, and also the characters that turn the writing direc
 path can't be shown as something else. That goes for the lists, the details, the raw JSON and what the commands
 print.
 
-How much memory and time tlog takes for a log of millions of requests, and its limits: see
-[Memory and speed](docs/cache-and-memory.md#memory-and-speed).
+How much memory and time tlog takes for a log of millions of requests, and its limits: see [Memory and
+speed](docs/cache-and-memory.md#memory-and-speed).
 
 ## Development
 
@@ -486,6 +486,6 @@ Made-up logs to try it on, the fuzz tests, the screenshots, the checks on pull r
 
 MIT, see [LICENSE](LICENSE). Report a vulnerability privately, see [SECURITY.md](SECURITY.md).
 
-tlog comes without a country or ASN database. The one you give it has its own licence: for DB-IP's Lite databases that is
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with the credit "IP Geolocation by
+tlog comes without a country or ASN database. The one you give it has its own licence: for DB-IP's Lite databases that
+is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with the credit "IP Geolocation by
 [DB-IP](https://db-ip.com)".

@@ -20,13 +20,12 @@ thresholds are constants in `patterns.go`, `rates.go`, `burstdays.go` and `campa
   - when the client names itself as a crawler or a bot: crawlers follow old links. Its attack paths still count;
   - for `/autodiscover/autodiscover.xml`, which mail clients ask for all day.
 
-  401 and 407 (log in first), 408 and 499 (the client went away) and 429 (slow down) never say that a path isn't
-  there. So a site that is WordPress isn't full of scanners. `../` and `..\` only count as a whole segment (after
-  the start, `/`, `\`, `=`, `?` or `&`, and before `/`, `\`, `?`, `&` or the end): a shop that cuts a long product
-  name short, as in `/Some-Name-20../`, has no attack paths. The encoded forms, such as `..%2f` and `%2e%2e`,
-  always count. Many different paths that aren't there are only those
-  with a 404, a 410 or no route: a 403, a 429 or nginx's 444 says that the request was refused, not that the path
-  is missing.
+  401 and 407 (log in first), 408 and 499 (the client went away) and 429 (slow down) never say that a path isn't there.
+  So a site that is WordPress isn't full of scanners. `../` and `..\` only count as a whole segment (after the start,
+  `/`, `\`, `=`, `?` or `&`, and before `/`, `\`, `?`, `&` or the end): a shop that cuts a long product name short, as
+  in `/Some-Name-20../`, has no attack paths. The encoded forms, such as `..%2f` and `%2e%2e`, always count. Many
+  different paths that aren't there are only those with a 404, a 410 or no route: a 403, a 429 or nginx's 444 says that
+  the request was refused, not that the path is missing.
 - **Thousands of 404s.** A scanner that also asks for pages that are there can have thousands of requests that
   weren't there, on hundreds of paths, and stay under the 90 %. So 1,000 or more of them (a 404, a 410 or no
   route) on 15 or more different paths that weren't there make a scanner too, whatever their share. Its why says
@@ -46,18 +45,18 @@ thresholds are constants in `patterns.go`, `rates.go`, `burstdays.go` and `campa
   `-kind:small-scans` leaves them out. A filter such as `status:4xx` or `path:/.env` finds their requests among the
   others.
 - **small bots.** A busy server gets a long tail of hundreds of other bots, each with a few to a few hundred
-  requests: on one server they were most of the findings, each a line that says next to nothing. An other bot with
+  requests, which can be most of the findings, each a line that says next to nothing. An other bot with
   fewer than 100 requests (a score under 6) is a small one, and when there are 10 or more they are one other bot
   line: `1,180 bots  small bots, under 100 requests each: 1,180 bots, 23,412 requests from 1,377 addresses`. It
   scores as the largest of them. As for the small scans, Enter on it adds `kind:small-bots` and stays in Patterns,
   which lists them a line each; `-kind:small-bots` leaves them out. Link previews, monitors and the known crawlers
   are kinds of their own and never small bots.
-- **refused.** Rate limits (429) and blocks (403, 444) make a crawler look like a scanner: nearly all its requests
-  get a 4xx. A client that isn't a scanner, with 15 or more requests refused that are more than half of its
-  requests, is counted in one refused finding: how many addresses, their requests, and the refused ones by status.
-  Its weight is low, as refusing them is what was asked for. Enter shows all refused requests
-  (`status:403,429,444`). Attack paths count for a scanner whatever the answer, a 403 too; probe paths that were
-  refused don't, for a client that is refused more than half of its requests.
+- **refused.** Rate limits (429) and blocks (403, 444) make a crawler look like a scanner: nearly all its requests get a
+  4xx. A client that isn't a scanner, with 15 or more requests refused that are more than half of its requests, is
+  counted in one refused finding: how many addresses, their requests, and the refused ones by status. Its weight is low,
+  as refusing them is what was asked for. Enter shows all refused requests (`status:403,429,444`). Attack paths count
+  for a scanner whatever the answer, a 403 too; probe paths that were refused don't, for a client that is refused more
+  than half of its requests.
 - **login attempts.** Login pages are paths such as `/login`, `/wp-login.php`, `/xmlrpc.php` and `/api/auth`. A POST
   failed when it got a 401, 403 or 429, or a 200 after which the client asked for nothing else: a login that works
   is followed by the next page.
@@ -92,11 +91,12 @@ thresholds are constants in `patterns.go`, `rates.go`, `burstdays.go` and `campa
   hour. A client that was there for less than an hour says how long (`90 different agents in 141 requests, in 11
   min`); one that was there longer says that it's its busiest hour (`… in its busiest hour (11 min), of 2,090
   requests in 22 h`), and Enter shows that hour, with `since:` and `until:`.
-- **crawlers and bots.** Counted per name, over all their addresses. The known names are in a list; see below.
+- **crawlers and bots.** Counted per name, over all their addresses. The known names are in a list; see the top of this
+  page.
 - **link previews.** What a chat app or a social network fetches when someone shares a link, to show its title and
   picture: `facebookexternalhit`, `Twitterbot`, `LinkedInBot`, `Slackbot`, `Discordbot`, `TelegramBot`,
   `WhatsApp`, `SkypeUriPreview`, `redditbot`. Harmless, and worth seeing: a link that is shared widely brings them
-  by the tens of addresses in a minute, which can be a burst too. Weight 2, as the other bots they were before.
+  by the tens of addresses in a minute, which can be a burst too. Weight 2, as for other bots.
 - **monitors.** Services that check that a site answers: `UptimeRobot`, `Pingdom`, `StatusCake`, `Site24x7`,
   `GoogleStackdriverMonitoring-UptimeChecks`, `NewRelicPinger`, `Uptime-Kuma`, `HetrixTools`, `Freshping`. Mostly
   one that the site's owner set up, asking for the same few paths all day: the lowest weight, 1.
@@ -109,7 +109,7 @@ visitors don't ask for those, and two neighbours with tens of attack paths each 
 scrapers, when each address reads 20 pages or more that way. Bursts of a network are one finding in three ways:
 
 - 3 or more of its addresses each have a burst, each one at most 10 minutes after the one before: a campaign
-  spread over the addresses of a /24 has them all within minutes, and was a line for each address.
+  spread over the addresses of a /24 has them all within minutes, and is one line, not one for each address.
   `203.0.113.0/24  40 addresses: 288–914 requests in 1 min each, 22,739 in all, within 5 min`. Enter shows those
   minutes. A gap and not a window, so that a campaign that goes from address to address for longer is still one.
 - 3 or more addresses are in the network's busiest minute and none of them is a burst alone: the network's minute
@@ -131,9 +131,9 @@ last, with its other requests of that time too.
 
 ## Wider ranges
 
-A scanner with addresses all over a provider's range has one or two in each /24, and none of
-them does enough to be a finding. So scanners, login attempts and scrapers are looked for a step wider too: in a
-/20 and a /16, and for IPv6 in a /40 and a /32. A wider range is the finding when:
+A scanner with addresses all over a provider's range has one or two in each /24, and none of them does enough to be a
+finding. So scanners, login attempts and scrapers are looked for a step wider too: in a /20 and a /16, and for IPv6 in a
+/40 and a /32. A wider range is the finding when:
 
 - 4 or more of its addresses each do some of it, in at least two of the networks a step narrower. With one, that
   one says it more exactly. Three are easily found in a provider's range by chance.
@@ -174,12 +174,11 @@ a burst, and that aren't in a network's finding already, are one finding when:
   provider with none in most of its hours still has a usual of 1, and its ten in a morning hour are a campaign
   too.
 
-Who is the provider, and the why says how many addresses in how many networks, with what each did:
-`AS64496 Example Cloud  121 addresses in 121 networks: scanners, 3–7 attack paths each, none answered with a 2xx,
-824 requests, within 59 min`. It scores as a network does, by what all of them did. Enter filters on the provider
-and the time: `asn:AS64496 since:… until:…`, which has the provider's other requests of that time too. A provider's
-scanners and its bursts are campaigns apart. Without an ASN database there are none. Its small scanners aren't in
-`kind:small-scans` any more: they're in its line.
+Who is the provider, and the why says how many addresses in how many networks, with what each did: `AS64496 Example
+Cloud  121 addresses in 121 networks: scanners, 3–7 attack paths each, none answered with a 2xx, 824 requests, within 59
+min`. It scores as a network does, by what all of them did. Enter filters on the provider and the time: `asn:AS64496
+since:… until:…`, which has the provider's other requests of that time too. A provider's scanners and its bursts are
+campaigns apart. Without an ASN database there are none. Its small scanners are in its line, not in `kind:small-scans`.
 
 ## Pages, assets and data
 
@@ -207,17 +206,17 @@ overload to find, and `since:3d` does. Hours are those of the clock in UTC, show
 
 ## The score
 
-The score is the weight of the kind, times one more than the base-10 logarithm of how much there is of it. So ten
-times as much adds the weight once more. A network scores a fifth more, and so does a provider's campaign. A scanner that got a 2xx for an attack path
-scores three times as much, and says so ("1 answered with a 2xx"): it may have got what it was after. Not on a host
-that seems to answer everything with a 2xx (see scanner). The score ranks the findings, and means nothing else.
+The score is the weight of the kind, times one more than the base-10 logarithm of how much there is of it. So ten times
+as much adds the weight once more. A network scores a fifth more, and so does a provider's campaign. A scanner that got
+a 2xx for an attack path scores three times as much, and says so ("1 answered with a 2xx"): it may have got what it was
+after. Not on a host that seems to answer everything with a 2xx (see scanner). The score ranks the findings, and means
+nothing else.
 
-"How much" is: for a scanner its 4xx (but 401, 407, 408, 429 and 499) and no-route requests, plus three for each
-request for an attack path or a probe path that counts; the failed logins; the pages of a scraper; the requests in a
-burst's minute (for a network or a provider: of all its addresses together; for a network's bursts of a day: those of
-its biggest burst) or an overloaded hour (or its 5xx or
-slow answers); the requests a quiet host is short of; the
-different agents of many agents in their busiest hour; the requests of the others.
+"How much" is: for a scanner its 4xx (but 401, 407, 408, 429 and 499) and no-route requests, plus three for each request
+for an attack path or a probe path that counts; the failed logins; the pages of a scraper; the requests in a burst's
+minute (for a network or a provider: of all its addresses together; for a network's bursts of a day: those of its
+biggest burst) or an overloaded hour (or its 5xx or slow answers); the requests a quiet host is short of; the different
+agents of many agents in their busiest hour; the requests of the others.
 
 ## Measuring the thresholds
 
