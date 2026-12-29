@@ -9,18 +9,18 @@ commands print.
 
 | Option | Environment | What it is |
 | --- | --- | --- |
-| `-f`, `--filter TEXT` | | The filter. See [The filter](../README.md#the-filter). |
+| `-f`, `--filter TEXT` | | The filter. See [The filter](filter.md). |
 | `--home LIST` | `TLOG_HOME` | Your own addresses and networks, with commas between them. They are `client:home`, greyed out in the browser, and left out of Patterns. The private networks are home addresses too: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, loopback (`127.0.0.0/8`, `::1`) and `fc00::/7`, as a client from one of them is a server of your own or a proxy in front of it. `-private` in the list leaves them out: `--home 198.51.100.200,-private`, or `--home -private` for none at all. Not `100.64.0.0/10`, the shared space of carrier-grade NAT: a provider's customers can come from it; name it when it's a VPN of yours. |
 | `--name NAME` | `TLOG_NAME` | The name in the browser's top bar. Without it: the host name. |
-| `--geoip FILE` | `TLOG_GEOIP` | A country database. See [Countries](../README.md#countries). |
-| `--asn FILE` | `TLOG_ASN` | An ASN database. See [Providers](../README.md#providers). |
+| `--geoip FILE` | `TLOG_GEOIP` | A country database. See [Countries](databases.md#countries). |
+| `--asn FILE` | `TLOG_ASN` | An ASN database. See [Providers](databases.md#providers). |
 | `--min-score N` | | For `tlog patterns`: only the findings with a score of N or more. |
 | `--limit N` | | For `tlog patterns`: at most N findings, the highest scores; 0 for all of them. 500 without it. |
 | `--measure` | | For `tlog patterns`: in place of the findings, how the thresholds fit the log, in counts only, to share. See [Measuring the thresholds](patterns-rules.md#measuring-the-thresholds). |
 | `--near` | | For `tlog patterns`: what is just under a threshold, a finding a line, to look at where the log is; not to share. See [Measuring the thresholds](patterns-rules.md#measuring-the-thresholds). |
-| `--max-memory SIZE` | `TLOG_MAX_MEMORY` | How much memory tlog, the whole process, may take before it asks: `512M`, `2G`, `1.5G`, or bytes; `0` for no limit. See [Memory](../README.md#memory). |
-| `--no-query-string` | `TLOG_NO_QUERY_STRING=1` | Leave the query string (from the first `?`) out of the paths while reading, to save memory on a site where nearly every request has a query of its own. Never on by itself, and only for that: it **hides what scanners send in queries**, so [Patterns](../README.md#patterns) sees less (an attack that's only in the query, such as `/?file=../../etc/passwd`, isn't found), and `path:`, the groups and the browser see the paths without their queries. tlog says so on standard error, and in the browser at the start. See [The cache](../README.md#the-cache) for how it's cached. |
-| `--no-cache` | `TLOG_CACHE=off` | Leave the cache alone: every file is read from the log, and nothing is kept. See [The cache](../README.md#the-cache). |
+| `--max-memory SIZE` | `TLOG_MAX_MEMORY` | How much memory tlog, the whole process, may take before it asks: `512M`, `2G`, `1.5G`, or bytes; `0` for no limit. See [Memory](cache-and-memory.md#memory). |
+| `--no-query-string` | `TLOG_NO_QUERY_STRING=1` | Leave the query string (from the first `?`) out of the paths while reading, to save memory on a site where nearly every request has a query of its own. Never on by itself, and only for that: it **hides what scanners send in queries**, so [Patterns](patterns.md) sees less (an attack that's only in the query, such as `/?file=../../etc/passwd`, isn't found), and `path:`, the groups and the browser see the paths without their queries. tlog says so on standard error, and in the browser at the start. See [The cache](cache-and-memory.md#the-cache) for how it's cached. |
+| `--no-cache` | `TLOG_CACHE=off` | Leave the cache alone: every file is read from the log, and nothing is kept. See [The cache](cache-and-memory.md#the-cache). |
 | | `TLOG_CACHE` | The cache's folder, instead of the usual one. |
 | | `TLOG_CACHE_SIZE` | The most that the cache takes: `1G` without it, `0` for no limit. |
 | `-v`, `--version` | | Print the version. |
@@ -87,7 +87,7 @@ requests     2xx    3xx    4xx    5xx  hosts  last         network/16
       72       0      0     72      0      4  12-24 00:35  2001:db8::/32
 ```
 
-**`tlog patterns`** prints the findings; see [Patterns](../README.md#patterns).
+**`tlog patterns`** prints the findings; see [Patterns](patterns.md).
 
 Good to know for scripts:
 

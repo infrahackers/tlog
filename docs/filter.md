@@ -12,8 +12,8 @@ A filter is a row of words. A request is shown when **all** words match it.
 | `method:` | The method, ignoring case. | `method:POST` |
 | `route:` | The router's name, with wildcards; `none` for requests that matched no route. | `route:shop-1` `route:none` |
 | `client:` | An address, a network, or `home` for your own addresses (`--home`) and the private ones. An IPv4 address written as IPv6 is the IPv4 address, in the filter, in `--home` and in the log: `client:::ffff:203.0.113.7` is `client:203.0.113.7`, `::ffff:203.0.113.0/120` is `203.0.113.0/24`. A server that listens on IPv6 for IPv4 too logs such clients as `::ffff:203.0.113.7`: tlog shows, counts and groups them as `203.0.113.7`, one client with those that were logged as IPv4; only the raw line (`r`) has what was logged. | `client:203.0.113.7` `client:203.0.113.0/24` `client:home` |
-| `country:` | The client's country, one or several; `none` for an address without one. Needs a [country database](../README.md#countries). | `country:NL` `country:NL,DE` `country:none` |
-| `asn:` | The client's provider: its AS number, with or without `AS`, or its organisation with wildcards, ignoring case; `none` for an address without one. Needs an [ASN database](../README.md#providers). | `asn:64496` `asn:AS64496,AS64497` `asn:"*example*"` `asn:none` |
+| `country:` | The client's country, one or several; `none` for an address without one. Needs a [country database](databases.md#countries). | `country:NL` `country:NL,DE` `country:none` |
+| `asn:` | The client's provider: its AS number, with or without `AS`, or its organisation with wildcards, ignoring case; `none` for an address without one. Needs an [ASN database](databases.md#providers). | `asn:64496` `asn:AS64496,AS64497` `asn:"*example*"` `asn:none` |
 | `ua:` | Text in the user agent, ignoring case; `~` for a regular expression. | `ua:bot` `ua:~^python` |
 | `ref:` | Text in the referrer, ignoring case. | `ref:search` |
 | `slow:` | Requests that took at least this long. | `slow:1s` `slow:250ms` |

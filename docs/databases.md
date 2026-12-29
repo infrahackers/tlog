@@ -122,7 +122,7 @@ tlog top host -f 'asn:"*fastly*","*akamai*"'  # other CDNs, by their names in th
 - **Read with care**, as the country database is: a regular file of at most 256 MiB, never through a link, and every
   place and size in it checked. A name is kept to 100 characters, on one line.
 - Each different client is looked up once, when the log is read, and nothing of it is kept in [the
-  cache](../README.md#the-cache). It takes the database's file in memory, 4 bytes for each different text of the log, and each
+  cache](cache-and-memory.md#the-cache). It takes the database's file in memory, 4 bytes for each different text of the log, and each
   provider's text once.
 
 ## Installing them with the script

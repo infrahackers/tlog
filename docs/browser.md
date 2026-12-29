@@ -3,7 +3,7 @@
 [tlog](../README.md) · [docs](README.md)
 
 `tlog [OPTIONS] [FILE...]` opens the browser. The top bar says what was read and how much memory tlog takes of what
-it may (`245 MB of 512 MB`, yellow above 80 %; see [Memory](../README.md#memory)). The line below it is the filter: `none`
+it may (`245 MB of 512 MB`, yellow above 80 %; see [Memory](cache-and-memory.md#memory)). The line below it is the filter: `none`
 without one, and in bold with one, since everything below is only what it lets through. Then the tabs, each with
 the key that shows it. The bottom two lines are the counts of what the filter shows and the keys. `?` shows the
 help: every key, what the colours mean, and the kinds of findings.
@@ -15,7 +15,7 @@ help: every key, what the colours mean, and the kinds of findings.
 | **Requests** | (start) | The requests in the filter, newest first, a line each. |
 | **Summary** | `s` | Requests over time, by status, and the top hosts, clients, paths with 4xx, and agents. |
 | **Group by** | `g` | The requests counted per client, network, country, provider, host, path, route, agent or status. |
-| **Patterns** | `p` | What stands out: scanners, scrapers, bursts and more. See [Patterns](../README.md#patterns). |
+| **Patterns** | `p` | What stands out: scanners, scrapers, bursts and more. See [Patterns](patterns.md). |
 
 **Requests.** The columns are the time, the client, its country (with a country database, when the window is wide
 enough), the status, the method, host and path, the route, the duration in ms and the agent. The status has the
@@ -151,7 +151,7 @@ title bar or the dock) shows how far it is.
   written.
 
 **Reload** (`r`) reads the files again, for the times in the filter; what didn't change since comes from [the
-cache](../README.md#the-cache). While they are read the list is empty: the log
+cache](cache-and-memory.md#the-cache). While they are read the list is empty: the log
 that was shown is let go of first, so that the two don't have to fit in memory together. Standard input can't be read
 again.
 
